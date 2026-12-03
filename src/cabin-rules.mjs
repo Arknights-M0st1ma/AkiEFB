@@ -1,0 +1,201 @@
+const finite = Number.isFinite;
+const above = (now, before, limit) => finite(now) && finite(before) && now >= limit && before < limit;
+const below = (now, before, limit) => finite(now) && finite(before) && now < limit && before >= limit;
+
+const startBoarding = { when: s => s.ground && s.speed < 2, beforeOut: true };
+const boardingStarted = ['boarding_started', startBoarding];
+const cabinCheck = ['cabin_check', { after: 'boarding_started', delay: 120, beforeOut: true }];
+const doorsClosed = ['doors_closed', { after: 'cabin_check', delay: 60, beforeOut: true }];
+const boarding = [boardingStarted, cabinCheck, doorsClosed];
+const atOut = { when: (s, p, r) => r.out };
+const jalDeparture = [
+  ['pushback_started', atOut],
+  ['safety_demo', { after: 'pushback_started', delay: 5 }],
+];
+const commonStart = [...boarding, ...jalDeparture];
+const departureWelcome = ['departure_welcome', atOut];
+const safetyDemo = ['safety_demo', { after: 'departure_welcome', delay: 5 }];
+const takeoff = {
+  when: (s, p, r) => r.out && s.ground && p?.landingLightsOn === false && s.landingLightsOn === true,
+  requiresPlayback: 'safety_demo',
+  beforeTakeoff: true,
+};
+const afterTakeoff = ['after_takeoff', { when: (s, p) => !s.ground && above(s.agl, p?.agl, 1500) }];
+const cruise = { when: s => !s.ground && s.altitude > 10000 && Math.abs(s.vvi ?? Infinity) < 300, hold: 60 };
+const seatbeltOff = ['seatbelt_off', {
+  when(s, p, r) {
+    if (s.ground) return false;
+    r.seatbeltAltitude ??= 15000 + r.random() * 5000;
+    return above(s.altitude, p?.altitude, r.seatbeltAltitude);
+  },
+}];
+const airborne = [afterTakeoff, ['cruise_cabin', cruise]];
+const descent = ['arrival_30min', { when: (s, p) => !s.ground && below(s.altitude, p?.altitude, 20000) }];
+const belowAgl = feet => ({ when: (s, p) => !s.ground && below(s.agl, p?.agl, feet * .3048) });
+const atTenThousandAgl = belowAgl(10000);
+const prepareLanding = ['cabin_prepare_landing', belowAgl(8000)];
+const approach = belowAgl(4000);
+const gear = { when: (s, p) => !s.ground && !p?.ground && above(s.gear, p?.gear, 1) };
+const landed = ['landed', { when: (s, p, r) => r.airborne && s.ground && s.speed < 40, hold: 10 }];
+const atGate = { when: s => s.ground && s.speed < 1.5 && s.enginesOff, requires: 'landed' };
+const arrivalBriefing = { when: s => !s.ground && s.vvi < -1000, hold: 60 };
+const manual = { when: () => false };
+
+export const cabinRules = {
+  'jal-domestic': [
+    ...commonStart, ['takeoff_announce', takeoff], ...airborne,
+    descent,
+    ['arrival_10min', atTenThousandAgl],
+    ['final_approach', approach],
+    ['landing_imminent', gear], landed, ['gate_arrival', atGate],
+  ],
+  'jal-domestic-haneda-departure': [
+    ['cabin_check', startBoarding], doorsClosed, ...jalDeparture,
+    ['takeoff_announce', takeoff],
+    afterTakeoff, descent, ['final_approach', approach], landed, ['gate_arrival', atGate],
+  ],
+  'jal-international': [
+    ...commonStart, ['pre_takeoff', takeoff], ...airborne,
+    ['arrival_briefing', arrivalBriefing],
+    ['arrival_25min', { after: 'arrival_briefing', delay: 900, inFlight: true }],
+    prepareLanding,
+    ['final_approach', gear], landed, ['deboarding', atGate],
+  ],
+  'ana-domestic': [
+    ...boarding,
+    departureWelcome, safetyDemo,
+    ['takeoff_announce', takeoff], afterTakeoff,
+    seatbeltOff, ['cruise_cabin', { ...cruise, hold: 120 }],
+    descent, ['final_approach', approach], landed, ['gate_arrival', atGate],
+  ],
+  'ana-international': [
+    boardingStarted,
+    ['cabin_conduct', { after: 'boarding_started', delay: 5, beforeOut: true }],
+    ['cabin_check', { after: 'cabin_conduct', delay: 5, beforeOut: true }],
+    doorsClosed,
+    departureWelcome, safetyDemo,
+    ['turbulence_safety', { after: 'safety_demo', delay: 2 }],
+    ['business_class_reminder', { after: 'turbulence_safety', delay: 3 }],
+    ['pre_takeoff', takeoff], afterTakeoff, seatbeltOff, ['turbulence', manual],
+    ['arrival_briefing', arrivalBriefing],
+    ['landing_seatbelt', atTenThousandAgl], prepareLanding, ['final_approach', approach], landed,
+    ['taxi_hold', manual], ['gate_occupied', manual], ['gate_arrival', atGate],
+    ['deboarding', { after: 'gate_arrival', delay: 5 }],
+  ],
+  'hk-express': [
+    boardingStarted, cabinCheck,
+    ['captain_welcome', { after: 'cabin_check', delay: 2, beforeOut: true }],
+    doorsClosed,
+    ['seat_upgrade', manual],
+    departureWelcome, safetyDemo,
+    seatbeltOff, ['retail_promotion', manual],
+    ['arrival_briefing', arrivalBriefing], ['final_approach', approach], landed,
+  ],
+  'china-eastern': [
+    boardingStarted, cabinCheck,
+    ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true }],
+    ['doors_closed', { after: 'cabin_conduct', delay: 5, beforeOut: true }],
+    departureWelcome, safetyDemo,
+    ['cruise_cabin', cruise], ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
+  ],
+  'cathay-pacific': [
+    ['refuelling', manual],
+    ['cabin_check', startBoarding],
+    ['captain_welcome', { after: 'cabin_check', delay: 5, beforeOut: true }],
+    ['doors_closed', { after: 'captain_welcome', delay: 45, beforeOut: true }],
+    departureWelcome, safetyDemo,
+    ['pre_takeoff', takeoff],
+    ['arrival_briefing', arrivalBriefing],
+    prepareLanding,
+    ['final_approach', approach], landed, ['gate_arrival', atGate],
+  ],
+  // The Lufthansa pack follows the Lufthansa short-haul sequence: the safety briefing runs
+  // while passengers board, so the doors close after it, and the interphone calls are
+  // manual cues because the simulator does not report doors or crew seating.
+  'lufthansa': [
+    boardingStarted,
+    ['refuelling', manual],
+    ['departure_welcome', { after: 'boarding_started', delay: 240, beforeOut: true }],
+    safetyDemo,
+    ['doors_closed', { after: 'safety_demo', delay: 30, beforeOut: true }],
+    ['cabin_secured', manual],
+    ['cabin_dim', manual],
+    ['pushback_started', atOut],
+    ['takeoff_announce', takeoff],
+    afterTakeoff,
+    seatbeltOff,
+    ['arrival_briefing', arrivalBriefing],
+    ['landing_seatbelt', atTenThousandAgl],
+    ['final_approach', approach],
+    landed,
+    ['gate_arrival', atGate],
+  ],
+};
+
+export class CabinRules {
+  constructor(rules, random = Math.random) {
+    this.rules = rules;
+    this.random = random;
+    this.fired = new Set();
+    this.completed = new Map();
+    this.played = new Set();
+    this.held = new Map();
+    this.due = new Map();
+    this.elapsed = 0;
+    this.airborne = false;
+    this.out = false;
+  }
+  complete(id, { played = true } = {}) {
+    this.completed.set(id, this.elapsed);
+    if (played) this.played.add(id);
+  }
+  gap() { this.previous = null; this.held.clear(); }
+  update(sample, { out = false, boardingClosed = false } = {}) {
+    const previous = this.previous;
+    // An OOOI action can publish OUT before the next simulator sample arrives.
+    if (sample.receivedAtMs === previous?.receivedAtMs && (!out || this.out)) return [];
+    this.out ||= out;
+    const dt = previous ? (sample.receivedAtMs - previous.receivedAtMs) / 1000 : 0;
+    if (dt < 0 || dt > 5 || (previous && sample.simTimeSec < previous.simTimeSec)) this.gap();
+    if (this.previous) this.elapsed += dt;
+    const { engineRunning, engineN1 } = sample;
+    const enginesOff = Array.isArray(engineRunning) && engineRunning.length > 0
+      ? engineRunning.every(running => running === 0 || running === false)
+      : Array.isArray(engineN1) && engineN1.length > 0 && engineN1.every(n1 => finite(n1) && n1 >= 0 && n1 < 3);
+    const s = {
+      ground: sample.onGround, speed: sample.groundSpeedMps * 3600 / 1852, agl: sample.aglM,
+      altitude: sample.elevationM / .3048, gear: sample.gearHandle, vvi: sample.verticalSpeedFpm, enginesOff,
+      landingLightsOn: sample.landingLightsOn,
+      receivedAtMs: sample.receivedAtMs, simTimeSec: sample.simTimeSec,
+    };
+    const p = this.previous;
+    this.previous = s;
+    this.airborne ||= !s.ground;
+    const triggered = [];
+    for (const [id, rule] of this.rules) {
+      if (this.fired.has(id)) continue;
+      if ((rule.beforeOut && (this.out || this.airborne || boardingClosed)) ||
+          (rule.beforeTakeoff && this.airborne) || (rule.inFlight && s.ground)) {
+        // The moment has passed for this announcement, but the ones queued behind it
+        // must still run: skipping it counts as completing it, once, never as a dead end.
+        this.fired.add(id);
+        this.completed.set(id, this.elapsed);
+        continue;
+      }
+      if (rule.requires && !this.fired.has(rule.requires)) continue;
+      if (rule.after) {
+        if (!this.completed.has(rule.after) || this.elapsed - this.completed.get(rule.after) < rule.delay) continue;
+      } else if (!this.due.has(id)) {
+        if (!rule.when(s, p, this)) { this.held.delete(id); continue; }
+        if (!this.held.has(id)) this.held.set(id, this.elapsed);
+        if (this.elapsed - this.held.get(id) < (rule.hold ?? 0)) continue;
+        this.due.set(id, this.elapsed + (rule.delay ?? 0));
+      }
+      if (this.elapsed < this.due.get(id)) continue;
+      if (rule.requiresPlayback && !this.played.has(rule.requiresPlayback)) continue;
+      this.fired.add(id);
+      triggered.push(id);
+    }
+    return triggered;
+  }
+}

@@ -1,0 +1,253 @@
+#aircraft-view {
+  --cabin-recess: color-mix(in srgb, var(--bg) 75%, var(--panel));
+  --cabin-key: var(--brand-raised, color-mix(in srgb, var(--panel) 90%, var(--text)));
+  --cabin-key-edge: color-mix(in srgb, var(--line) 75%, var(--muted));
+  --cabin-accent: var(--brand-accent, var(--green));
+  --cabin-active: var(--brand-positive, #a2e0bc);
+  --cabin-queued: var(--brand-warning, #ffcd91);
+  --cabin-error: var(--brand-danger, #ff9b9e);
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 2.5vw, 28px);
+  background: var(--bg);
+}
+
+.cabin-heading, .cabin-console {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.cabin-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cabin-heading h1 { font-size: clamp(21px, 2.4vw, 29px); }
+
+#aircraft-back {
+  width: 44px;
+  height: 44px;
+  padding: 0 0 3px;
+  font-size: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.cabin-console {
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: 15px/1.35 'EFB Sans', Arial, sans-serif;
+}
+
+#aircraft-view .cabin-console :focus-visible {
+  outline: 2px solid var(--cabin-accent);
+  outline-offset: 2px;
+}
+
+.cabin-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+  gap: clamp(12px, 2vw, 22px);
+  align-items: stretch;
+}
+
+.cabin-readout, .cabin-bank {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--cabin-recess);
+}
+
+.cabin-readout { padding: 12px; }
+
+.cabin-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.cabin-source label, .cabin-volume label { font-size: 13px; color: var(--muted); }
+
+#cabin-pack {
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 10px;
+  color: var(--text);
+  border: 1px solid var(--cabin-key-edge);
+  border-radius: 4px;
+  background: var(--cabin-key);
+}
+
+.cabin-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 9px;
+  row-gap: 4px;
+  margin-top: 11px;
+  color: var(--muted);
+  font: 13px/1.45 'EFB Mono', monospace;
+}
+
+.cabin-status::before, .cabin-key::before {
+  content: '';
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 65%, var(--cabin-key));
+}
+
+.cabin-status p { flex: 1 1 180px; }
+.cabin-status[data-state="active"] { color: var(--cabin-active); }
+.cabin-status[data-state="active"]::before { background: var(--cabin-active); }
+.cabin-status[data-state="error"] { color: var(--cabin-error); }
+.cabin-status[data-state="error"]::before { background: var(--cabin-error); }
+#cabin-queue { color: var(--cabin-queued); }
+
+.cabin-controls {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 10px;
+}
+
+.cabin-switchboard {
+  display: grid;
+  grid-template-columns: minmax(112px, 1.25fr) minmax(0, 1fr) minmax(54px, .6fr) minmax(62px, .7fr);
+  gap: 9px;
+}
+
+.cabin-mode {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.cabin-switchboard button, .cabin-key {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--cabin-key-edge);
+  border-radius: 5px;
+  background: linear-gradient(var(--cabin-key), color-mix(in srgb, var(--cabin-key) 92%, var(--line)));
+  color: var(--text);
+  box-shadow: 0 2px var(--line);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cabin-mode button:first-child { border-radius: 5px 0 0 5px; }
+.cabin-mode button:last-child { border-radius: 0 5px 5px 0; }
+.cabin-mode button + button { margin-left: -1px; }
+.cabin-mode button[aria-pressed="true"] {
+  position: relative;
+  color: var(--cabin-accent);
+  background: color-mix(in srgb, var(--cabin-accent) 12%, var(--cabin-key));
+  border-color: color-mix(in srgb, var(--cabin-accent) 55%, var(--line));
+  box-shadow: inset 0 2px var(--line);
+}
+
+.cabin-switchboard button:hover:not(:disabled), .cabin-key:hover:not(:disabled) { border-color: var(--cabin-accent); }
+.cabin-switchboard button:active:not(:disabled), .cabin-key:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px var(--line);
+}
+.cabin-switchboard button:disabled, .cabin-key:disabled { opacity: .6; }
+#cabin-stop:not(:disabled) {
+  color: var(--cabin-error);
+  border-color: color-mix(in srgb, var(--cabin-error) 55%, var(--line));
+  background: color-mix(in srgb, var(--cabin-error) 12%, var(--cabin-key));
+}
+
+.cabin-volume {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--cabin-recess);
+}
+
+#cabin-volume, #cabin-music-volume {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  margin: 0;
+  accent-color: var(--cabin-accent);
+}
+
+#cabin-volume-value, #cabin-music-volume-value {
+  min-width: 4ch;
+  text-align: right;
+  color: var(--text);
+  font: 13px 'EFB Mono', monospace;
+}
+
+#cabin-music[aria-pressed="true"] {
+  color: var(--cabin-active);
+  border-color: color-mix(in srgb, var(--cabin-active) 55%, var(--line));
+  background: color-mix(in srgb, var(--cabin-active) 12%, var(--cabin-key));
+  box-shadow: inset 0 2px var(--line);
+}
+
+.cabin-events {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.cabin-events:empty { display: none; }
+.cabin-bank { padding: 12px; }
+.cabin-bank h2 {
+  margin: 0 0 9px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.cabin-keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 8px;
+}
+
+.cabin-key {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  text-align: left;
+  font-size: 13px;
+}
+
+.cabin-key-label { overflow-wrap: anywhere; }
+.cabin-key small {
+  display: block;
+  margin-top: 2px;
+  color: inherit;
+  font-size: 11px;
+}
+.cabin-key[data-state="playing"] { --cabin-signal: var(--cabin-active); }
+.cabin-key[data-state="queued"] { --cabin-signal: var(--cabin-queued); }
+.cabin-key:is([data-state="playing"], [data-state="queued"]) {
+  color: var(--cabin-signal);
+  border-color: color-mix(in srgb, var(--cabin-signal) 55%, var(--line));
+  background: color-mix(in srgb, var(--cabin-signal) 12%, var(--cabin-key));
+}
+.cabin-key:is([data-state="playing"], [data-state="queued"])::before { background: var(--cabin-signal); }
+
+@media (max-width: 720px) {
+  .cabin-deck { grid-template-columns: minmax(0, 1fr); }
+}
+

@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LiveFlight, FlightClock } from '../src/live-flight.mjs';
+import { delayText, weightMargin, marginAlert } from '../public/live-ui.js';
+import { zoneOffset } from '../public/local-time.js';
+const plan=()=>({flight:{airline:{callsign:'TEST'},originLatitude:0,originLongitude:0,destinationLatitude:0,destinationLongitude:10},planned:{times:{offBlockUnix:1000,estimatedOffBlockUnix:1100,onBlockUnix:2500,estimatedOnBlockUnix:2300,enrouteSeconds:1000,taxiInSeconds:100},fuel:{ramp:5000},weightUnit:'kg'}});
+const sample=(t,extra={})=>({simTimeSec:t,zuluTimeSec:t,latitude:0,longitude:0,onGround:true,groundSpeedMps:0,parkingBrake:1,fuelKg:5000,totalMassKg:15000,paused:false,replay:false,...extra});
+test('ETD is the OFP estimate, then actual OUT; exceeding 120 kt never defines departure',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));assert.equal(l.result().etdUnix,1100);
+  l.update(sample(1100,{groundSpeedMps:.5}));assert.equal(l.result().etdSource,'SimBrief');
+  l.update(sample(1200,{groundSpeedMps:2}));assert.equal(l.result().etdUnix,1200);
+  assert.equal(l.result().etaUnix,2400);assert.equal(l.result().etaSource,'OUT + OFP block');
+});
+test('ZFW is live, TOW locks at wheels-off, LW records a confirmed touchdown',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));assert.equal(l.result().zfwKg,10000);assert.equal(l.result().lwKg,null);
+  l.update(sample(1200,{groundSpeedMps:2,parkingBrake:0}));
+  l.update(sample(1500,{onGround:false,totalMassKg:14500,fuelKg:4500,engineN1:[85,85]}));
+  assert.equal(l.result().towKg,14500);assert.equal(l.result().etaUnix,2600);assert.equal(l.result().delaySeconds,-100);
+  l.update(sample(2000,{onGround:false,totalMassKg:14000,fuelKg:4000,longitude:9,engineN1:[85,85]}));
+  assert.equal(l.result().towKg,14500);assert.equal(l.result().zfwKg,10000);
+  l.update(sample(2500,{longitude:10,totalMassKg:13500,fuelKg:3500,engineN1:[0,0]}));assert.equal(l.result().lwKg,null);
+  // ON confirms three seconds after touchdown, and IN follows on the same sample because the
+  // engines are already below 3% N1.
+  l.update(sample(2503,{longitude:10,totalMassKg:13480,fuelKg:3480,engineN1:[0,0]}));assert.equal(l.result().lwKg,13500);
+  assert.equal(l.result().events.in.unix,2503);assert.equal(l.result().etaUnix,2503);
+  l.update(sample(2559,{longitude:10,engineN1:[0,0]}));assert.equal(l.result().events.in.unix,2503);
+  l.update(sample(2560,{longitude:10,totalMassKg:13400,fuelKg:3400,engineN1:[0,0]}));assert.equal(l.result().events.in.unix,2503);assert.equal(l.result().etaUnix,2503);
+  l.update(sample(2600,{onGround:false,longitude:10,totalMassKg:13380,fuelKg:3380}));
+  assert.equal(l.result().towKg,14500);
+  assert.equal(l.result().lwKg,13500);
+});
+test('waiting for the first simulator sample preserves preflight weight',()=>{
+  const l=new LiveFlight(plan());
+  l.gap();
+  l.update(sample(1000));
+  assert.equal(l.result().towKg,15000);
+  assert.equal(l.result().warning,null);
+});
+test('ETA uses gate arrival schedule, does not divide distance by instantaneous speed',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));const eta=l.result().etaUnix;
+  l.update(sample(1100,{groundSpeedMps:.5}));assert.equal(l.result().etaUnix,eta);
+  assert.equal(l.result().delaySeconds,200);
+  l.update(sample(2400));assert.equal(l.result().etaUnix,null);assert.equal(l.result().estimateExpired,true);
+});
+test('pause/replay and a missing connection interval cannot invent OOOI events',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));
+  l.update(sample(1100,{paused:true,onGround:false}));assert.equal(l.result().events.off,null);
+  l.gap();l.update(sample(1200,{onGround:false}));assert.equal(l.result().events.off,null);
+  const r=new LiveFlight(plan());r.update(sample(1000,{replay:true,groundSpeedMps:1,parkingBrake:0}));assert.equal(r.result().events.out,null);
+});
+test('short touchdown bounce does not record LW; go-around clears ON / IN',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));l.update(sample(1200,{onGround:false}));
+  l.update(sample(1300,{longitude:10}));l.update(sample(1301,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,null);
+  l.update(sample(1400,{longitude:10}));l.update(sample(1403,{longitude:10}));assert.equal(l.result().lwKg,15000);
+  l.update(sample(1404,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,null);
+});
+test('LW confirmation excludes paused time and discards an unconfirmed replay contact',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000));l.update(sample(1100,{onGround:false}));
+  const landed=(t,extra={})=>sample(t,{longitude:10,...extra});
+  l.update(landed(1200,{totalMassKg:14800}));
+  l.update(landed(1201,{paused:true}));
+  l.update(landed(1205));
+  assert.equal(l.result().lwKg,null);
+  l.update(landed(1206,{replay:true}));
+  l.update(landed(1210,{totalMassKg:14500}));
+  assert.equal(l.result().lwKg,null);
+  l.update(landed(1213,{totalMassKg:14490}));
+  assert.equal(l.result().lwKg,14500);
+});
+test('UTC wraps midnight; OFP date anchor is explicit and clock resets are rejected',()=>{
+  const c=new FlightClock(86390);assert.equal(c.read(sample(86390)),86390);
+  assert.equal(c.read({...sample(86410),zuluTimeSec:10}),86410);
+  assert.equal(c.read({...sample(86420),zuluTimeSec:2}),null);
+});
+test('delay format follows requested signs and colors without negative zero',()=>{
+  assert.equal(delayText(-3720),'-01:02');assert.equal(delayText(3720),'+01:02');
+  assert.equal(delayText(-1),'00:00');assert.equal(delayText(null),'—');
+});
+test('OTP offset labels follow airport DST and fractional timezones',()=>{
+  assert.deepEqual(zoneOffset(Date.parse('2026-11-03T12:00Z')/1000,'Asia/Tokyo'),{minutes:540,label:'+0900'});
+  assert.equal(zoneOffset(Date.parse('2026-07-03T12:00Z')/1000,'America/Los_Angeles').label,'-0700');
+  assert.equal(zoneOffset(Date.parse('2026-11-03T12:00Z')/1000,'Asia/Kathmandu').label,'+0545');
+});
+test('a 2 kt pushback captures OUT independently of the parking brake',()=>{
+  const l=new LiveFlight(plan());l.update(sample(1000));
+  l.update(sample(1010,{groundSpeedMps:1.5*1852/3600,parkingBrake:0}));assert.equal(l.events.out,null);
+  l.update(sample(1020,{groundSpeedMps:2*1852/3600,parkingBrake:1}));assert.equal(l.events.out.unix,1020);
+  l.update(sample(1030,{groundSpeedMps:4}));assert.equal(l.events.out.unix,1020);
+});
+test('IN is the first engine shutdown inside the destination and never looks at ground speed',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000,{engineN1:[22,22]}));
+  l.update(sample(1010,{groundSpeedMps:2,engineN1:[22,22]}));
+  l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  const parked=(t,speed,engines)=>sample(t,{longitude:10,groundSpeedMps:speed,engineN1:engines});
+  // Parked with the engines running, while the ground speed keeps jittering.
+  l.update(parked(1200,0.3,[22,22]));
+  l.update(parked(1203,0.3,[22,22]));
+  assert.equal(l.events.in,null);
+  l.update(parked(1206,0.3,[2.9,2.9]));
+  assert.equal(l.events.in.simTimeSec,1206);
+});
+test('IN needs the destination and every engine below 3% N1',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000));
+  l.update(sample(1010,{groundSpeedMps:2}));
+  l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  // Engines already shut down, but far from the destination: not IN.
+  l.update(sample(1200,{longitude:9,engineN1:[1,1]}));
+  l.update(sample(1203,{longitude:9,engineN1:[1,1]}));
+  assert.equal(l.events.in,null);
+  // On the stand but one engine is still above 3% N1.
+  l.update(sample(1206,{longitude:9.99,engineN1:[22,1]}));
+  assert.equal(l.events.in,null);
+  l.update(sample(1209,{longitude:9.99,engineN1:[2,2]}));
+  assert.equal(l.events.in.simTimeSec,1209);
+});
+test('IN records the shutdown sample without waiting, and pauses cannot trigger it',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000));l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  const running=(t,extra={})=>sample(t,{longitude:10,engineN1:[22,22],...extra});
+  const shut=(t,extra={})=>sample(t,{longitude:10,engineN1:[0,0],...extra});
+  l.update(running(1200));l.update(running(1203));l.update(running(1259));assert.equal(l.events.in,null);
+  // A paused sample is skipped entirely, so it cannot record IN.
+  l.update(shut(1260,{paused:true}));
+  assert.equal(l.events.in,null);
+  l.update(shut(1263));
+  assert.equal(l.events.in.simTimeSec,1263);
+  assert.equal(l.events.in.unix,1263);
+});
+
+
+test('real clock records wall time and switching clocks restores the same captured event',()=>{
+  const l=new LiveFlight(plan(),'real');
+  l.update(sample(1000,{receivedAtMs:10000000}));
+  l.update(sample(1100,{receivedAtMs:10010000,groundSpeedMps:2}));
+  assert.equal(l.events.out.unix,10010);
+  assert.equal(l.result().etaUnix,11210);
+  l.setTimeSource('simulator');assert.equal(l.events.out.unix,1100);
+  l.setTimeSource('real');assert.equal(l.events.out.unix,10010);
+  assert.equal(l.result().clockSource,'Computer UTC');
+});
+test('IN keeps both clocks when the selected clock changes before the shutdown',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000,{receivedAtMs:10000000}));
+  l.update(sample(1100,{receivedAtMs:10100000,onGround:false,engineN1:[85,85]}));
+  l.update(sample(1200,{receivedAtMs:10200000,longitude:10,engineN1:[22,22]}));
+  l.setTimeSource('real');
+  l.update(sample(1203,{receivedAtMs:10203000,longitude:10,engineN1:[0,0]}));
+  assert.equal(l.events.in.unix,10203);
+  l.setTimeSource('simulator');assert.equal(l.events.in.unix,1203);
+});
+test('real time remains usable without XP zulu time and rejects invalid clock choices',()=>{
+  const l=new LiveFlight(plan(),'real');
+  l.update(sample(1000,{receivedAtMs:10000000,zuluTimeSec:null}));
+  l.update(sample(1100,{receivedAtMs:10010000,zuluTimeSec:null,groundSpeedMps:2}));
+  assert.equal(l.events.out.unix,10010);
+  assert.throws(()=>l.setTimeSource('bad'));
+});
+test('weight margin compares the available weight against its maximum, never against OFP',()=>{
+  assert.equal(weightMargin(240000,245000,250000),-5000);
+  assert.equal(weightMargin(240000,null,250000),-10000);
+  assert.equal(weightMargin(240000,251000,250000),1000);
+  assert.equal(weightMargin(240000,245000,null),null);
+  assert.equal(weightMargin(240000,245000,0),null);
+});
+
+test('margin close to the limit turns red in the displayed thousands unit',()=>{
+  assert.equal(marginAlert(-4999),true);
+  assert.equal(marginAlert(0),true);
+  assert.equal(marginAlert(-5000),false);
+  assert.equal(marginAlert(-10000),false);
+  assert.equal(marginAlert(6000),true);
+  assert.equal(marginAlert(null),false);
+});

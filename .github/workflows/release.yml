@@ -1,0 +1,135 @@
+name: Release
+
+# Publishes the Windows portable release when package.json's version changes on main.
+# Every pull request runs the same build as a dry run, so app-only changes are tested too.
+# See docs/updates.md for the full release process.
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and verify without publishing
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.ref) || 'release-main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Plan
+        id: plan
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          release=$(gh release view "$tag" --json isDraft 2>/dev/null || echo null)
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then tag_exists=true; else tag_exists=false; fi
+          node tools/release/release-plan.mjs --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --version "$version" \
+            --latest "$latest" --release "$release" --tag-exists "$tag_exists" --dry-run "$DRY_RUN" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: steps.plan.outputs.action != 'skip'
+        run: node --test
+
+      - name: Build launcher
+        if: steps.plan.outputs.action != 'skip'
+        shell: pwsh
+        run: ./tools/bridge/build.ps1
+
+      - name: Build release
+        if: steps.plan.outputs.action != 'skip'
+        shell: pwsh
+        run: ./tools/release/build-release.ps1
+
+      - name: Summarize
+        if: steps.plan.outputs.action != 'skip'
+        env:
+          ACTION: ${{ steps.plan.outputs.action }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          REASON: ${{ steps.plan.outputs.reason }}
+        run: |
+          {
+            echo "### AkiEFB $TAG · $ACTION"
+            echo "$REASON"
+            echo ""
+            echo "- Full package: $(du -h "dist/AkiEFB-$VERSION-win64.zip" | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep package for verification or publishing
+        if: steps.plan.outputs.action != 'skip'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/AkiEFB-${{ steps.plan.outputs.version }}-win64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      latest: ${{ steps.plan.outputs.latest }}
+      replace_draft: ${{ steps.plan.outputs.replace_draft }}
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && needs.build.outputs.action == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+
+      # A failed upload leaves the draft available for inspection.
+      - name: Publish
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          LATEST: ${{ needs.build.outputs.latest }}
+          REPLACE_DRAFT: ${{ needs.build.outputs.replace_draft }}
+        run: |
+          set -euo pipefail
+          if [ "$REPLACE_DRAFT" = true ]; then gh release delete "$TAG" --yes; fi
+          notes=(--generate-notes)
+          if [ -n "$LATEST" ]; then notes+=(--notes-start-tag "$LATEST"); fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "AkiEFB $TAG" "${notes[@]}"
+          package="AkiEFB-$VERSION-win64.zip"
+          gh release upload "$TAG" "$package"
+          actual=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          if [ "$package" != "$actual" ]; then
+            echo "::error::The draft $TAG does not contain exactly the Windows portable ZIP."
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false --latest
+          echo "Published $TAG with $package" >> "$GITHUB_STEP_SUMMARY"

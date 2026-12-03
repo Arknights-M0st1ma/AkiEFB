@@ -1,0 +1,40 @@
+# LOG
+
+LOG highlights the next waypoint in cyan with a **NEXT** label, independently of manual row selection. The calculation uses aircraft progress along the route, including the first leg from the departure airport. It keeps the target until the aircraft passes the waypoint, even after entering its capture radius. An active Direct to takes precedence. Skipped fixes and fixes without coordinates are excluded. The last waypoint clears the target after passage. Pause preserves it, while stale data, disconnection or replay clear the live highlight. **Follow** controls automatic scrolling.
+
+## Layout and sources
+
+The page groups waypoint, leg, position and wind, fuel, and time columns. FIR separators show the name and code above each consecutive group. SimBrief provides FIR codes and winds. The name mapping is documented in `src/vendor/README.md`. Planned UTC is formatted as `HHMMz`, and smaller `HHMML` text gives local time. The offline time zone library uses coordinates to find an IANA zone, and Intl applies the rules for the event date. It can return nautical time at sea or a civil zone near islands. Boundary precision is appropriate for simulation. Hover over a local time to inspect its zone.
+
+MTR is magnetic track, MORA is in hundreds of feet, TTR is cumulative planned minutes from OFF, and DTG is remaining route distance. GS and TAS are in knots. OFP Fuel shows planned onboard fuel, while Min Fuel shows the minimum required. The table uses platform fonts and tabular figures. `#7bc3e6` is the shared live-data accent for actual values and actual-based estimates. Limit and delay colors take precedence. Page transitions take 220 ms and honor reduced-motion settings, including automatic LOG and PTS positioning.
+
+Actual fuel, GS, TAS and weight come from simulator telemetry. The active target can display live data and a passed point uses its captured snapshot. X-Plane ground speed comes from `sim/flightmodel/position/groundspeed` in m/s and is converted to kt. TAS comes from `sim/cockpit2/gauges/indicators/true_airspeed_kts_pilot`. Fuel and weight are stored in kg. Older records without speed snapshots remain blank. An estimated future fuel value carries `EST`, a sensed actual value `ACT`, and a manual override `MAN`. A positive time delta is late.
+
+## Direct to and manual checks
+
+- Use the top **DCT TO** button or a waypoint record to select a future waypoint. Submitting requires fresh airborne telemetry with pause and replay disabled. Direct to changes EFB route tracking and leaves the simulator's FMC alone.
+- Original OFP rows, time, fuel and distance stay available for comparison. Intermediate waypoints skipped by Direct to are marked `SKIP` without an ATA or fuel value. LOG and PTS share the state. The map draws a dashed segment to the target.
+- Select the active DCT target's × to cancel it and restore pending skips from that operation. Confirmed skips from an earlier operation remain recorded.
+- Direct to suspends downstream estimates until target passage provides an actual time and fuel anchor. Without a manual Direct to, a bypass requires continuous valid samples and observed passage of a later waypoint. Gaps, pause, replay and repositioning leave passage unknown.
+- Turn on **Edit** to open a check by selecting the row, or select Actual Fuel or ATA/EST directly. **Current waypoint** jumps to the target. Manual scrolling pauses follow mode.
+- Enter UTC date and time. Fuel input uses T for a kg plan or klb for an lb plan, to three decimal places. **Use current XP** fills fresh values and **Save check** records them. **Use sensed record** removes a manual override, leaving the sensed value or a blank. If the display clock changes with a check open, reopen the check before saving.
+
+## Recording and estimates
+
+`src/navlog.mjs` captures simulator UTC, PC receipt UTC, fuel and sample time on the server even when LOG and OTP are closed. LOG and PTS share the data over SSE. Old browser PTS records remain a display fallback.
+
+Automatic passage requires continuous motion in flight within 1 NM of the fix or entry into a 0.5 NM capture radius. Indexes distinguish duplicate waypoint IDs. Pause, replay, stale telemetry, ground taxi, reversed or discontinuous time and repositioning do not create passage records. Parallel tracks, holding patterns and nearby fixes still need real-flight calibration.
+
+`.local/navlog-records.json` retains up to 30 flights, keyed by flight and route coordinates. The server serializes temporary writes and renames the result. It preserves sensed and manual entries. A different route for the same callsign and departure time uses a separate record.
+
+Time estimates add the remaining OFP timing differences to the latest actual passage or actual OFF. Fuel estimates subtract remaining OFP consumption from the latest actual fuel check. The same method extends to destination ETA and EFOB. These are projections from the OFP and the latest check. Unobserved reroutes require new data. Fuel trend uses 15 to 120 seconds of valid simulated elapsed time. Pause, replay, disconnection, refueling and clock jumps reset the sample window. Switching the display clock does not change the trend denominator.
+
+## Compatibility and API
+
+LOG uses the OFP confirmed for the current bridge session. Waypoint records match the flight and route signature. Missing values remain blank, with leg distances and durations derived from coordinates and adjacent cumulative times when available.
+
+`POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. It accepts `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
+
+## Verification
+
+Automated coverage includes repeated IDs, passage interpolation, invalid sample exclusion, fuel trend, overrides and resets, restoration, route isolation, estimates, units and older plans. A 1024×768 landscape browser verified manual entry, persistence through refresh and service restart, and restoring a sensed value. A physical iPad and a live simulator flight remain to be checked.

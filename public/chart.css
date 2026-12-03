@@ -1,0 +1,197 @@
+.chart-view {
+  --chart-route-width:clamp(230px,25vw,320px);
+  --chart-route-motion:240ms cubic-bezier(.2,.75,.25,1);
+  --chart-water:#d4e3e9;
+  --chart-grid:#75929c38;
+  --chart-ink:#263c54;
+  --chart-route:#8e2478;
+  --chart-aircraft:#0877e2;
+  --chart-departure:#176784;
+  --chart-arrival:#985017;
+  --chart-high:#456287;
+  --chart-low:#246171;
+  --chart-airports:#3b5977;
+  --chart-vor:#395783;
+  --chart-ndb:#755382;
+  --chart-fir:#26669d;
+  --chart-acc:#4d731f;
+  --chart-tma:#83477e;
+  --chart-ctr:#816527;
+  --basemap-land:#f2efe2;
+  --basemap-shore:#9eb2b2;
+  --basemap-lake:var(--chart-water);
+  --chart-chrome:#18263a;
+  --chart-border:#46566b;
+  --chart-control:#213149;
+  --chart-panel:#f4f5f7;
+  --chart-panel-edge:#d4dae2;
+  --chart-selected:#d0e3f1;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 0px;
+  grid-template-rows:minmax(0,1fr);
+  position:relative;
+  min-height:0;
+  overflow:hidden;
+  isolation:isolate;
+  background:var(--chart-water);
+  transition:grid-template-columns var(--chart-route-motion);
+}
+.chart-view[data-route-open="true"] {grid-template-columns:minmax(0,1fr) var(--chart-route-width)}
+.chart-view[data-theme="night"] {
+  --chart-water:#111c2a;
+  --chart-grid:#738b9a31;
+  --chart-ink:#d8e4f1;
+  --chart-route:#f1a9eb;
+  --chart-aircraft:#70c8ff;
+  --chart-departure:#8bd5ee;
+  --chart-arrival:#ffc28e;
+  --chart-high:#91b2d7;
+  --chart-low:#80bdc0;
+  --chart-airports:#afccee;
+  --chart-vor:#9bbce9;
+  --chart-ndb:#d6a5db;
+  --chart-fir:#8fc3fa;
+  --chart-acc:#b3d682;
+  --chart-tma:#e0a6dc;
+  --chart-ctr:#e4c783;
+  --basemap-land:#28323a;
+  --basemap-shore:#52646f;
+  --chart-panel:#152335;
+  --chart-panel-edge:#32445a;
+  --chart-selected:#2d4866;
+}
+.chart-view[data-vfr="true"]:not([data-theme="night"]) {--basemap-land:#d4dbc3}
+.chart-view[data-vfr="true"][data-theme="night"] {--basemap-land:#2b3a37}
+.chart-map,.chart-toolbar,.chart-tools,.chart-credit,.chart-empty {grid-area:1/1}
+.chart-map {position:relative;overflow:hidden;touch-action:none;cursor:grab}
+.chart-map:active {cursor:grabbing}
+.chart-map .map-scene>* {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#chart-base {overflow:visible}
+.chart-base-land {fill:var(--basemap-land)}
+.chart-base-lakes {fill:var(--basemap-lake)}
+.chart-toolbar,.chart-route-toggle,.chart-tools,.chart-credit,.chart-empty {z-index:1}
+.chart-toolbar {display:flex;align-items:flex-start;gap:4px;place-self:start;margin:10px}
+.chart-view :is(.chart-toolbar,.chart-tools) button,
+.chart-view .chart-route-toggle,.chart-north,.chart-scale {
+  min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid var(--chart-border);border-radius:5px;padding:0 10px;
+  background:var(--chart-chrome);color:#f0f5fb;font-size:13px;white-space:nowrap;
+}
+.chart-view :is(.chart-toolbar,.chart-tools) button:hover,
+.chart-view .chart-route-toggle:hover,
+.chart-view button[aria-expanded="true"],.chart-view button[aria-pressed="true"] {background:var(--chart-control);border-color:#87a8ce}
+.chart-view button svg {
+  width:17px;height:17px;flex:0 0 17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;
+}
+.chart-layers {position:relative}
+.chart-layer-list {
+  position:absolute;top:calc(100% + 5px);left:0;width:max-content;
+  max-height:calc(100dvh - 155px);overflow:auto;overscroll-behavior:contain;
+  display:grid;padding:4px 0;border:1px solid var(--chart-border);border-radius:5px;
+  color:#edf2fa;background:var(--chart-chrome);font-size:13px;box-shadow:0 3px 12px #0d182938;
+}
+.chart-layer-list label {display:flex;align-items:center;gap:8px;padding:7px 12px;min-height:34px;cursor:pointer}
+.chart-layer-list label:hover {background:var(--chart-control)}
+.chart-layer-list input {margin:0;accent-color:#93b8e5}
+.chart-view .chart-layer-list button {margin:4px 9px;text-align:left;justify-content:flex-start}
+.chart-key {width:11px;height:11px;border:1px solid var(--key)}
+.chart-key.high,.chart-key.low {height:0;border-width:1px 0 0;--key:#9ab6d8}
+.chart-key.high {border-style:dashed}
+.chart-key.low {--key:#7dcbc8}
+.chart-key.airports {--key:#afccee;border-radius:50%;position:relative}
+.chart-key.airports::after {content:"";position:absolute;top:4px;left:1px;width:7px;border-top:1px solid var(--key);transform:rotate(-45deg)}
+.chart-key.fixes {--key:#e9ecf4;transform:scale(.65) rotate(45deg)}
+.chart-key.vor {background:#9eb9e4;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);border:0}
+.chart-key.ndb {--key:#d6a5db;border-style:dotted;border-radius:50%}
+.chart-key:is(.fir,.acc,.tma,.ctr) {border-radius:2px}
+.chart-key.fir {--key:#8fc3fa;border-style:dashed}
+.chart-key.acc {--key:#b3d682;border-style:dotted}
+.chart-key.tma {--key:#e0a6dc}
+.chart-key.ctr {--key:#e4c783}
+.chart-view .chart-route-toggle {position:absolute;top:10px;right:10px;z-index:3}
+.chart-route {
+  grid-area:1/2;width:var(--chart-route-width);z-index:2;
+  display:flex;flex-direction:column;min-height:0;padding-top:55px;
+  overflow:auto;overscroll-behavior:contain;
+  border-left:1px solid var(--chart-border);background:var(--chart-panel);color:var(--chart-ink);
+  visibility:hidden;opacity:.5;
+  transition:opacity var(--chart-route-motion),visibility 0s linear 240ms;
+}
+.chart-view[data-route-open="true"] .chart-route {visibility:visible;opacity:1;transition-delay:0s}
+.chart-route>* {flex:none}
+.chart-route header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 13px 8px}
+.chart-route h2 {font-size:16px}
+.chart-route small {font-size:11px;color:inherit;opacity:.8;white-space:nowrap}
+#chart-route-text {padding:0 13px 10px;font:12px/1.5 "EFB Mono",monospace;overflow-wrap:anywhere}
+#chart-route-text:empty {display:none}
+.chart-weather {border-block:1px solid var(--chart-panel-edge);margin-bottom:10px;font:12px/1.4 "EFB Mono",monospace}
+.chart-weather>div {display:grid;gap:3px;padding:8px 13px}
+.chart-weather>div+div {border-top:1px solid var(--chart-panel-edge)}
+.chart-weather-title {display:flex;justify-content:space-between;gap:6px}
+.chart-weather-title [data-side="departure"] {color:var(--chart-departure)}
+.chart-weather-title [data-side="arrival"] {color:var(--chart-arrival)}
+.chart-weather-report {overflow-wrap:anywhere}
+.chart-weather-wind {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-weight:500}
+.chart-wind-value,.chart-wind-gust {display:inline-flex;align-items:center;gap:3px}
+.chart-wind-value {padding:2px 5px;border-radius:3px;background:var(--chart-selected);white-space:nowrap}
+.chart-wind-value[data-tailwind="true"] {color:var(--chart-ctr)}
+.chart-wind-value svg {width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.chart-wind-gust {margin-left:3px;opacity:.85}
+.chart-wind-gust svg {width:12px;height:12px}
+.chart-terminal {
+  display:grid;gap:6px;padding:8px 13px;border-top:1px solid var(--chart-panel-edge);
+  font:12px/1.4 "EFB Mono",monospace;
+}
+.chart-terminal p {display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere}
+.chart-terminal b {flex:none}
+.chart-terminal b[data-side="departure"] {color:var(--chart-departure)}
+.chart-terminal b[data-side="arrival"] {color:var(--chart-arrival)}
+.chart-terminal [role="status"] {padding-left:31px;opacity:.85}
+.chart-route ol {list-style:none;margin:0;padding:0}
+.chart-route li {border-top:1px solid var(--chart-panel-edge)}
+.chart-route li button {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;text-align:left;gap:8px;
+  width:100%;min-height:38px;padding:6px 13px;color:inherit;font:12px "EFB Mono",monospace;
+}
+.chart-route li button:hover:not(:disabled),.chart-view .chart-route li button[aria-pressed="true"] {background:var(--chart-selected)}
+.chart-route li button:disabled {opacity:.7}
+.chart-route li button[data-side="departure"] b {color:var(--chart-departure)}
+.chart-route li button[data-side="arrival"] b {color:var(--chart-arrival)}
+.chart-route li small {overflow:hidden;text-overflow:ellipsis}
+.chart-tools {display:grid;justify-items:end;gap:4px;place-self:end;margin:10px}
+.chart-view .chart-tools button,.chart-view .chart-north {width:36px;padding:0}
+.chart-view .chart-tools button {font-size:19px}
+.chart-view #chart-follow:disabled {opacity:.5}
+.chart-view #chart-follow[aria-pressed="true"] {background:#235980;border-color:#9bd6ff}
+.chart-symbol-picker {position:relative}
+.chart-symbol-menu {
+  position:absolute;right:calc(100% + 6px);top:0;display:grid;padding:4px;
+  border:1px solid var(--chart-border);border-radius:5px;background:var(--chart-chrome);
+}
+.chart-view .chart-symbol-menu button {width:124px;font:13px "EFB Sans",sans-serif;justify-content:flex-start;padding:0 9px;border-color:transparent}
+.chart-view .chart-symbol-menu button[aria-pressed="true"] {border-color:#87a8ce}
+.chart-view button svg.chart-aircraft-glyph {width:21px;height:21px;flex-basis:21px;fill:#8ccdff;stroke:#0b182b;stroke-width:1.1;fill-rule:evenodd}
+.chart-view .chart-north {display:grid;gap:0;place-content:center;text-align:center;font-size:14px;line-height:1;color:#d7e7fb}
+.chart-north b {font-size:10px}
+.chart-view .chart-scale {min-height:0;display:grid;padding:5px 7px;justify-items:center;font-size:10px;gap:2px}
+.chart-scale::before {content:"";width:var(--scale,35px);height:4px;border:solid currentColor;border-width:0 1px 1px}
+.chart-credit,.chart-empty {
+  border-radius:4px;padding:4px 6px;background:var(--chart-chrome);color:#e7eff7;font-size:11px;pointer-events:none;
+}
+.chart-credit {place-self:end start;display:flex;flex-wrap:wrap;gap:8px;margin:10px;max-width:calc(100% - 95px)}
+.chart-credit span:empty {display:none}
+.chart-empty {place-self:center;padding:8px 12px;font-size:13px}
+.chart-view[data-aircraft="true"] .chart-empty {display:none}
+@media (max-width:650px) {
+  .chart-view[data-route-open="true"] {grid-template-columns:minmax(0,1fr) 0px}
+  .chart-route {
+    position:absolute;inset:0 0 0 auto;width:min(76vw,280px);transform:translateX(100%);
+    transition:transform var(--chart-route-motion),opacity var(--chart-route-motion),visibility 0s linear 240ms;
+  }
+  .chart-view[data-route-open="true"] .chart-route {transform:translateX(0)}
+  .chart-toolbar {z-index:3}
+  .chart-view[data-route-open="true"] .chart-toolbar {display:none}
+}
+@media (prefers-reduced-motion:reduce) {
+  .chart-view,.chart-route {transition:none}
+}

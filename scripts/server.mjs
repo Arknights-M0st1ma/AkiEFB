@@ -1,0 +1,553 @@
+import { createServer } from 'node:http';
+import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { createPlanStore } from '../src/plan-store.mjs';
+import { OpsRecorder, matchTouchdownRunway } from '../src/ops.mjs';
+import { XPlaneService } from '../src/xplane.mjs';
+import { MsfsService } from '../src/msfs.mjs';
+import { chartProcedureQuery, chartQuery, readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readGroundNavdata } from '../src/navdata.mjs';
+import { createDepartureData } from '../src/departure-data.mjs';
+import { Cabin, validCabinVolume } from '../src/cabin.mjs';
+import { enrouteAirports } from '../src/enroute-airports.mjs';
+import { createWxData } from '../src/wx-data.mjs';
+import { weatherFetch } from '../src/weather-fetch.mjs';
+import { createNavigraph, navigraphCredentials } from '../src/navigraph.mjs';
+import { createGroundMap, readProjectLayout } from '../src/ground-map.mjs';
+import { normalizeCrew, savedCrew } from '../src/crew.mjs';
+import { serveManuals } from '../src/manuals.mjs';
+import { createGitHubAccess, isLocalAccessRequest } from '../src/github-access.mjs';
+import { createGitHubManuals } from '../src/github-manuals.mjs';
+import { createGitHubCabinPacks } from '../src/github-cabin-packs.mjs';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import * as http from 'node:http';
+import { distanceNm } from '../public/navlog-model.js';
+import { airlineLogoPath } from '../public/airline-logos.js';
+
+// Use configured proxy variables when available; preserve certificate validation.
+http.setGlobalProxyFromEnv?.();
+
+const root = new URL('../public/', import.meta.url);
+const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const localManuals = new URL('../.local/manuals/', import.meta.url);
+const manualsPath = await readFile(new URL('../.local/manuals-path.txt', import.meta.url), 'utf8').catch(error => {
+  if (error.code !== 'ENOENT') console.warn('Manual folder configuration could not be read:', error.code);
+  return '';
+});
+const manualsDirectory = process.env.AKIEFB_MANUALS_PATH || manualsPath.replace(/^\uFEFF/u, '').trim() || fileURLToPath(localManuals);
+// The launcher supplies a per-process key over its private stdin pipe.
+let launcherKey;
+let launcherSession;
+function validResourceSession(session) {
+  return typeof session?.login === 'string' && session.login
+    && typeof session.token === 'string' && /^ghu_[A-Za-z0-9]+$/u.test(session.token)
+    && Number.isFinite(session.expiresAt) && session.expiresAt > Date.now();
+}
+try {
+  if (!process.stdin.isTTY && process.argv.includes('--launcher-auth')) {
+    const { key, session } = JSON.parse(readFileSync(0, 'utf8'));
+    if (typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key)) {
+      launcherKey = key;
+      if (validResourceSession(session)) launcherSession = session;
+    }
+  }
+} catch { /* Standalone mode can still serve local features. */ }
+let githubAccess = createGitHubAccess({ initialSession: launcherSession });
+launcherSession = undefined;
+let loginRequestUntil = 0;
+const loginRequested = () => Date.now() < loginRequestUntil;
+const githubManuals = createGitHubManuals({
+  token: () => githubAccess.launcherSession()?.token,
+  tag: process.env.AKIEFB_MANUALS_RELEASE_TAG || undefined,
+  cacheDirectory: fileURLToPath(new URL('../.local/manuals-cache/', import.meta.url)),
+});
+const accessHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+function flightReply(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { ...accessHeaders, 'Content-Length': Buffer.byteLength(body) }).end(body);
+}
+const getPlan = createPlanStore({ directory: new URL('../.local/', import.meta.url) });
+const port = Number(process.env.PORT || 4173);
+const navlogFile=new URL('../.local/navlog-records.json',import.meta.url);
+let navlogRecords={};
+try {
+  const saved=JSON.parse(await readFile(navlogFile,'utf8'));
+  if(saved && typeof saved==='object' && !Array.isArray(saved))navlogRecords=saved;
+} catch(e) {if(e.code!=='ENOENT')console.warn('Navlog records could not be loaded:',e.message);}
+const simulators = {xplane:new XPlaneService({navlogRecords}),msfs2024:new MsfsService({navlogRecords})};
+let simulator = simulators.xplane;
+const bridgeId = randomUUID(), flightPreviews = new Map();
+let activeFlight = null;
+const conclusionFile = new URL('../.local/flight-conclusion.json', import.meta.url);
+let lastConclusion = null, ops = null, conclusionSave = Promise.resolve();
+try {
+  const report = JSON.parse(await readFile(conclusionFile, 'utf8'));
+  if (report?.version === 1 && typeof report.id === 'string') lastConclusion = report;
+} catch (error) { if (error.code !== 'ENOENT') console.warn('Flight conclusion could not be loaded:', error.message); }
+const visibleConclusion = () => activeFlight ? (ops?.id === activeFlight.id ? ops.report : null) : lastConclusion;
+const opsState = () => {
+  const report = visibleConclusion();
+  return { phase: report ? 'complete' : activeFlight ? ops?.phase ?? 'recording' : 'idle', reportId: report?.id ?? null };
+};
+const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, flight: activeFlight, seenEvents });
+const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, flightId: activeFlight?.id ?? null, ops: opsState() });
+let xplaneTarget = [process.env.XPLANE_HOST || '127.0.0.1',Number(process.env.XPLANE_PORT || 8086)];
+const cabin = new Cabin();
+const cabinPacks = createGitHubCabinPacks({ cabin, token: () => githubAccess.launcherSession()?.token });
+const events = new EventEmitter();
+events.on('state', state => cabin.update(state));
+let navlogSave=Promise.resolve();
+function saveNavlog(records) {
+  const json=JSON.stringify(records);
+  navlogSave=navlogSave.catch(()=>{}).then(async()=>{
+    await mkdir(new URL('../.local/',import.meta.url),{recursive:true});
+    const temp=new URL('../.local/navlog-records.tmp',import.meta.url);
+    await writeFile(temp,json);await rename(temp,navlogFile);
+  });
+  navlogSave.catch(error=>console.warn('Navlog save failed:',error.message));
+}
+function touchdownLocation(contact, plan) {
+  if (!contact || ![contact.latitude, contact.longitude].every(Number.isFinite)) return null;
+  const { flight } = plan;
+  const airports = new Map([
+    [flight.destination, { latitude: flight.destinationLatitude, longitude: flight.destinationLongitude }],
+    [flight.alternate, {}],
+    ...(plan.alternates ?? []).map(item => [item.icao, item]),
+    [flight.origin, { latitude: flight.originLatitude, longitude: flight.originLongitude }],
+  ]);
+  let nearest = null, nearestDistance = 8;
+  for (const [icao, fallback] of airports) {
+    if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) continue;
+    let airport;
+    try {
+      const data = readGroundNavdata(icao);
+      const runway = matchTouchdownRunway(contact, data);
+      if (runway) return runway;
+      airport = data.airport;
+    } catch (error) { console.warn('Touchdown runway could not be read:', error.message); }
+    const candidate = airport ? { latitude: airport.lat, longitude: airport.lon } : fallback;
+    if (![candidate.latitude, candidate.longitude].every(Number.isFinite)) continue;
+    const distance = distanceNm(contact, candidate);
+    if (distance < nearestDistance) { nearest = { icao }; nearestDistance = distance; }
+  }
+  return nearest;
+}
+
+function recordConclusion(report) {
+  if (report.landing) report.landing.location = touchdownLocation(report.landing.contacts[0], activeFlight.plan);
+  lastConclusion = report;
+  const json = JSON.stringify(report);
+  conclusionSave = conclusionSave.catch(() => {}).then(async () => {
+    await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
+    const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
+    await writeFile(temp, json);
+    await rename(temp, conclusionFile);
+  });
+  conclusionSave.catch(error => console.warn('Flight conclusion could not be saved:', error.message));
+}
+
+for(const service of Object.values(simulators)) {
+  service.on('state',state=>{if(service===simulator)events.emit('state',telemetryState(state));});
+  service.on('navlog',saveNavlog);
+  service.on('sample', (sample, live) => {
+    if (service !== simulator || !ops || ops.id !== activeFlight?.id) return;
+    const report = ops.update(sample, live);
+    if (report) recordConclusion(report);
+  });
+  service.on('gap', () => { if (service === simulator && !ops?.report) ops?.gap(); });
+}
+const settingsFile = process.env.AKIEFB_SETTINGS_FILE
+  ? pathToFileURL(process.env.AKIEFB_SETTINGS_FILE)
+  : new URL('../.local/settings.json', import.meta.url);
+let settings = {};
+try {
+  const saved=JSON.parse(await readFile(settingsFile,'utf8'));
+  if(saved && typeof saved==='object' && !Array.isArray(saved))settings=saved;
+} catch(e) { if(e.code!=='ENOENT')console.warn('Settings could not be loaded:',e.message); }
+if(Object.hasOwn(simulators,settings.simulator))simulator=simulators[settings.simulator];
+if(['simulator','real'].includes(settings.timeSource))simulator.setTimeSource(settings.timeSource);
+if(validCabinVolume(settings.cabinVolume))cabin.setVolume(settings.cabinVolume);
+if(validCabinVolume(settings.cabinMusicVolume))cabin.setMusicVolume(settings.cabinMusicVolume);
+// Account identifiers live with the rest of the settings so the EFB and the launcher read
+// the same value. The Hoppie logon code is stored now and used once DCL lands.
+const pilotIdPattern = /^\d{1,12}$/u;
+const acarsIdPattern = /^[A-Za-z0-9]{1,12}$/u;
+const storedPilotId = () => (typeof settings.simbriefPilotId === 'string' && pilotIdPattern.test(settings.simbriefPilotId)
+  ? settings.simbriefPilotId : '');
+const storedAcarsId = () => (typeof settings.hoppieAcarsId === 'string' ? settings.hoppieAcarsId : '');
+const bridgeSettings = () => ({ simbriefPilotId: storedPilotId(), hoppieAcarsId: storedAcarsId() });
+let settingsSave=Promise.resolve();
+function saveSettings(change, apply) {
+  settingsSave=settingsSave.catch(()=>{}).then(async()=>{
+    const next={...settings,...change};
+    // The temp file has to sit next to the target: a rename across devices fails with EXDEV.
+    await mkdir(new URL('.',settingsFile),{recursive:true});
+    const temp=new URL('settings.tmp',settingsFile);
+    await writeFile(temp,JSON.stringify(next));await rename(temp,settingsFile);
+    settings=next;apply();
+  });
+  return settingsSave;
+}
+function selectSimulator(name) {
+  const next=simulators[name];
+  if(next===simulator)return;
+  const {plan,timeSource}=simulator;
+  simulator.disconnect();
+  simulator.interrupt('The simulator changed. Start a new record.');
+  simulator=next;
+  if (activeFlight && !ops?.report) ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
+  simulator.setTimeSource(timeSource);
+  if(plan)simulator.setPlan(plan);
+  simulator.connect(...xplaneTarget);
+}
+const departureData = createDepartureData({ weatherFetcher: weatherFetch, weatherDirectory: new URL('../.local/wx/', import.meta.url) });
+const wxData = createWxData();
+const navigraph = createNavigraph({
+  directory: new URL('../.local/', import.meta.url),
+  credentials: navigraphCredentials({ file: new URL('../.local/navigraph-client.json', import.meta.url) }),
+});
+const groundMap = createGroundMap({ readLayout: readProjectLayout });
+const gzipAsync = promisify(gzip);
+simulator.connect(...xplaneTarget);
+async function jsonBody(req) {
+  let body='';
+  for await (const chunk of req) { body+=chunk; if(Buffer.byteLength(body)>8192) throw new Error('Request is too large'); }
+  return JSON.parse(body || '{}');
+}
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/github/login' && ['GET', 'POST'].includes(req.method)) {
+      if (!isLocalAccessRequest(req) || (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}`)) {
+        res.writeHead(403, accessHeaders).end();
+        return;
+      }
+      if (!launcherKey) { res.writeHead(409, accessHeaders).end(); return; }
+      if (req.method === 'POST') loginRequestUntil = Date.now() + 20 * 60_000;
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ requested: loginRequested() }));
+      return;
+    }
+    if (url.pathname === '/api/github/launcher' && ['GET', 'POST'].includes(req.method)) {
+      if (!isLocalAccessRequest(req) || req.headers.origin || !launcherKey || req.headers['x-akiefb-launcher'] !== launcherKey) {
+        res.writeHead(403, accessHeaders).end();
+        return;
+      }
+      if (req.method === 'POST') {
+        const { action, session } = await jsonBody(req);
+        if ((action === 'session' && !validResourceSession(session))
+            || !['session', 'cancel', 'logout'].includes(action)) {
+          res.writeHead(400, accessHeaders).end();
+          return;
+        }
+        if (action !== 'cancel') {
+          githubAccess.logout();
+          githubAccess = createGitHubAccess({ initialSession: action === 'session' ? session : undefined });
+        }
+        loginRequestUntil = 0;
+      }
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ requested: loginRequested() }));
+      return;
+    }
+    if (url.pathname === '/api/manuals' || url.pathname.startsWith('/api/manuals/')) {
+      if (!isLocalAccessRequest(req)) {
+        res.writeHead(403, accessHeaders).end(JSON.stringify({ code: 'windows-only' }));
+        return;
+      }
+      const catalog = url.pathname === '/api/manuals' && url.searchParams.get('local') !== '1';
+      const cloudFile = /^\/api\/manuals\/github(?::|%3a)\d+(?:\/cache)?$/iu.test(url.pathname);
+      const access = catalog || cloudFile ? await githubAccess.checkAccess() : null;
+      if (cloudFile && access.status !== 200) {
+        res.writeHead(access.status, accessHeaders).end(JSON.stringify({ code: access.code }));
+        return;
+      }
+      const cloudStatus = !catalog || access.status === 200 ? undefined
+        : access.status === 503 ? 'unavailable' : launcherKey ? 'sign-in' : 'launcher-required';
+      await serveManuals(req, res, url.pathname, manualsDirectory, access?.status === 200 ? githubManuals : undefined, cloudStatus);
+      return;
+    }
+    if (url.pathname === '/api/cabin-packs' && ['GET', 'POST'].includes(req.method)) {
+      if (!isLocalAccessRequest(req) || req.headers['x-akiefb-voice-packs'] !== '1' || req.headers.origin) {
+        res.writeHead(403, accessHeaders).end(JSON.stringify({ error: 'Use Voice packs in the Windows launcher.' }));
+        return;
+      }
+      const access = await githubAccess.checkAccess();
+      if (req.method === 'GET') {
+        const result = await cabinPacks.list({ includeCloud: access.status === 200 });
+        const needsSignIn = Boolean(launcherKey && [401, 403].includes(access.status));
+        res.writeHead(200, accessHeaders).end(JSON.stringify({ ...result, needsSignIn }));
+      } else {
+        if (access.status !== 200) {
+          res.writeHead(access.status, accessHeaders).end(JSON.stringify({
+            error: access.status === 503 ? 'GitHub is temporarily unavailable.' : 'Sign in to download voice packs.',
+          }));
+          return;
+        }
+        try {
+          await cabinPacks.start((await jsonBody(req)).id);
+          res.writeHead(202, accessHeaders).end('{}');
+        } catch (error) {
+          res.writeHead(400, accessHeaders).end(JSON.stringify({ error: error.message }));
+        }
+      }
+      return;
+    }
+    if (url.pathname === '/api/cabin' && ['GET', 'POST'].includes(req.method)) {
+      let status = 200, result;
+      try {
+        if (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}`) throw new Error('Use the EFB to control cabin audio');
+        if (req.method === 'GET') result = cabin.state();
+        else {
+          const body = await jsonBody(req);
+          if (body.action === 'volume' && validCabinVolume(body.volume)) {
+            await saveSettings({ cabinVolume: body.volume }, () => cabin.setVolume(body.volume));
+            result = cabin.state();
+          } else if (body.action === 'musicVolume' && validCabinVolume(body.volume)) {
+            await saveSettings({ cabinMusicVolume: body.volume }, () => cabin.setMusicVolume(body.volume));
+            result = cabin.state();
+          } else result = cabin.command(body);
+        }
+      } catch (error) { status = 400; result = { error: error.message }; }
+      res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
+      res.end(JSON.stringify(result)); return;
+    }
+    if (url.pathname === '/api/xplane/events' && req.method === 'GET') {
+      res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});
+      const send = s => res.write(`data: ${JSON.stringify(s)}\n\n`);
+      events.on('state',send); send(telemetryState());
+      const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),15000);
+      req.on('close',()=>{clearInterval(heartbeat);events.off('state',send);}); return;
+    }
+    if (url.pathname.startsWith('/api/xplane/') && req.method === 'POST') {
+      try {
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new Error('Use the EFB page for this action');
+        const b=await jsonBody(req);
+        if(url.pathname!=='/api/xplane/source' && b.simulator && b.simulator!==simulator.simulator)throw new Error('The simulator changed. Try again.');
+        switch(url.pathname) {
+          case '/api/xplane/navlog':
+            simulator.editNavlog(b);await navlogSave;break;
+          case '/api/xplane/settings':
+            if(!['simulator','real'].includes(b.timeSource))throw new Error('Invalid time source');
+            await saveSettings({timeSource:b.timeSource},()=>simulator.setTimeSource(b.timeSource));break;
+          case '/api/xplane/source':
+            if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))throw new Error('Select the simulator in the desktop launcher');
+            if(typeof b.simulator!=='string' || !Object.hasOwn(simulators,b.simulator))throw new Error('Unknown simulator');
+            await saveSettings({simulator:b.simulator},()=>selectSimulator(b.simulator));break;
+          case '/api/xplane/connect':
+            if(simulator===simulators.xplane){
+              const target=[b.host ?? xplaneTarget[0],b.port ?? xplaneTarget[1]];
+              simulator.connect(...target);xplaneTarget=target;
+            }else simulator.connect();
+            break;
+          case '/api/xplane/disconnect': simulator.disconnect(); break;
+          case '/api/xplane/start': {
+            if(!activeFlight) throw new Error('Confirm a flight plan first.');
+            if(String(b.pilotId)!==activeFlight.pilotId || b.flightKey!==simulator.live?.key) {
+              throw new Error('The plan changed. Refresh and start a new record.');
+            }
+            simulator.start(activeFlight.plan,b.references); break;
+          }
+          case '/api/xplane/out': simulator.markOut(); break;
+          default: throw new Error('Unknown action');
+        }
+        res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(telemetryState()));
+      } catch(e) {res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));} return;
+    }
+    if (url.pathname === '/api/crew' && ['GET', 'POST'].includes(req.method)) {
+      let status = 200, result;
+      try {
+        if (req.method === 'POST') {
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new Error('Use the EFB page to edit the crew');
+          const body = await jsonBody(req);
+          await saveSettings({ crew: body.reset === true ? undefined : normalizeCrew(body.crew) }, () => {});
+        }
+        result = savedCrew(settings);
+      } catch (error) { status = 400; result = { error: error.message }; }
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(result)); return;
+    }
+    if (url.pathname.startsWith('/api/navigraph/') && req.method === 'POST') {
+      let status = 200, result;
+      try {
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new Error('Use the EFB page to sign in');
+        if (url.pathname === '/api/navigraph/login') result = await navigraph.login();
+        else if (url.pathname === '/api/navigraph/cancel') { navigraph.cancel(); result = await navigraph.status(); }
+        else if (url.pathname === '/api/navigraph/logout') { await navigraph.logout(); result = await navigraph.status(); }
+        else { status = 404; result = { error: 'Unknown action' }; }
+      } catch (error) { status = 400; result = { error: error.message, code: error.code ?? null }; }
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(result)); return;
+    }
+    if (url.pathname === '/api/bridge-settings' && ['GET', 'POST'].includes(req.method)) {
+      try {
+        if (req.method === 'GET') { flightReply(res, 200, bridgeSettings()); return; }
+        if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
+          throw new Error('Set the account details in the desktop launcher');
+        }
+        const body = await jsonBody(req);
+        const change = {};
+        if (Object.hasOwn(body, 'simbriefPilotId')) {
+          const value = String(body.simbriefPilotId ?? '').trim();
+          if (value && !pilotIdPattern.test(value)) throw new Error('The SimBrief Pilot ID is the number in your SimBrief account settings');
+          change.simbriefPilotId = value;
+        }
+        if (Object.hasOwn(body, 'hoppieAcarsId')) {
+          const value = String(body.hoppieAcarsId ?? '').trim().toUpperCase();
+          if (value && !acarsIdPattern.test(value)) throw new Error('The Hoppie logon code is letters and digits');
+          change.hoppieAcarsId = value;
+        }
+        await saveSettings(change, () => {});
+        flightReply(res, 200, bridgeSettings());
+      } catch (error) {
+        flightReply(res, 400, { error: error.message });
+      }
+      return;
+    }
+    if (url.pathname === '/api/simbrief' && ['GET', 'POST'].includes(req.method)) {
+      if (req.method === 'GET') {
+        flightReply(res, 200, flightSession()); return;
+      }
+      const { origin, host } = req.headers;
+      const json = /^application\/json(?:\s*;|$)/iu.test(req.headers['content-type'] ?? '');
+      if (!json || (origin && origin !== new URL(`http://${host}`).origin)) {
+        flightReply(res, 403, { error: 'Open the EFB from the desktop bridge address to import a flight.' }); return;
+      }
+      try {
+        const { action, pilotId: suppliedPilotId, id, automatic } = await jsonBody(req);
+        let result = null;
+        if (action === 'fetch') {
+          const pilotId = typeof suppliedPilotId === 'string' ? suppliedPilotId.trim() : storedPilotId();
+          if (!pilotIdPattern.test(pilotId)) {
+            throw new Error(suppliedPilotId ? 'Enter a valid Pilot ID' : 'Set the SimBrief Pilot ID in the AkiEFB launcher');
+          }
+          if (automatic === true && activeFlight) {
+            flightReply(res, 200, flightSession()); return;
+          }
+          const { plan, stale, error } = await getPlan(pilotId, true);
+          if (stale) throw new Error(error);
+          if (res.destroyed) return;
+          if (automatic === true && activeFlight) {
+            flightReply(res, 200, flightSession()); return;
+          }
+          const preview = { id: randomUUID(), pilotId, plan };
+          flightPreviews.set(preview.id, preview);
+          if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);
+          result = { bridgeId, id: preview.id, flight: plan.flight, times: plan.planned.times };
+        } else if (action === 'confirm') {
+          if (activeFlight && activeFlight.id === id) result = flightSession();
+          else {
+            const preview = flightPreviews.get(id);
+            if (!preview) throw new Error('Fetch the flight plan again before confirming.');
+            const previous = activeFlight, record = simulator.live;
+            activeFlight = preview;
+            try { simulator.setPlan(preview.plan); }
+            catch (error) { activeFlight = previous; throw error; }
+            if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
+            else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });
+            flightPreviews.delete(id);
+            simulator.publish();
+            result = flightSession(simulator.live === record ? record.events : {});
+          }
+        } else if (action === 'discard') {
+          flightPreviews.delete(id);
+        } else throw new Error('Unknown flight action');
+        flightReply(res, 200, result);
+      } catch (error) {
+        flightReply(res, 400, { error: error.message });
+      }
+      return;
+    }
+    if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+    if (url.pathname === '/api/ops') {
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ ...opsState(), report: visibleConclusion() }));
+      return;
+    }
+    if (url.pathname === '/api/navigraph/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(await navigraph.status())); return;
+    }
+    if (url.pathname === '/api/chart' || url.pathname === '/api/chart/procedures') {
+      const procedures = url.pathname.endsWith('/procedures');
+      const query = (procedures ? chartProcedureQuery : chartQuery)(url.searchParams);
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      if (!query) {
+        res.writeHead(400, headers).end(JSON.stringify({ error: 'Invalid chart query' })); return;
+      }
+      const result = (procedures ? readChartProcedures : readChartNavdata)(query);
+      res.writeHead(200, headers).end(JSON.stringify(result)); return;
+    }
+    if (url.pathname === '/api/ground-map') {
+      const icao = url.searchParams.get('icao')?.trim().toUpperCase();
+      if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) {
+        res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Invalid airport ICAO' })); return;
+      }
+      const body = Buffer.from(JSON.stringify(await groundMap.get(icao)));
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+      if (/\bgzip\b/u.test(req.headers['accept-encoding'] ?? '') && body.length > 1024) {
+        res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }); res.end(await gzipAsync(body)); return;
+      }
+      res.writeHead(200, headers); res.end(body); return;
+    }
+    if (url.pathname === '/api/wx-grid' || url.pathname === '/api/wx-sigmets') {
+      let data;
+      if (url.pathname === '/api/wx-grid') {
+        const bounds = Object.fromEntries(['south', 'north', 'west', 'east'].map(key => {
+          const value = url.searchParams.get(key);
+          return [key, value?.trim() ? Number(value) : NaN];
+        }));
+        const { south, north, west, east } = bounds;
+        if (!Object.values(bounds).every(Number.isFinite) || south < -85 || north > 85 || north <= south ||
+            west < -180 || west >= 180 || east <= west || east - west > 360) {
+          res.writeHead(400, {'Content-Type':'application/json'}); res.end(JSON.stringify({error:'Invalid weather bounds'})); return;
+        }
+        data = await wxData.grid(bounds);
+      } else data = await wxData.sigmets();
+      res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
+      res.end(JSON.stringify(data)); return;
+    }
+    if (url.pathname === '/api/enroute-airports') {
+      const lat = url.searchParams.get('lat'), lon = url.searchParams.get('lon');
+      const latitude = Number(lat), longitude = Number(lon), aircraft = url.searchParams.get('aircraft')?.toUpperCase();
+      if (!lat?.trim() || !lon?.trim() || !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+          !Number.isFinite(longitude) || Math.abs(longitude) > 180 || !/^[A-Z0-9]{2,4}$/u.test(aircraft ?? '')) {
+        res.writeHead(400, {'Content-Type':'application/json'}); res.end(JSON.stringify({error:'Invalid position or aircraft'})); return;
+      }
+      const result = enrouteAirports({latitude,longitude,aircraft});
+      res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
+      res.end(JSON.stringify(result)); return;
+    }
+    if (['/api/airport-runways', '/api/airport-arrival', '/api/airport-atis', '/api/airport-weather'].includes(url.pathname)) {
+      const icao = url.searchParams.get('icao')?.trim().toUpperCase();
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) {
+        res.writeHead(400, headers); res.end(JSON.stringify({ error: 'Invalid airport ICAO' })); return;
+      }
+      const result = url.pathname === '/api/airport-runways' ? readAirportNavdata(icao)
+        : url.pathname === '/api/airport-arrival' ? readArrivalNavdata(icao)
+        : url.pathname === '/api/airport-atis' ? await departureData.atis(icao) : await departureData.weather(icao);
+      res.writeHead(200, headers); res.end(JSON.stringify(result)); return;
+    }
+    const logo = url.pathname.match(/^\/api\/logo\/([A-Z]{3})$/u);
+    const logoPath = logo ? airlineLogoPath(logo[1]) : null;
+    if (logo && !logoPath) { res.writeHead(404); res.end(); return; }
+    const path = logoPath ? logoPath.slice(1) : url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+    if (path.split(/[\\/]/u).some(p => p === '..') || path.includes('\0')) { res.writeHead(403); res.end(); return; }
+    const file = new URL(path, root);
+    if (!file.href.startsWith(root.href)) { res.writeHead(403); res.end(); return; }
+    const body = await readFile(fileURLToPath(file));
+    const ext = path.slice(path.lastIndexOf('.'));
+    res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(body);
+  } catch (e) {
+    res.writeHead(e.code === 'ENOENT' ? 404 : 502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: e.code === 'ENOENT' ? 'Not found' : e.message }));
+  }
+});
+server.listen(port, '0.0.0.0', () => {
+  try { cabinPacks.recover(); }
+  catch (error) { console.warn('Voice pack recovery failed:', error.code); }
+  const boundPort = server.address().port;
+  console.log(`AkiEFB ready: http://localhost:${boundPort}\nSame Wi-Fi iPad: http://<PC LAN IP>:${boundPort}`);
+});

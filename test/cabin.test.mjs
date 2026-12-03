@@ -1,0 +1,576 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { setImmediate as settle } from 'node:timers/promises';
+import { Cabin, cabinMusic } from '../src/cabin.mjs';
+import { CabinRules, cabinRules } from '../src/cabin-rules.mjs';
+
+const sample = (t, overrides={}) => ({
+  simTimeSec:t, receivedAtMs:t*1000, onGround:true, groundSpeedMps:0, aglM:0, elevationM:100, engineN1:[0,0], ...overrides,
+});
+const ktToMps = knots => knots * 1852 / 3600;
+
+test('cabin rules wait for completed audio and use observed telemetry, once per flight',()=>{
+  const rules=new CabinRules(cabinRules['jal-domestic']);
+  const advance=(from,to,data)=>Array.from({length:to-from+1},(_,i)=>rules.update(sample(from+i,data))).flat();
+  assert.deepEqual(rules.update(sample(0)),['boarding_started']);
+  assert.deepEqual(advance(1,15),[]);
+  rules.complete('boarding_started');
+  assert.deepEqual(advance(16,134),[]);
+  assert.deepEqual(advance(135,135),['cabin_check']);
+  const moving = sample(136, { groundSpeedMps: ktToMps(2) });
+  assert.deepEqual(rules.update(moving), []);
+  assert.deepEqual(rules.update(moving, { out: true }), ['pushback_started']);
+  rules.complete('pushback_started');
+  assert.deepEqual(advance(137,140,{groundSpeedMps:ktToMps(2)}),[]);
+  assert.deepEqual(advance(141,142,{groundSpeedMps:ktToMps(2)}),['safety_demo']);
+});
+
+test('all recorded pre-takeoff cues use the first ground landing-light transition after OUT', () => {
+  const expected = {
+    'jal-domestic': 'takeoff_announce',
+    'jal-domestic-haneda-departure': 'takeoff_announce',
+    'jal-international': 'pre_takeoff',
+    'ana-domestic': 'takeoff_announce',
+    'ana-international': 'pre_takeoff',
+    'cathay-pacific': 'pre_takeoff',
+    'lufthansa': 'takeoff_announce',
+  };
+  for (const [pack, preset] of Object.entries(cabinRules)) {
+    const [cue] = preset.find(([id]) => id === 'takeoff_announce' || id === 'pre_takeoff') ?? [];
+    assert.equal(cue, expected[pack], pack);
+    if (!cue) continue;
+    const rules = new CabinRules(preset);
+    rules.complete('safety_demo');
+    const fires = (t, landingLightsOn, out = true) => rules.update(sample(t, { landingLightsOn }), { out }).includes(cue);
+    assert.equal(fires(0, false, false), false, pack);
+    assert.equal(fires(1, true, false), false, pack);
+    assert.equal(fires(2, true), false, pack);
+    assert.equal(fires(3, undefined), false, pack);
+    assert.equal(fires(4, true), false, pack);
+    assert.equal(fires(5, false), false, pack);
+    assert.equal(fires(6, true), true, pack);
+    assert.equal(fires(7, false), false, pack);
+    assert.equal(fires(8, true), false, pack);
+  }
+});
+
+test('the pre-takeoff cue remembers the light transition while safety plays and expires at liftoff', () => {
+  const cases = [
+    { safetyEnds: 8, played: true, airborneAt: 15, expected: [9] },
+    { safetyEnds: 8, played: true, airborneAt: 9, expected: [] },
+    { safetyEnds: 8, played: false, airborneAt: 15, expected: [] },
+  ];
+  for (const { safetyEnds, played, airborneAt, expected } of cases) {
+    const rules = new CabinRules(cabinRules['jal-domestic-haneda-departure']);
+    assert.deepEqual(rules.update(sample(0)), ['cabin_check']);
+    const takeoff = [];
+    for (let t = 1; t <= 18; t++) {
+      const cues = rules.update(sample(t, {
+        onGround: t < airborneAt, landingLightsOn: t === 7 || t === airborneAt + 1,
+      }), { out: true });
+      if (t === 1) {
+        assert.deepEqual(cues, ['pushback_started']);
+        rules.complete('pushback_started');
+      }
+      if (t === 6) assert.deepEqual(cues, ['safety_demo']);
+      if (t === safetyEnds) rules.complete('safety_demo', { played });
+      if (cues.includes('takeoff_announce')) takeoff.push(t);
+    }
+    assert.deepEqual(takeoff, expected, `Safety ended at ${safetyEnds} (played: ${played}), liftoff at ${airborneAt}`);
+  }
+});
+
+test('liftoff expires only automatic pre-takeoff audio waiting in the PA queue', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-takeoff-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pack = 'ana-international';
+  const audio = join(root, pack, 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of ['safety_demo', 'taxi_hold', 'pre_takeoff']) await writeFile(join(audio, id + '.mp3'), '');
+  const played = [];
+  let endHold;
+  const cabin = new Cabin({ root, play(file) {
+    const id = basename(file, '.mp3');
+    played.push(id);
+    return id === 'taxi_hold' ? new Promise(resolve => { endHold = resolve; }) : Promise.resolve();
+  } });
+  const clock = Date.now();
+  const out = { source: 'manual' };
+  const update = (t, landingLightsOn, onGround = true) => cabin.update({
+    simulator: 'msfs2024', connection: 'connected', live: { flightKey: 'flight-1', events: t ? { out } : {} },
+    latest: sample(t, { receivedAtMs: clock + t * 1000, landingLightsOn, onGround }),
+  });
+  cabin.command({ action: 'pack', pack });
+  update(0, false);
+  cabin.command({ action: 'start' });
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.command({ action: 'play', id: 'safety_demo' });
+  await settle();
+  cabin.command({ action: 'play', id: 'taxi_hold' });
+  update(1, false);
+  update(2, true);
+  assert.deepEqual(cabin.state().queued, ['pre_takeoff']);
+  update(3, true, false);
+  endHold();
+  await settle();
+  assert.deepEqual(played, ['safety_demo', 'taxi_hold']);
+  assert.deepEqual(cabin.state().queued, []);
+  cabin.command({ action: 'play', id: 'pre_takeoff' });
+  await settle();
+  assert.equal(played.at(-1), 'pre_takeoff');
+});
+
+test('the Haneda descent announcement uses 20,000 ft above sea level', () => {
+  const rules = new CabinRules(cabinRules['jal-domestic-haneda-departure']);
+  const atAltitude = (t, feet) => sample(t, { onGround: false, elevationM: feet * .3048, aglM: 16000 * .3048 });
+  assert.deepEqual(rules.update(atAltitude(0, 19999)), []);
+  assert.deepEqual(rules.update(atAltitude(1, 20100)), []);
+  assert.deepEqual(rules.update(atAltitude(2, 19999)), ['arrival_30min']);
+  assert.deepEqual(rules.update(atAltitude(3, 20100)), []);
+  assert.deepEqual(rules.update(atAltitude(4, 19999)), []);
+});
+
+test('OOOI OUT interrupts boarding and runs the departure sequence for every pack', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-out-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sequences = {
+    'jal-domestic': ['pushback_started', 'safety_demo'],
+    'jal-domestic-haneda-departure': ['pushback_started', 'safety_demo'],
+    'jal-international': ['pushback_started', 'safety_demo'],
+    'ana-domestic': ['departure_welcome', 'safety_demo'],
+    'ana-international': ['departure_welcome', 'safety_demo', 'turbulence_safety', 'business_class_reminder'],
+    'hk-express': ['departure_welcome', 'safety_demo'],
+    'china-eastern': ['departure_welcome', 'safety_demo'],
+    'cathay-pacific': ['departure_welcome', 'safety_demo'],
+  };
+  for (const [pack, departure] of Object.entries(sequences)) {
+    const startsWithCabinCheck = pack === 'cathay-pacific' || pack === 'jal-domestic-haneda-departure';
+    const boarding = startsWithCabinCheck ? 'cabin_check' : 'boarding_started';
+    const audio = join(root, pack, 'audio');
+    await mkdir(audio, { recursive: true });
+    for (const [id] of cabinRules[pack]) await writeFile(join(audio, id + '.mp3'), '');
+    const played = [];
+    let boardingSignal;
+    const cabin = new Cabin({ root, play(file, signal) {
+      const id = basename(file, '.mp3');
+      played.push(id);
+      if (id !== boarding) return Promise.resolve();
+      boardingSignal = signal;
+      return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    } });
+    const clock = Date.now();
+    const state = (seconds, knots, events = {}) => ({
+      simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events },
+      latest: sample(seconds, { receivedAtMs: clock + seconds * 1000, groundSpeedMps: ktToMps(knots), engineN1: [22, 22] }),
+    });
+    cabin.command({ action: 'pack', pack });
+    cabin.update(state(0, 0));
+    cabin.command({ action: 'start' });
+    assert.deepEqual(played, [], pack);
+    cabin.command({ action: 'auto', enabled: true });
+    assert.deepEqual(played, [boarding], pack);
+    cabin.command({ action: 'play', id: 'doors_closed' });
+    cabin.update(state(1, 4));
+    assert.equal(boardingSignal.aborted, false, pack);
+    assert.deepEqual(cabin.state().queued, ['doors_closed'], pack);
+
+    // The OOOI update can have the same telemetry sample as the previous snapshot.
+    const events = { out: { source: 'manual' } };
+    cabin.update(state(1, 4, events));
+    assert.equal(boardingSignal.aborted, true, pack);
+    assert.deepEqual(cabin.state().queued, [departure[0]], pack);
+    await settle();
+    for (let seconds = 2; seconds <= 90; seconds++) {
+      cabin.update(state(seconds, 4, events));
+      await settle();
+    }
+    assert.deepEqual(played, [boarding, ...departure], pack);
+  }
+});
+
+test('landing after a telemetry gap and gate arrival at confirmed shutdown',()=>{
+  const rules=new CabinRules(cabinRules['jal-domestic']);
+  assert.deepEqual(rules.update(sample(0,{onGround:false,aglM:1200})),[]);
+  rules.gap();
+  assert.deepEqual(rules.update(sample(30,{onGround:false,aglM:1800})),[]);
+  assert.deepEqual(rules.update(sample(31,{groundSpeedMps:45})),[]);
+  const taxi={groundSpeedMps:12,engineN1:[25,25]};
+  for(let t=32;t<42;t++)assert.deepEqual(rules.update(sample(t,taxi)),[]);
+  assert.deepEqual(rules.update(sample(42,taxi)),['landed']);
+  assert.deepEqual(rules.update(sample(43, { engineRunning: [0, 1] })), []);
+  assert.deepEqual(rules.update(sample(44, { engineRunning: [0, 0], groundSpeedMps: ktToMps(2) })), []);
+  assert.deepEqual(rules.update(sample(45, { engineRunning: [0, false], engineN1: [12, 12] })), ['gate_arrival']);
+  assert.deepEqual(rules.update(sample(46, { engineRunning: [0, 0] })), []);
+});
+
+test('JAL International deboarding uses N1 when engine-running flags are unavailable', () => {
+  const rules = new CabinRules(cabinRules['jal-international']);
+  rules.update(sample(0, { onGround: false }));
+  const running = { engineN1: [2, 3] };
+  for (let t = 1; t < 11; t++) assert.deepEqual(rules.update(sample(t, running)), []);
+  assert.deepEqual(rules.update(sample(11, running)), ['landed']);
+  assert.deepEqual(rules.update(sample(12, { engineN1: [] })), []);
+  assert.deepEqual(rules.update(sample(13, { engineN1: [0, 2.9] })), ['deboarding']);
+});
+
+test('seat-belt release uses one randomly selected climb altitude per flight', () => {
+  const atAltitude = (t, feet) => sample(t, { onGround: false, elevationM: feet * .3048, verticalSpeedFpm: 1500 });
+  for (const pack of ['ana-domestic', 'ana-international', 'hk-express']) {
+    const choices = [0.6, 0.2];
+    const random = () => choices.shift();
+    const first = new CabinRules(cabinRules[pack], random);
+    assert.deepEqual(first.update(atAltitude(0, 14999)), []);
+    assert.deepEqual(first.update(atAltitude(1, 17999)), []);
+    assert.deepEqual(first.update(atAltitude(2, 18000)), ['seatbelt_off']);
+    assert.deepEqual(first.update(atAltitude(3, 16000)), []);
+    assert.deepEqual(first.update(atAltitude(4, 19000)), []);
+
+    const next = new CabinRules(cabinRules[pack], random);
+    assert.deepEqual(next.update(atAltitude(0, 15999)), []);
+    assert.deepEqual(next.update(atAltitude(1, 16000)), ['seatbelt_off']);
+    assert.deepEqual(choices, []);
+  }
+});
+
+test('descent cues cross 10,000 and 8,000 ft AGL on packs with those recordings', () => {
+  const descending = (t, feet) => sample(t, { onGround: false, aglM: feet * .3048, elevationM: 3700 });
+  for (const pack of ['jal-international', 'ana-international', 'cathay-pacific']) {
+    const rules = new CabinRules(cabinRules[pack]);
+    assert.deepEqual(rules.update(descending(0, 11000)), []);
+    assert.deepEqual(rules.update(descending(1, 10000)), []);
+    assert.deepEqual(rules.update(descending(2, 9999)), pack === 'ana-international' ? ['landing_seatbelt'] : []);
+    assert.deepEqual(rules.update(descending(3, 8000)), []);
+    assert.deepEqual(rules.update(descending(4, 7999)), ['cabin_prepare_landing']);
+  }
+  const ana = new CabinRules(cabinRules['ana-international']);
+  ana.update(descending(0, 11000));
+  assert.deepEqual(ana.update(descending(1, 7500)), ['landing_seatbelt', 'cabin_prepare_landing']);
+});
+
+test('PC controller serializes manual announcements and can stop playback without XP',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'aki-cabin-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const audio=join(root,'jal-domestic','audio');
+  await mkdir(audio,{recursive:true});
+  for(const id of ['boarding_started','cabin_check'])await writeFile(join(audio,id+'.mp3'),'');
+  const playbacks=[];
+  const cabin=new Cabin({root,play:(file,signal)=>new Promise(resolve=>{
+    playbacks.push({file,signal,resolve});
+    signal.addEventListener('abort',resolve,{once:true});
+  })});
+  assert.deepEqual(cabin.state().events,['boarding_started','cabin_check']);
+  assert.throws(()=>cabin.command({action:'play',id:'../elsewhere'}),/unavailable/);
+  cabin.command({action:'play',id:'boarding_started'});
+  cabin.command({action:'play',id:'cabin_check'});
+  assert.equal(playbacks.length,1);
+  assert.deepEqual(cabin.state().queued,['cabin_check']);
+  playbacks[0].resolve();
+  await Promise.resolve();
+  assert.equal(cabin.state().current,'cabin_check');
+  cabin.command({action:'stop'});
+  assert.equal(playbacks[1].signal.aborted,true);
+  await Promise.resolve();
+  assert.equal(cabin.state().current,null);
+  assert.equal(cabin.rules.completed.has('cabin_check'),false);
+});
+
+test('one background track loops per flight phase and gives announcements priority', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-music-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'jal-domestic', 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of [...cabinMusic, 'boarding_started', 'doors_closed', 'landed', 'pushback_started']) {
+    await writeFile(join(audio, id + '.mp3'), '');
+  }
+  const plays = [];
+  let selections = 0;
+  const cabin = new Cabin({ root, random: () => { selections++; return 0.5; }, play: (file, signal, options) =>
+    new Promise(resolve => {
+      const duck = [];
+      const volumes = [];
+      options.setDuck?.(value => duck.push(value));
+      options.setVolume(value => volumes.push(value));
+      plays.push({ name: basename(file, '.mp3'), signal, options, duck, volumes, resolve });
+      signal.addEventListener('abort', resolve, { once: true });
+    }),
+  });
+  const state = (events = {}, sampleOverride = {}) => ({
+    simulator: 'xplane', connection: 'connected',
+    live: { flightKey: 'flight-1', events },
+    latest: sample(0, { receivedAtMs: Date.now(), ...sampleOverride }),
+  });
+
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.update(state({ out: {} }, { groundSpeedMps: 2 * 1852 / 3600 }));
+  assert.equal(cabin.state().flight, 'ready');
+  assert.equal(plays.length, 0);
+  cabin.update(state({ out: {} }));
+  cabin.command({ action: 'start' });
+  const boarding = plays[0];
+  assert.equal(boarding.name, 'music_boarding_iwill');
+  assert.equal(boarding.options.loop, true);
+  assert.equal(cabin.state().music, 'boarding');
+  cabin.command({ action: 'start' });
+  assert.equal(plays.length, 2);
+  cabin.command({ action: 'play', id: 'boarding_started' });
+  assert.equal(plays.length, 2);
+  assert.deepEqual(boarding.duck, [true]);
+  assert.equal(plays[1].name, 'boarding_started');
+  assert.equal(boarding.options.masterVolume, 40);
+  assert.equal(plays[1].options.masterVolume, 40);
+  assert.equal(cabin.command({ action: 'volume', volume: 28 }).volume, 28);
+  assert.deepEqual(boarding.volumes, [28]);
+  assert.deepEqual(plays[1].volumes, [28]);
+  assert.throws(() => cabin.command({ action: 'volume', volume: 101 }), /0 to 100/);
+  plays[1].resolve();
+  await settle();
+  assert.deepEqual(boarding.duck, [true, false]);
+
+  // The boarding music survives the doors-closed announcement: a real cabin fades it out
+  // when the aircraft moves, not while the doors close.
+  cabin.command({ action: 'play', id: 'doors_closed' });
+  assert.equal(boarding.signal.aborted, false);
+  assert.equal(cabin.isPlayingPack('jal-domestic'), true);
+  assert.equal(plays[2].name, 'doors_closed');
+  assert.equal(plays[2].options.masterVolume, 28);
+  plays[2].resolve();
+  await settle();
+  cabin.update(state());
+  assert.equal(plays.length, 3);
+  assert.equal(cabin.state().music, 'boarding');
+
+  // Music keeps a level of its own inside the master setting.
+  assert.equal(cabin.command({ action: 'musicVolume', volume: 60 }).musicVolume, 60);
+  assert.deepEqual(boarding.volumes, [28, 17]);
+  assert.throws(() => cabin.command({ action: 'musicVolume', volume: 101 }), /0 to 100/);
+  assert.equal(cabin.command({ action: 'musicVolume', volume: 100 }).musicVolume, 100);
+
+  // The manual key stops and restarts the track the phase would have chosen.
+  cabin.command({ action: 'music', enabled: false });
+  assert.equal(boarding.signal.aborted, true);
+  assert.equal(cabin.state().music, null);
+  cabin.command({ action: 'music', enabled: true });
+  assert.equal(plays.length, 4);
+  assert.equal(plays[3].name, 'music_boarding_iwill');
+  assert.equal(plays[3].options.loop, true);
+  assert.equal(plays[3].options.masterVolume, 28);
+
+  // Pushback ends the boarding phase, and with it the boarding music.
+  cabin.command({ action: 'auto', enabled: false });
+  cabin.update(state({ out: { at: 1 } }, { groundSpeedMps: 2 * 1852 / 3600 }));
+  assert.equal(plays[3].signal.aborted, true);
+  assert.equal(cabin.state().music, null);
+  assert.equal(cabin.state().flight, 'started');
+  // The fade of the track that just stopped has to finish before the next phase starts.
+  await settle();
+
+  const enroute = { out: { at: 1 }, off: { at: 2 } };
+  cabin.update(state(enroute, { onGround: false }));
+  const landed = { ...enroute, on: { at: 3 } };
+  cabin.update(state(landed));
+  const arrival = plays[4];
+  assert.equal(arrival.name, 'music_deboarding_orchestral');
+  assert.equal(arrival.options.loop, true);
+  cabin.update(state(landed));
+  assert.equal(plays.length, 5);
+  cabin.command({ action: 'play', id: 'landed' });
+  assert.deepEqual(arrival.duck, [true]);
+  cabin.update(state({ ...landed, in: { at: 4 } }));
+  assert.equal(cabin.state().flight, 'complete');
+  assert.equal(arrival.signal.aborted, true);
+  assert.equal(plays[5].signal.aborted, false);
+  assert.equal(cabin.command({ action: 'volume', volume: 0 }).volume, 0);
+  assert.deepEqual(arrival.volumes, [0]);
+  assert.deepEqual(plays[5].volumes, [0]);
+  plays[5].resolve();
+  await settle();
+  assert.equal(cabin.isPlayingPack('jal-domestic'), false);
+  assert.equal(selections, 1);
+});
+
+test('Cathay boarding music loops before departure and leaves arrival quiet', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-cathay-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'cathay-pacific', 'audio');
+  await mkdir(audio, { recursive: true });
+  const track = 'music_boarding_song_of_cathay';
+  await Promise.all([track, 'refuelling', 'cabin_check', 'doors_closed'].map(id => writeFile(join(audio, id + '.mp3'), '')));
+  const played = [];
+  const cabin = new Cabin({ root, play: (file, signal, { loop } = {}) => {
+    played.push({ name: basename(file, '.mp3'), signal, loop });
+    return loop ? new Promise(resolve => signal.addEventListener('abort', resolve, { once: true })) : Promise.resolve();
+  } });
+  const state = (time, onGround, events = {}, speed = 0) => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events },
+    latest: sample(time, { receivedAtMs: Date.now(), onGround, groundSpeedMps: speed }),
+  });
+
+  cabin.command({ action: 'pack', pack: 'cathay-pacific' });
+  cabin.update(state(0, true));
+  cabin.command({ action: 'start' });
+  assert.equal(cabin.state().music, 'boarding');
+  assert.equal(played[0].name, track);
+  assert.equal(played[0].loop, true);
+  // Doors closed leaves the music running; the first movement does not.
+  cabin.command({ action: 'play', id: 'doors_closed' });
+  assert.equal(played[0].signal.aborted, false);
+  await settle();
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.update(state(10, true, {}, 2 * 1852 / 3600));
+  assert.equal(played[0].signal.aborted, true);
+  cabin.command({ action: 'auto', enabled: false });
+  assert.deepEqual(played.map(play => play.name), [track, 'doors_closed']);
+  cabin.update(state(20, false, { off: {} }));
+  cabin.update(state(100, true, { on: {} }));
+  assert.equal(cabin.state().music, null);
+  assert.equal(cabin.state().musicError, null);
+  assert.deepEqual(played.map(play => play.name), [track, 'doors_closed']);
+});
+
+test('a music track that stops on its own is restarted, then reported once the retries run out', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-music-retry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'ana-domestic', 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of ['music_boarding_another_sky', 'music_deboarding_pokemon']) {
+    await writeFile(join(audio, id + '.mp3'), '');
+  }
+  const plays = [];
+  const cabin = new Cabin({ root, play: (file, signal) => new Promise(resolve => {
+    const entry = { name: basename(file, '.mp3'), signal, resolve };
+    plays.push(entry);
+    signal.addEventListener('abort', resolve, { once: true });
+  }) });
+  const state = () => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events: {} },
+    latest: sample(0, { receivedAtMs: Date.now() }),
+  });
+
+  cabin.command({ action: 'pack', pack: 'ana-domestic' });
+  cabin.update(state());
+  assert.throws(() => cabin.command({ action: 'music', enabled: true }), /Start the flight first/);
+  cabin.command({ action: 'start' });
+  assert.equal(plays.length, 1);
+  assert.equal(plays[0].name, 'music_boarding_another_sky');
+
+  // The player ended the file by itself: no stop was requested, so the cabin restarts it.
+  plays[0].resolve();
+  await settle();
+  assert.equal(plays.length, 2);
+  assert.equal(plays[1].name, 'music_boarding_another_sky');
+  assert.equal(cabin.state().musicError, null);
+
+  // Two more restarts are allowed; the fourth end is reported instead of looping forever.
+  plays.at(-1).resolve();
+  await settle();
+  assert.equal(plays.length, 3);
+  plays.at(-1).resolve();
+  await settle();
+  assert.equal(plays.length, 4);
+  assert.equal(cabin.state().musicError, null);
+  plays.at(-1).resolve();
+  await settle();
+  assert.equal(plays.length, 4);
+  assert.match(cabin.state().musicError, /background music/);
+});
+
+test('a loaded flight keeps its music phase through telemetry loss and can finish without an IN event', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-reconnect-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'jal-domestic', 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of cabinMusic) await writeFile(join(audio, id + '.mp3'), '');
+  const plays = [];
+  const cabin = new Cabin({ root, random: () => 0, play: (file, signal) => new Promise(resolve => {
+    plays.push({ name: basename(file, '.mp3'), signal });
+    signal.addEventListener('abort', resolve, { once: true });
+  }) });
+  const state = (t, sampleOverride = {}, override = {}) => ({
+    simulator: 'msfs2024', connection: 'connected',
+    live: { flightKey: 'flight-1', warning: 'Events during the connection gap cannot be recovered', events: {} },
+    latest: sample(t, { receivedAtMs: Date.now(), engineN1: [26, 26], ...sampleOverride }),
+    ...override,
+  });
+
+  cabin.update(state(0, {}, { connection: 'connecting', latest: null }));
+  cabin.command({ action: 'start' });
+  assert.equal(plays.length, 0);
+  cabin.update(state(1));
+  assert.equal(plays[0].name, 'music_boarding_iwill');
+  cabin.update(state(2, { onGround: false }));
+  assert.equal(plays[0].signal.aborted, true);
+  await settle();
+  cabin.update(state(3, {}, { connection: 'error', latest: null }));
+  cabin.update(state(12, { groundSpeedMps: 22 }));
+  assert.equal(plays.length, 1);
+  cabin.update(state(15, { groundSpeedMps: 19 }));
+  assert.equal(plays[1].name, 'music_soaring');
+  cabin.update(state(75, { groundSpeedMps: 0, engineN1: [0, 0] }));
+  cabin.update(state(134, { groundSpeedMps: 0, engineN1: [0, 0] }));
+  assert.equal(plays[1].signal.aborted, false);
+  cabin.update(state(135, { groundSpeedMps: 0, engineN1: [0, 0] }));
+  assert.equal(plays[1].signal.aborted, true);
+  await settle();
+  cabin.update(state(136, { groundSpeedMps: 0, engineN1: [0, 0] }));
+  assert.equal(plays.length, 2);
+});
+
+test('a missing safety demonstration still allows the next departure announcement', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-gap-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'ana-international', 'audio');
+  await mkdir(audio, { recursive: true });
+  const ids = ['boarding_started', 'departure_welcome', 'turbulence_safety'];
+  for (const id of ids) await writeFile(join(audio, id + '.mp3'), '');
+  const played = [];
+  const clock = Date.now();
+  const cabin = new Cabin({ root, play: file => { played.push(basename(file, '.mp3')); return Promise.resolve(); } });
+  cabin.command({ action: 'pack', pack: 'ana-international' });
+  assert.deepEqual(cabin.state().events, ids);
+  const events = {};
+  const state = now => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events },
+    latest: sample(now, { receivedAtMs: clock + now * 1000, engineN1: [22, 22] }),
+  });
+  cabin.update(state(0));
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.command({ action: 'start' });
+  for (let now = 1; now <= 89; now += 1) { cabin.update(state(now)); await settle(); }
+  assert.deepEqual(played, ['boarding_started']);
+  events.out = {};
+  for (let now = 90; now <= 100; now += 1) { cabin.update(state(now)); await settle(); }
+  assert.deepEqual(played, ids);
+});
+
+test('a playback failure does not wedge the announcements chained behind it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-fail-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'ana-international', 'audio');
+  await mkdir(audio, { recursive: true });
+  const ids = ['boarding_started', 'cabin_conduct', 'cabin_check', 'doors_closed', 'departure_welcome'];
+  for (const id of ids) await writeFile(join(audio, id + '.mp3'), '');
+  const played = [];
+  const clock = Date.now();
+  const cabin = new Cabin({ root, play: file => {
+    const name = basename(file, '.mp3');
+    played.push(name);
+    return name === 'cabin_conduct' ? Promise.reject(new Error('Windows could not play this announcement')) : Promise.resolve();
+  } });
+  cabin.command({ action: 'pack', pack: 'ana-international' });
+  const state = (now, events = {}) => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events },
+    latest: sample(now, { receivedAtMs: clock + now * 1000, engineN1: [22, 22] }),
+  });
+  cabin.update(state(0));
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.command({ action: 'start' });
+  for (let now = 1; now <= 95; now += 1) { cabin.update(state(now)); await settle(); }
+  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'doors_closed']);
+  cabin.update(state(95, { out: {} }));
+  await settle();
+  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'doors_closed', 'departure_welcome']);
+});
+

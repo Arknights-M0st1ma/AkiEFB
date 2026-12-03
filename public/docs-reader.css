@@ -1,0 +1,27 @@
+@font-face {
+  font-family: 'EFB Sans';
+  src: url('/fonts/roboto-400.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'EFB Sans';
+  src: url('/fonts/roboto-500.ttf') format('truetype');
+  font-weight: 500;
+  font-display: swap;
+}
+
+:root {
+  --body-bg-color: #191919;
+  --toolbar-bg-color: #242424;
+  --toolbar-border-color: #414141;
+  --sidebar-toolbar-bg-color: #282828;
+  --progressBar-color: #ffe500;
+}
+
+body, #toolbarContainer, #toolbarViewer *, #toolbarContainer #toolbarViewer input,
+dialog, dialog * {
+  font-family: 'EFB Sans', Arial, sans-serif;
+  letter-spacing: 0;
+}

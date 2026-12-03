@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#070707">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="AkiEFB">
+  <meta name="application-name" content="AkiEFB">
+  <title>AkiEFB · Flight Folder</title>
+  <link rel="icon" href="/icons/akiefb.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/akiefb-512.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/docs.css">
+  <link rel="stylesheet" href="/chart.css">
+  <link rel="stylesheet" href="/airline-theme.css">
+  <link rel="stylesheet" href="/ops.css">
+  <link rel="stylesheet" href="/cabin-pa.css">
+</head>
+<body>
+<div id="app-loader" class="app-loader">
+  <div class="app-loader-status" role="status">
+    <span>Fetching Simbrief OFP</span>
+    <span class="app-loader-lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+  </div>
+</div>
+<header class="topbar">
+  <button id="brand" class="brand" aria-label="Flight settings" title="Flight settings">
+    <img id="brand-logo" hidden alt="">
+    <svg id="brand-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
+  </button>
+  <span class="pill"><b>OFP</b><span id="callsign">—</span></span>
+  <div class="date-cell"><b id="day">—</b><small id="month">—</small></div>
+  <div class="flight-route"><div><b id="from">—</b><span id="offblock">—</span><small id="from-iata" class="airport-iata">—</small><small id="departure-local">—</small></div><span class="plane"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg></span><div><b id="to">—</b><span id="onblock">—</span><small id="to-iata" class="airport-iata">—</small><small id="arrival-local">—</small></div></div>
+  <div class="header-times"><div><small>Flight time</small><b id="duration">—</b></div><div><small>Block time</small><b id="block-header">—</b></div></div>
+  <button class="notepad-button" id="notepad-open">Notepad <span>⌁</span></button>
+  <div class="header-actions"><button id="refresh" class="icon-button" aria-label="SimBrief flight setup" title="Import a flight plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 12a7.5 7.5 0 1 1-2-6"/></svg></button>
+  <span id="data-state" class="connection" role="status" title="SimBrief">○</span>
+  <span class="sim-status" title="X-Plane disconnected"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M6 12h12M12 6v12"/></svg></span>
+  <button id="settings" class="icon-button" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.6 2.4-1.8 1-2.4-.6-2 3.4L5 11v2l-1.8 1.8 2 3.4 2.4-.6 1.8 1L10 21h4l.6-2.4 1.8-1 2.4.6 2-3.4L19 13v-2l1.8-1.8-2-3.4-2.4.6-1.8-1L14 3Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+</header>
+<main id="workspace" class="dashboard">
+  <div class="left-stack">
+    <section class="panel fmc-panel"><button id="fmc-open" class="panel-heading" aria-label="Open  FMC &amp; ATS Plan"><h1>FMC &amp; ATS Plan</h1><span class="chevron">›</span></button><div id="fmc-grid" class="fmc-grid"></div></section>
+    <div class="document-counts"><span>SNN <b>—</b></span><button id="docs-open" type="button" aria-label="Open DOCS">DOCS <b id="docs-count">—</b></button></div>
+    <section class="panel crew-panel"><button id="crew-open" class="panel-heading" aria-label="Edit crew names"><h2>Crew</h2><span class="chevron">›</span></button><div id="crew-rows"><div class="crew-row"><i></i><span>Aki Chen</span><small>CAPT</small></div><div class="crew-row"><i></i><span>Naruse Shiroha</span><small>FO</small></div><div class="crew-row"><i></i><span>Hitachi Mako</span><small>REL</small></div></div></section>
+  </div>
+  <section class="panel fuel-panel"><div class="panel-heading"><h2>Fuel &amp; Weight</h2><span class="auto-indicator" title="X-Plane disconnected"><i></i>Auto</span></div><div class="fuel-banner"><span>Final fuel <b id="final-fuel">—</b><span id="final-fuel-unit" class="banner-unit"></span></span><span>ALTN <b id="alternate">—</b> <svg class="fuel-banner-arrow" viewBox="0 0 60 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h22l38 50-38 50H0l38-50z"/></svg></span></div><table class="fuel-table"><colgroup><col class="fuel-label-col"><col class="fuel-ofp-col"><col class="fuel-actual-col"><col class="fuel-time-col"></colgroup><thead><tr><th></th><th>OFP</th><th>Actual</th><th>Time</th></tr></thead><tbody id="fuel-rows"></tbody></table><table class="weight-table"><colgroup><col class="fuel-label-col"><col class="fuel-ofp-col"><col class="fuel-actual-col"><col class="fuel-time-col"></colgroup><thead><tr><th></th><th>OFP</th><th>Actual</th><th id="weight-margin-heading" title="Weight − SimBrief maximum weight">Margin</th></tr></thead><tbody id="weight-rows"></tbody></table><div class="balance-summary"><div><span>LDM CG</span><b>—</b><b>—</b></div><div><span>RAMP</span><b>—</b><b>—</b></div></div><div class="fuel-footer" hidden><span>CRZ <b id="cruise">—</b></span><span>AIRAC <b id="airac">—</b></span><span id="unit-full">—</span></div><span id="unit-label" hidden></span></section>
+  <div class="middle-stack">
+    <section class="panel loadsheet-panel"><div class="panel-heading"><h2>Loadsheet</h2><span class="chevron">›</span></div><div class="load-meta"><span id="load-aircraft">—</span><span id="cost-index">—</span><span>OFP</span></div><table class="load-table"><thead><tr><th></th><th>Weight</th><th>Total</th><th>Latest</th></tr></thead><tbody id="load-rows"></tbody></table><div class="load-banner"><span>ZFW <b id="load-zfw">—</b><span id="load-zfw-unit" class="banner-unit"></span></span><span>OFP <b id="release">—</b></span></div><span id="passengers" hidden></span></section>
+    <section class="panel notoc-panel"><div class="panel-heading"><h2>NOTOC</h2><span class="chevron">›</span></div><svg class="notoc-watermark" viewBox="0 0 120 70" aria-hidden="true"><path d="M3 34h27L59 3h9L50 34h34l19-15h7L98 37l12 16h-7L84 42H50l18 25h-9L30 42H3l9-4Z"/></svg><div class="notoc-grid"><div><small>DG Types</small><b>—</b></div><div><small>Crew Actions</small><b>—</b></div><div><small>Check Notes</small><b>—</b></div></div></section>
+    <section class="panel airport-panel"><button id="airport-open" class="panel-heading" aria-label="Open  ARR"><h2>Airport</h2><span class="chevron">›</span></button><div class="destination-summary"><span id="airport-destination">—</span><div><small>EFOB</small><b id="airport-efob">—</b></div></div><table class="airport-table"><colgroup><col style="width:29%"><col style="width:23%"><col style="width:18%"><col style="width:13%"><col style="width:17%"></colgroup><thead><tr><th>ALTN</th><th>EFOB</th><th>RWY</th><th>Time</th><th>ETA</th></tr></thead><tbody id="airport-rows"></tbody></table><div class="airport-bottom"><span>Critical Points</span><span>Margin</span></div><p id="route-text" hidden></p></section>
+  </div>
+  <div class="right-stack">
+    <section class="panel refuel-panel">
+      <div class="panel-heading"><h2>Refueling</h2><svg class="fuel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9v13H4zM5 3h7v5H5zM13 9h3l3 3v6h2V9l-4-4M2 20h13"/></svg></div>
+      <div id="refuel-progress" class="refuel-progress" data-state="unavailable" role="progressbar" aria-label="Refueling" aria-valuetext="Unavailable"><span id="refuel-label">—</span></div>
+    </section>
+    <section class="panel aircraft-panel"><button id="aircraft-open" class="panel-heading" aria-label="Open Cabin PA"><h2>Aircraft</h2><span class="chevron">›</span></button><div class="aircraft-times"><div><small>ETD</small><b id="aircraft-etd">—</b></div><div><small>ETA</small><b id="aircraft-eta">—</b></div><div><small>Delay</small><b id="aircraft-delay">—</b></div></div><div class="aircraft-fuel"><div class="actual-fuel-field"><small>Actual fuel</small><b id="actual-fuel">—</b></div><div><small>Estimated uplift</small><b id="estimated-uplift">—</b></div></div><small class="sub-label">MDD</small><div class="maintenance-empty">—</div><small class="sub-label">Defects / ADD</small><div class="maintenance-empty">—</div></section>
+    <section class="panel efficiency-panel"><div class="panel-heading"><h2>Efficiency</h2></div><small id="efficiency-state" class="efficiency-subtitle">XP · Offline</small><div class="gauge-row"><div><small>Taxi extra</small><b id="taxi-extra">—</b><small>MIN</small></div><div><small>Fuel Δ</small><b id="fuel-delta">—</b><small>KG</small></div><div><small>ASMA extra</small><b id="asma-extra">—</b><small>MIN</small></div></div></section>
+    <section class="panel otp-panel">
+      <button id="otp-open" class="panel-heading" aria-label="Open  OTP"><h2 id="otp-heading">OTP</h2><span class="chevron">›</span></button>
+      <table class="otp-table" aria-labelledby="otp-heading">
+        <colgroup><col class="otp-event"></colgroup>
+        <colgroup span="2"></colgroup>
+        <colgroup span="2"></colgroup>
+        <thead>
+          <tr><th scope="col" rowspan="2" aria-label="Event"></th><th class="otp-group" scope="colgroup" colspan="2">OFP</th><th class="otp-group otp-divider" scope="colgroup" colspan="2">Actual</th></tr>
+          <tr><th scope="col">UTC</th><th scope="col">Local</th><th class="otp-divider" scope="col">UTC</th><th scope="col">Local</th></tr>
+        </thead>
+        <tbody id="time-rows"></tbody>
+      </table>
+      <div id="otp-zones" class="otp-zones">—</div>
+    </section>
+  </div>
+</main>
+<section id="docs-view" class="docs-view" aria-labelledby="docs-heading" hidden>
+  <header class="otp-head docs-header">
+    <button id="docs-back" class="otp-back" type="button" aria-label="Back to DASH"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+    <h1 id="docs-heading">DOCS</h1>
+    <button id="docs-files-toggle" type="button" aria-controls="docs-files" aria-expanded="true">Files</button>
+    <span id="docs-current"></span>
+    <button id="docs-bookmarks-toggle" type="button" aria-controls="docs-bookmarks" aria-expanded="false" disabled>My bookmarks</button>
+  </header>
+  <div id="docs-layout" class="docs-layout">
+    <aside id="docs-files" class="docs-files" aria-label="Manuals by aircraft">
+      <button id="docs-cloud-signin" type="button" hidden>Sign in for cloud manuals</button>
+      <div id="docs-catalog"></div>
+      <p id="docs-catalog-status" role="status">Loading manuals…</p>
+    </aside>
+    <div id="docs-resize" class="docs-resize" role="separator" tabindex="0" aria-label="File panel width"
+      aria-orientation="vertical" aria-controls="docs-files" aria-valuemin="180" aria-valuemax="400" aria-valuenow="248"></div>
+    <div class="docs-reader">
+      <p id="docs-reader-status" role="status">Select a manual to open it.</p>
+      <iframe id="docs-pdf" title="Manual PDF reader" hidden></iframe>
+    </div>
+  </div>
+  <section id="docs-bookmarks" class="docs-bookmarks" aria-labelledby="docs-bookmarks-toggle" hidden>
+    <form id="docs-bookmark-form">
+      <label for="docs-bookmark-name">Bookmark name</label>
+      <div>
+        <input id="docs-bookmark-name" type="text" maxlength="100" autocomplete="off" required>
+        <button id="docs-bookmark-add" type="submit" disabled>Add</button>
+      </div>
+    </form>
+    <p id="docs-bookmark-status" role="status"></p>
+    <ul id="docs-bookmark-list"></ul>
+  </section>
+</section>
+<section id="aircraft-view" class="aircraft-view" aria-labelledby="cabin-title" hidden>
+  <header class="cabin-heading">
+    <button id="aircraft-back" type="button" aria-label="Back to DASH">‹</button>
+    <h1 id="cabin-title">Cabin PA</h1>
+  </header>
+  <div class="cabin-console">
+    <div class="cabin-deck">
+      <div class="cabin-readout">
+        <div class="cabin-source">
+          <label for="cabin-pack">Voice pack</label>
+          <select id="cabin-pack" disabled></select>
+        </div>
+        <div id="cabin-status" class="cabin-status" role="status">
+          <p id="cabin-state">Connecting to PC audio…</p>
+          <span id="cabin-queue" hidden></span>
+        </div>
+      </div>
+      <div class="cabin-controls">
+        <div class="cabin-switchboard">
+          <div class="cabin-mode" role="group" aria-label="Playback mode">
+            <button id="cabin-manual" type="button" aria-label="Manual" aria-pressed="true" disabled>MAN</button>
+            <button id="cabin-auto" type="button" aria-label="Automatic" aria-pressed="false" disabled>AUTO</button>
+          </div>
+          <button id="cabin-start" type="button" disabled>Start flight</button>
+          <button id="cabin-stop" type="button" disabled>STOP</button>
+          <button id="cabin-music" type="button" aria-label="Background music" aria-pressed="false" disabled>MUSIC</button>
+        </div>
+        <div class="cabin-volume">
+          <label for="cabin-volume">Volume</label>
+          <input id="cabin-volume" type="range" min="0" max="100" value="40" disabled>
+          <output id="cabin-volume-value" for="cabin-volume">40%</output>
+        </div>
+        <div class="cabin-volume" id="cabin-music-volume-row" hidden>
+          <label for="cabin-music-volume">Music</label>
+          <input id="cabin-music-volume" type="range" min="0" max="100" value="100" disabled>
+          <output id="cabin-music-volume-value" for="cabin-music-volume">100%</output>
+        </div>
+      </div>
+    </div>
+    <div id="cabin-events" class="cabin-events"></div>
+  </div>
+</section>
+<section id="fmc-view" class="fmc-view" aria-label="FMC &amp; ATS Plan" hidden>
+  <div class="fmc-detail-column">
+    <section class="panel fmc-detail-panel">
+      <button id="fmc-back" class="panel-heading" aria-label="Back to DASH"><span class="chevron">‹</span><h1>FMC &amp; ATS Plan</h1></button>
+      <div id="fmc-grid-detail" class="fmc-grid fmc-grid-detail"></div>
+    </section>
+    <section class="panel edto-panel">
+      <div class="panel-heading"><h2 title="Extended Diversion Time Operations">EDTO</h2></div>
+      <div class="edto-grid">
+        <div><small>Time</small><b id="edto-time">—</b></div>
+        <div><small>Divn</small><b id="edto-diversion">—</b></div>
+        <div><small>Fuel</small><b id="edto-fuel">—</b></div>
+        <div><small>Entry</small><b id="edto-entry">—</b></div>
+      </div>
+    </section>
+  </div>
+  <section class="panel ats-panel">
+    <div class="panel-heading"><h2>ICAO ATS PLAN</h2><small id="ats-state" class="ats-state">—</small></div>
+    <div id="ats-plan" class="ats-plan">—</div>
+  </section>
+  <div class="ats-tools">
+    <button id="copy-routes" class="ats-tool" aria-label="Copy Routes">
+      <span class="tool-ring"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></span>
+      <small>Copy Routes</small>
+    </button>
+    <button id="highlight-routes" class="ats-tool" aria-label="Highlight routes">
+      <span class="tool-ring"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="M14 6l4 4"/></svg></span>
+      <small>Highlight routes</small>
+    </button>
+    <button id="undo-routes" class="ats-tool" aria-label="Undo">
+      <span class="tool-ring"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4v5h5"/></svg></span>
+      <small>Undo</small>
+    </button>
+  </div>
+</section>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<section id="departure-view" class="departure-view" aria-label="Departure" hidden>
+  <div class="dep-brief">
+    <section class="panel dep-airport">
+      <small>Depart from</small>
+      <h1 id="dep-airport-code">—</h1>
+      <p id="dep-airport-name">—</p>
+      <div class="dep-airport-meta"><span id="dep-zone">—</span><span>Curfew <b>—</b></span></div>
+      <button id="dep-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
+    </section>
+    <section class="panel dep-clipboard">
+      <h2>Clipboard</h2>
+      <dl>
+        <div><dt>Company NOTAMs</dt><dd>—</dd></div>
+        <div><dt>Port page</dt><dd>—</dd></div>
+        <div><dt>Crew feedback</dt><dd>—</dd></div>
+      </dl>
+    </section>
+    <form class="panel dep-clearance" id="dep-clearance-form" autocomplete="off" spellcheck="false">
+      <div class="panel-heading"><h2>Clearance</h2><small id="dep-save-state" class="dep-source" role="status">Manual entry</small></div>
+      <dl class="dep-clearance-grid">
+        <div><dt><label for="dep-field-rwy">RWY</label></dt><dd><input maxlength="40" disabled id="dep-field-rwy" name="rwy" list="dep-rwy-options"></dd></div>
+        <div><dt><label for="dep-field-sid">SID</label></dt><dd><input maxlength="40" disabled id="dep-field-sid" name="sid" list="dep-sid-options"></dd></div>
+        <div><dt><label for="dep-field-trans">TRANS</label></dt><dd><input maxlength="40" disabled id="dep-field-trans" name="trans" list="dep-trans-options"></dd></div>
+        <div class="dep-route"><dt><label for="dep-field-route">ROUTE</label></dt><dd><textarea rows="1" maxlength="1000" disabled id="dep-field-route" name="route"></textarea></dd></div>
+        <div><dt><label for="dep-field-level">LEVEL</label></dt><dd><input maxlength="40" disabled id="dep-field-level" name="level"></dd></div>
+        <div><dt><label for="dep-field-squawk">SQUAWK</label></dt><dd><input maxlength="40" disabled id="dep-field-squawk" name="squawk"></dd></div>
+        <div><dt><label for="dep-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="dep-field-coms" name="coms"></dd></div>
+      </dl>
+      <dl class="dep-clearance-grid dep-clearance-extra">
+        <div><dt><label for="dep-field-bay">BAY</label></dt><dd><input maxlength="40" disabled id="dep-field-bay" name="bay"></dd></div>
+        <div><dt><label for="dep-field-atis">ATIS</label></dt><dd><input maxlength="40" disabled id="dep-field-atis" name="atis"></dd></div>
+        <div><dt><label for="dep-field-other">OTHER</label></dt><dd><textarea rows="1" maxlength="1000" disabled id="dep-field-other" name="other"></textarea></dd></div>
+      </dl>
+      <datalist id="dep-rwy-options"></datalist>
+      <datalist id="dep-sid-options"></datalist>
+      <datalist id="dep-trans-options"></datalist>
+      <small id="dep-sid-warning" role="status" hidden>SID does not match runway</small>
+    </form>
+  </div>
+  <div class="dep-runway-layout">
+    <section class="panel dep-runways" aria-label="Published runways">
+      <h2>Runways</h2><small id="dep-runway-source" class="dep-source"></small>
+      <div id="dep-runway-list"></div>
+    </section>
+    <section class="panel dep-detail dep-weather">
+      <h2>Weather</h2>
+      <h3>METAR <small id="dep-metar-time"></small></h3><pre id="dep-metar">—</pre>
+      <h3>TAF <small id="dep-taf-time"></small></h3><pre id="dep-taf">—</pre>
+    </section>
+    <section class="panel dep-detail dep-atis">
+      <div class="panel-heading"><h2>Airport ATIS</h2><button type="button" id="dep-atis-refresh" disabled>Refresh</button></div>
+      <p id="dep-atis-status" role="status"></p>
+      <div id="dep-atis-reports"></div>
+    </section>
+    <div class="dep-sidebar">
+      <section class="panel dep-airport-brief">
+        <h2>Airport Brief</h2>
+        <dl>
+          <div><dt>Elevation</dt><dd id="dep-elevation">—</dd></div>
+          <div><dt>Transition altitude</dt><dd id="dep-transition-altitude">—</dd></div>
+          <div><dt>Transition level</dt><dd id="dep-transition-level">—</dd></div>
+          <div><dt>Magnetic variation</dt><dd id="dep-magnetic-variation">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel dep-atc-plan">
+        <h2>ATC Flight Plan</h2><pre id="dep-atc-plan">—</pre>
+      </section>
+    </div>
+  </div>
+</section>
+<section id="arrival-view" class="departure-view arrival-view" aria-label="Arrival" hidden>
+  <div class="dep-brief arr-brief">
+    <section class="panel dep-airport arr-airport">
+      <small>Arrive at</small>
+      <h1 id="arr-airport-code">—</h1>
+      <p id="arr-airport-name">—</p>
+      <div class="dep-airport-meta"><span id="arr-zone">—</span><span>Curfew <b>—</b></span></div>
+      <dl class="arr-times">
+        <div><dt>ETA</dt><dd id="arr-eta">—</dd></div>
+        <div><dt>On block</dt><dd id="arr-onblock">—</dd></div>
+      </dl>
+      <button id="arr-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
+    </section>
+    <section class="panel dep-clipboard">
+      <h2>Clipboard</h2>
+      <dl>
+        <div><dt>Company NOTAMs</dt><dd>—</dd></div>
+        <div><dt>Port page</dt><dd>—</dd></div>
+        <div><dt>Crew feedback</dt><dd>—</dd></div>
+      </dl>
+    </section>
+    <form class="panel dep-clearance arr-clearance" id="arr-clearance-form" autocomplete="off" spellcheck="false">
+      <div class="panel-heading"><h2>Arrival</h2><small id="arr-save-state" class="dep-source" role="status">Manual entry</small></div>
+      <dl class="dep-clearance-grid arr-clearance-grid">
+        <div><dt><label for="arr-field-star">STAR</label></dt><dd><input maxlength="40" disabled id="arr-field-star" name="star" list="arr-star-options"></dd></div>
+        <div><dt><label for="arr-field-trans">TRANS</label></dt><dd><input maxlength="40" disabled id="arr-field-trans" name="trans" list="arr-trans-options"></dd></div>
+        <div><dt><label for="arr-field-rwy">RWY</label></dt><dd><input maxlength="40" disabled id="arr-field-rwy" name="rwy" list="arr-rwy-options"></dd></div>
+        <div><dt><label for="arr-field-app">APP</label></dt><dd><input maxlength="40" disabled id="arr-field-app" name="app" list="arr-app-options"></dd></div>
+        <div><dt><label for="arr-field-level">LEVEL</label></dt><dd><input maxlength="40" disabled id="arr-field-level" name="level"></dd></div>
+        <div><dt><label for="arr-field-qnh">QNH</label></dt><dd><input maxlength="40" disabled id="arr-field-qnh" name="qnh"></dd></div>
+        <div><dt><label for="arr-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="arr-field-coms" name="coms"></dd></div>
+      </dl>
+      <dl class="dep-clearance-grid arr-clearance-extra">
+        <div><dt><label for="arr-field-bay">BAY</label></dt><dd><input maxlength="40" disabled id="arr-field-bay" name="bay"></dd></div>
+        <div><dt><label for="arr-field-atis">ATIS</label></dt><dd><input maxlength="40" disabled id="arr-field-atis" name="atis"></dd></div>
+        <div><dt><label for="arr-field-minima">MINIMA</label></dt><dd><input maxlength="40" disabled id="arr-field-minima" name="minima"></dd></div>
+        <div><dt><label for="arr-field-other">OTHER</label></dt><dd><textarea rows="1" maxlength="1000" disabled id="arr-field-other" name="other"></textarea></dd></div>
+      </dl>
+      <datalist id="arr-star-options"></datalist>
+      <datalist id="arr-trans-options"></datalist>
+      <datalist id="arr-rwy-options"></datalist>
+      <datalist id="arr-app-options"></datalist>
+      <small id="arr-check-warning" class="arr-warning" role="status" hidden></small>
+    </form>
+  </div>
+  <div class="dep-runway-layout arr-layout">
+    <section class="panel dep-runways arr-runways" aria-label="Landing runways">
+      <div class="panel-heading arr-runway-heading"><h2>Runways</h2>
+        <div class="arr-wind-source" role="group" aria-label="Runway wind from">
+          <button type="button" data-wind="metar" aria-pressed="true">METAR</button><button type="button" data-wind="eta" aria-pressed="false">TAF ETA</button>
+        </div>
+      </div>
+      <small id="arr-runway-source" class="dep-source"></small>
+      <small id="arr-wind-note" class="arr-wind-note"></small>
+      <div id="arr-runway-list" class="arr-runway-list"></div>
+      <h3 class="arr-subhead">Approaches <small id="arr-approach-runway"></small></h3>
+      <div id="arr-approach-list" class="arr-approach-list"></div>
+    </section>
+    <section class="panel dep-detail dep-weather arr-weather">
+      <h2>Weather</h2>
+      <h3>METAR <small id="arr-metar-time"></small></h3><pre id="arr-metar">—</pre>
+      <h3>TAF <small id="arr-taf-time"></small></h3><pre id="arr-taf">—</pre>
+      <h3>At ETA <small id="arr-eta-period-time"></small></h3><div id="arr-eta-periods" class="arr-eta-periods">—</div>
+    </section>
+    <section class="panel dep-detail dep-atis arr-atis">
+      <div class="panel-heading"><h2>Airport ATIS</h2><button type="button" id="arr-atis-refresh" class="arr-refresh" disabled>Refresh</button></div>
+      <p id="arr-atis-status" class="arr-atis-status" role="status"></p>
+      <div id="arr-atis-reports" class="arr-atis-reports"></div>
+    </section>
+    <div class="dep-sidebar arr-sidebar">
+      <section class="panel arr-diversion" aria-label="Diversion fuel">
+        <div class="panel-heading"><h2>Diversion</h2><small id="arr-fuel-unit" class="dep-source">—</small></div>
+        <div class="arr-destination"><b id="arr-diversion-destination">—</b><div><small>EFOB</small><strong id="arr-efob">—</strong></div><small id="arr-efob-source"></small></div>
+        <table class="arr-diversion-table">
+          <colgroup><col style="width:24%"><col style="width:18%"><col style="width:18%"><col style="width:15%"><col style="width:25%"></colgroup>
+          <thead><tr><th>ALTN</th><th title="Min diversion fuel: alternate fuel + final reserve">MDF</th><th title="Destination EFOB − MDF">Hold</th><th title="Hold fuel at the final reserve burn rate, minutes">Time</th><th title="ETA at the alternate after a missed approach at the destination ETA">ETA</th></tr></thead>
+          <tbody id="arr-diversion-rows"></tbody>
+        </table>
+        <dl class="arr-fuel-notes">
+          <div><dt>Final reserve</dt><dd id="arr-reserve">—</dd></div>
+          <div><dt>LW · Margin</dt><dd id="arr-landing-weight">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel dep-airport-brief arr-airport-brief">
+        <h2>Airport Brief</h2>
+        <dl>
+          <div><dt>Elevation</dt><dd id="arr-elevation">—</dd></div>
+          <div><dt>Transition altitude</dt><dd id="arr-transition-altitude">—</dd></div>
+          <div><dt>Transition level</dt><dd id="arr-transition-level">—</dd></div>
+          <div><dt>Magnetic variation</dt><dd id="arr-magnetic-variation">—</dd></div>
+        </dl>
+        <h3 class="arr-subhead">Frequencies</h3>
+        <dl id="arr-frequencies" class="arr-frequencies"></dl>
+      </section>
+    </div>
+  </div>
+</section>
+<section id="chart-view" class="chart-view" aria-label="Enroute map" hidden>
+  <div id="chart-map" class="chart-map">
+    <div class="map-scene">
+      <svg id="chart-base" aria-hidden="true"></svg>
+      <canvas id="chart-canvas" role="img" aria-label="Enroute map with the active flight plan"></canvas>
+    </div>
+  </div>
+  <div class="chart-toolbar">
+    <div class="chart-layers">
+      <button id="chart-layers-toggle" type="button" aria-controls="chart-layers" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></svg>Layers
+      </button>
+      <div id="chart-layers" class="chart-layer-list" role="group" aria-label="Map layers" hidden>
+        <label><input type="checkbox" value="high"><i class="chart-key high"></i>IFR High airways</label>
+        <label><input type="checkbox" value="low"><i class="chart-key low"></i>IFR Low airways</label>
+        <label><input type="checkbox" value="airports"><i class="chart-key airports"></i>Airports</label>
+        <label><input type="checkbox" value="fixes"><i class="chart-key fixes"></i>Waypoints</label>
+        <label><input type="checkbox" value="vor"><i class="chart-key vor"></i>VOR</label>
+        <label><input type="checkbox" value="ndb"><i class="chart-key ndb"></i>NDB</label>
+        <label><input type="checkbox" value="fir"><i class="chart-key fir"></i>FIR</label>
+        <label><input type="checkbox" value="acc"><i class="chart-key acc"></i>ACC / CTA</label>
+        <label><input type="checkbox" value="tma"><i class="chart-key tma"></i>TMA</label>
+        <label><input type="checkbox" value="ctr"><i class="chart-key ctr"></i>CTR / Local</label>
+        <button id="chart-vfr" type="button" aria-pressed="false">VFR view</button>
+      </div>
+    </div>
+    <button id="chart-airport" type="button">Airport</button>
+    <button id="chart-theme" type="button" aria-pressed="false">Night</button>
+  </div>
+  <button id="chart-route-toggle" class="chart-route-toggle" type="button" aria-controls="chart-route" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/></svg>Route
+  </button>
+  <aside id="chart-route" class="chart-route" aria-label="Active flight plan" aria-hidden="true" inert>
+    <header><h2 id="chart-route-title">Flight plan</h2><small id="chart-route-distance"></small></header>
+    <div id="chart-weather" class="chart-weather" role="region" aria-label="Departure and arrival METAR" hidden></div>
+    <p id="chart-route-text" title="SimBrief OFP route"></p>
+    <div id="chart-terminal" class="chart-terminal" hidden></div>
+    <ol id="chart-route-points"></ol>
+  </aside>
+  <div class="chart-tools">
+    <div class="chart-symbol-picker">
+      <button id="chart-aircraft-style" type="button" aria-label="Aircraft symbol" aria-controls="chart-symbol-menu" aria-expanded="false"></button>
+      <div id="chart-symbol-menu" class="chart-symbol-menu" role="group" aria-label="Aircraft symbols" hidden></div>
+    </div>
+    <button id="chart-follow" type="button" aria-label="Follow aircraft" title="Follow aircraft" aria-pressed="false" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+    </button>
+    <span class="chart-north" aria-label="North up">⌃<b>N</b></span>
+    <button id="chart-zoom-in" type="button" aria-label="Zoom in">+</button>
+    <button id="chart-zoom-out" type="button" aria-label="Zoom out">−</button>
+    <button id="chart-fit" type="button" aria-label="Fit active route">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><circle cx="12" cy="12" r="2"/></svg>
+    </button>
+    <div id="chart-scale" class="chart-scale" aria-label="Map scale"></div>
+  </div>
+  <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span></div>
+  <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
+</section>
+<section id="ground-view" class="gm-view" aria-label="Airport map" hidden>
+  <div id="gm-map" class="gm-map">
+    <div class="map-scene">
+      <canvas id="gm-canvas" role="img" aria-label="Airport ground map"></canvas>
+    </div>
+  </div>
+  <header class="gm-toolbar">
+    <div class="gm-airports">
+      <button id="gm-chart" type="button" aria-label="Back to enroute map">‹ Map</button>
+      <div id="gm-stations" class="gm-stations" role="group" aria-label="Flight airports"></div>
+      <form id="gm-airport-form" class="gm-field">
+        <input id="gm-icao" aria-label="Airport ICAO" placeholder="ICAO" maxlength="4" pattern="[A-Za-z0-9]{4}" autocomplete="off" autocapitalize="characters" required>
+        <button>Open</button>
+      </form>
+    </div>
+    <div class="gm-search">
+      <form id="gm-stand-form" class="gm-field">
+        <label for="gm-stand">Stand</label>
+        <input id="gm-stand" placeholder="A21" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button>Find</button>
+      </form>
+    </div>
+    <div class="gm-status">
+      <p id="gm-stand-state" role="status" hidden></p>
+    </div>
+  </header>
+  <div class="gm-map-tools" role="group" aria-label="Map controls">
+    <button id="gm-follow" type="button" title="Follow aircraft" aria-label="Follow aircraft" aria-pressed="false" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+    </button>
+    <button id="gm-fit" type="button" title="Fit airport" aria-label="Fit airport">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12 0h4v-4"/><circle cx="12" cy="12" r="2"/></svg>
+    </button>
+    <button id="gm-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+    <button id="gm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+  </div>
+  <p id="gm-empty" class="gm-empty" role="status">Select an airport to show its map.</p>
+  <footer class="gm-footer" id="gm-info" hidden>
+    <h1 id="gm-state"></h1>
+    <div class="gm-credits">
+      <small id="gm-source"></small>
+      <a id="gm-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+    </div>
+  </footer>
+</section>
+<section id="otp-view" class="otp-view" aria-label="OTP" hidden>
+  <div class="otp-head"><button id="otp-back" class="otp-back" aria-label="Back to DASH"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+    <h1>OTP</h1>
+    <span id="otp-zones-detail" class="otp-zones-line">—</span>
+  </div>
+  <div class="otp-work">
+    <div id="otp-map" class="otp-map">
+      <div class="map-scene">
+        <svg id="otp-basemap" class="otp-basemap" aria-hidden="true"></svg>
+        <svg id="otp-overlay" class="otp-overlay" aria-hidden="true"></svg>
+      </div>
+      <div class="otp-map-info"><span id="otp-map-source">OFP</span><span class="otp-map-credit">Natural Earth · Offline</span></div>
+      <div class="otp-map-tools">
+        <button id="otp-fullscreen" class="otp-map-btn" aria-label="Full-screen map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button id="otp-route-toggle" class="otp-map-btn is-on" aria-label="Show route" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5H7a3 3 0 0 0 0 6h10a3 3 0 0 1 0 6H7"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="17" r="2"/></svg></button>
+      </div>
+    </div>
+    <aside class="otp-comm" aria-label="Flight information">
+      <div class="otp-channels">
+        <button class="otp-channel is-dark" data-channel="public">Public</button>
+        <button class="otp-channel is-dark" data-channel="eng">Eng</button>
+        <button class="otp-channel is-light" data-channel="ioc">IOC</button>
+      </div>
+      <div class="otp-comm-date" id="otp-comm-date">—</div>
+      <div class="otp-comm-body" id="otp-comm-body"></div>
+    </aside>
+  </div>
+  <div class="otp-timeline">
+    <div class="otp-timeline-main">
+      <div class="otp-pts"><strong>PTS</strong><small id="otp-axis-state">OFP</small></div>
+      <svg id="otp-axis" class="otp-axis" aria-label="Route timeline"></svg>
+    </div>
+  </div>
+</section>
+<section id="enroute-view" class="enroute-view" aria-label="Enroute" hidden>
+  <div class="enroute-position-bar">
+    <button id="enroute-current" type="button" aria-pressed="true">‹ Current location <b id="enroute-current-time">OFP</b></button>
+    <strong id="enroute-position-label">Load a flight plan</strong>
+  </div>
+  <div id="enroute-axis" class="enroute-axis" aria-label="Route positions">
+    <div id="enroute-track" class="enroute-track">
+      <span id="enroute-live-marker" class="enroute-live-marker" aria-label="Current aircraft position" hidden>△</span>
+    </div>
+  </div>
+  <div class="enroute-work">
+    <aside class="enroute-sidebar">
+      <section><h2>Step Below</h2><div id="enroute-steps"></div></section>
+      <section><h2>Fuel log chart</h2><svg id="enroute-fuel-chart" viewBox="0 0 230 130" role="img" aria-label="Actual fuel versus OFP"></svg></section>
+      <section class="enroute-route-mora"><h2>OFP Route MORA</h2><b id="enroute-mora">—</b></section>
+    </aside>
+    <section class="enroute-diversions">
+      <header><h2>Diversion airports</h2><small id="enroute-nomination-state" role="status"></small></header>
+      <p id="enroute-profile"></p><p id="enroute-candidate-state" role="status">Select a route position</p>
+      <div class="enroute-branch-head"><span>Time / Distance</span><span>Airport / Approach</span></div>
+      <div id="enroute-airports"></div>
+    </section>
+  </div>
+</section>
+<section id="plan-view" class="flight-log" aria-label="Flight navigation log" hidden>
+  <div class="log-toolbar">
+    <strong>LOG</strong><button id="log-edit" class="log-toggle" aria-pressed="false">Edit</button>
+    <button id="log-follow" class="log-toggle" aria-pressed="true">Follow</button><button id="log-direct-open" class="log-toggle">DCT TO</button>
+    <span id="log-route"></span><button id="log-direct-status" class="log-toggle" hidden></button><span id="log-unit"></span><span id="log-state" role="status">OFP</span>
+  </div>
+  <div id="log-scroll" class="log-scroll">
+    <div class="log-columns log-column-head" aria-hidden="true">
+      <div class="log-group">Waypoint<small>Name / Airway</small></div>
+      <div class="log-group log-performance"><span>FL<small>MORA</small></span><span>MTR<small>TTR</small></span><span>DIS<small>DTG</small></span><span>GS<small>TAS</small></span></div>
+      <div class="log-group log-pair log-position-group"><div>LAT / LONG</div><div>WIND<small>Actual wt</small></div></div>
+      <div class="log-group log-pair log-fuel-group"><div>OFP Fuel<small>Min Fuel</small></div><div>Actual Fuel<small>Δ OFP</small></div></div>
+      <div class="log-group log-pair log-time-group"><div>OFP<small>UTC / Local</small></div><div>ATA / EST<small>Δ Time</small></div></div>
+    </div>
+    <div id="log-rows" role="list" aria-label="Waypoints"></div>
+  </div>
+  <div class="log-summary">
+    <div><small>OFP MORA</small><b id="log-mora">—</b></div>
+    <div><small>Last fuel check</small><b id="log-last-check">—</b></div>
+    <div><small>Actual vs OFP</small><b id="log-fuel-delta">—</b></div>
+    <div><small>Fuel trend / h</small><b id="log-trend">—</b></div>
+    <div><small>EFOB</small><b id="log-efob">—</b></div>
+    <div><small>ETA · Landing</small><b id="log-landing">—</b></div>
+    <button id="log-current" class="log-current">Current waypoint <span>↗</span></button>
+  </div>
+</section>
+<dialog id="log-direct-dialog"><form id="log-direct-form"><div class="dialog-heading"><h2>Direct to</h2><button type="button" id="log-direct-close" class="icon-button" aria-label="Close Direct to">×</button></div><label for="log-direct-target">Waypoint</label><select id="log-direct-target"></select><p id="log-direct-state" class="settings-help"></p><p id="log-direct-message" role="status"></p><button id="log-direct-apply" class="primary">DCT TO</button></form></dialog>
+<dialog id="log-record-dialog">
+  <form id="log-record-form">
+    <div class="dialog-heading"><h2 id="log-record-title">Waypoint</h2><button id="log-record-close" class="icon-button" type="button" aria-label="Close waypoint record">×</button></div>
+    <div class="log-record-fields"><label>UTC date<input id="log-record-date" type="date" required></label><label>ATA · UTC<input id="log-record-time" type="time" step="60"></label></div>
+    <label id="log-fuel-label">Actual fuel<span id="log-fuel-input-unit"></span><input id="log-record-fuel" type="number" min="0" step="0.001" inputmode="decimal"></label>
+    <p id="log-record-source" class="settings-help"></p><p id="log-record-message" role="status"></p>
+    <button class="primary" id="log-record-save">Save check</button>
+    <button type="button" id="log-record-now" class="secondary">Use current sample</button>
+    <button type="button" id="log-record-reset" class="secondary">Use sensed record</button>
+    <button type="button" id="log-record-direct" class="secondary">DCT TO</button>
+  </form>
+</dialog>
+<section id="weather-view" class="wx-view" aria-label="Weather" hidden>
+  <header class="wx-toolbar">
+    <h1>Weather</h1><div id="wx-stations" class="wx-stations" aria-label="Flight airports"></div>
+    <form id="wx-airport-form"><input id="wx-icao" aria-label="Airport ICAO" placeholder="ICAO" maxlength="4" pattern="[A-Za-z0-9]{4}" required><button>Find</button></form>
+    <button id="wx-refresh" type="button">Refresh</button>
+  </header>
+  <div class="wx-main">
+    <section class="wx-map-panel" aria-label="Route weather">
+      <div class="wx-layer-bar" aria-label="Weather layers">
+        <button type="button" data-wx-layer="sigmet" aria-pressed="true">SIGMET</button>
+        <button type="button" data-wx-layer="cloud" aria-pressed="true">Cloud</button>
+        <button type="button" data-wx-layer="rain" aria-pressed="false">Precip</button>
+        <button type="button" data-wx-layer="wind" aria-pressed="false">Wind</button>
+      </div>
+      <div id="wx-map" class="wx-map">
+        <div class="map-scene">
+          <svg id="wx-basemap" aria-hidden="true"></svg>
+          <canvas id="wx-cloud-layer" aria-hidden="true" hidden></canvas>
+          <canvas id="wx-rain-layer" aria-hidden="true" hidden></canvas>
+          <svg id="wx-overlay" aria-label="Flight route, airport markers and weather"></svg>
+        </div>
+        <div class="wx-map-tools">
+          <button id="wx-fit" type="button">Route</button>
+          <button id="wx-zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button id="wx-zoom-out" type="button" aria-label="Zoom out">−</button>
+        </div>
+      </div>
+      <div class="wx-map-info">
+        <small id="wx-map-state" role="status">Loading weather layers…</small>
+        <div class="wx-legend" aria-label="Layer units">
+          <span id="wx-cloud-legend">Cloud cover <i></i> 0–100%</span>
+          <span id="wx-rain-legend" hidden>Precip <i></i> 0.1 / 1 / 3 / 8 mm/h</span>
+          <span id="wx-wind-legend" hidden>10 m wind · kt</span>
+        </div>
+        <label id="wx-frame-control" hidden><span>Model valid <b id="wx-frame-time">—</b></span><input id="wx-frame" type="range" min="0" value="0" aria-label="Model forecast hour"></label>
+      </div>
+    </section>
+    <aside class="wx-report-panel" aria-label="Airport observation and SIGMET detail">
+      <div class="wx-section-head"><h2 id="wx-station-title">Airport</h2><b id="wx-flight-category"></b></div>
+      <p id="wx-metar-state" class="wx-meta">Select an airport</p>
+      <dl id="wx-metar-summary" class="wx-metar-summary"></dl>
+      <pre id="wx-metar-raw" class="wx-raw">—</pre>
+      <section id="wx-sigmet-detail" class="wx-sigmet-detail" hidden>
+        <div class="wx-section-head"><h2 id="wx-sigmet-title">SIGMET</h2><button id="wx-sigmet-close" type="button" aria-label="Close SIGMET detail">×</button></div>
+        <p id="wx-sigmet-meta" class="wx-meta"></p><pre id="wx-sigmet-raw" class="wx-raw"></pre>
+      </section>
+    </aside>
+  </div>
+  <section class="wx-taf-panel" aria-label="Airport forecast">
+    <div class="wx-section-head"><h2>TAF</h2><span id="wx-taf-state" class="wx-meta">—</span></div>
+    <div id="wx-taf-periods" class="wx-taf-periods" aria-label="Forecast groups"></div>
+    <p id="wx-taf-detail" class="wx-meta"></p><pre id="wx-taf-raw" class="wx-raw">—</pre>
+  </section>
+</section>
+<section id="notam-view" class="notam-view" aria-labelledby="notam-heading" hidden>
+  <header class="notam-head"><h1 id="notam-heading">NOTAM briefing</h1><p id="notam-source"></p></header>
+  <div id="notam-filters" class="notam-filters" role="group" aria-label="NOTAM scope" hidden>
+    <button type="button" data-notam-scope="all" aria-pressed="true">All</button>
+    <button type="button" data-notam-scope="dep" aria-pressed="false" aria-label="Departure">DEP</button>
+    <button type="button" data-notam-scope="arr" aria-pressed="false" aria-label="Arrival">ARR</button>
+    <button type="button" data-notam-scope="altn" aria-pressed="false" aria-label="Alternates">ALTN</button>
+    <button type="button" data-notam-scope="fir" aria-pressed="false" aria-label="En route and FIR">FIR</button>
+  </div>
+  <p id="notam-state" role="status"></p>
+  <details id="notam-bulletin" class="notam-raw" hidden><summary>Full original OFP briefing</summary><pre id="notam-bulletin-text"></pre></details>
+  <div id="notam-list" class="notam-list"></div>
+</section>
+<section id="ops-view" class="ops-view" aria-labelledby="ops-title" hidden>
+  <header class="ops-head">
+    <h1 id="ops-title">Flight Conclusion</h1>
+    <p id="ops-state" role="status">Loading flight conclusion…</p>
+  </header>
+  <div id="ops-report" hidden>
+    <section class="flight-card" aria-label="Flight">
+      <div class="flight-top">
+        <div class="flight-id"><img id="ops-logo" class="flight-logo" alt="" hidden><strong id="ops-number"></strong></div>
+        <div class="flight-aircraft"><span id="ops-aircraft"></span><span id="ops-registration" class="muted"></span></div>
+        <time id="ops-date"></time>
+      </div>
+      <div class="ops-flight-route">
+        <div class="airport"><strong id="ops-origin"></strong><span id="ops-origin-name"></span></div>
+        <div>
+          <div class="route-line" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21 10.5a1.5 1.5 0 0 1 0 3h-6l-4.5 8H8.2l2.6-8H6l-2 3H2.2L3.5 12 2.2 7.5H4l2 3h4.8l-2.6-8h2.3l4.5 8z"/></svg></div>
+          <p id="ops-airborne" class="route-duration"></p>
+        </div>
+        <div class="airport"><strong id="ops-destination"></strong><span id="ops-destination-name"></span></div>
+      </div>
+    </section>
+    <div class="columns">
+      <div class="side">
+        <section aria-labelledby="ops-time-title">
+          <h2 id="ops-time-title">Flight times <small>UTC</small></h2>
+          <div id="ops-times" class="times"></div>
+          <dl id="ops-totals" class="durations"></dl>
+        </section>
+        <section aria-labelledby="ops-landing-title">
+          <h2 id="ops-landing-title">Landing</h2>
+          <dl id="ops-metrics" class="metrics"></dl>
+          <p id="ops-landing-state" class="ops-note"></p>
+          <details id="ops-contacts" hidden>
+            <summary>Touchdown samples</summary>
+            <table class="ops-table"><thead><tr><th scope="col">Contact</th><th scope="col">Offset</th><th scope="col">Sink rate</th><th scope="col">Peak load</th></tr></thead><tbody id="ops-contact-rows"></tbody></table>
+          </details>
+        </section>
+        <section id="ops-runway-section" aria-labelledby="ops-runway-title" hidden>
+          <h2 id="ops-runway-title">Runway</h2>
+          <figure><svg id="ops-runway" class="runway" viewBox="0 0 390 113" role="img" aria-label="Schematic of the runway around first touchdown"></svg><figcaption id="ops-location"></figcaption></figure>
+          <div id="ops-wind" class="runway-wind" hidden><h3>Wind at touchdown</h3><dl id="ops-wind-values" class="wind-values"></dl></div>
+          <button type="button" id="ops-airport-map" hidden>View on airport map</button>
+        </section>
+        <section id="ops-fuel-section" aria-labelledby="ops-fuel-title" hidden>
+          <div class="fuel-head"><h2 id="ops-fuel-title">Fuel burn <small>kg</small></h2><span class="fuel-key"><i class="actual"></i>Actual &nbsp; <i class="plan"></i>Plan</span></div>
+          <div id="ops-fuel"></div>
+        </section>
+      </div>
+      <section id="ops-analysis" class="analysis" aria-labelledby="ops-approach-title">
+        <h2 id="ops-approach-title">Approach</h2>
+        <p id="ops-trace-key" class="trace-key"></p>
+        <p id="ops-trace-state" class="ops-note"></p>
+        <div id="ops-plots" class="plots" hidden><canvas id="ops-traces" role="img" aria-label="Vertical speed, height, pitch and pitch input, and load factor relative to first touchdown"></canvas></div>
+      </section>
+    </div>
+  </div>
+</section>
+<nav class="bottom-nav" aria-label="EFB pages"><button class="active" data-view="overview">DASH</button><button data-view="departure">DEP</button><button data-view="plan">LOG</button><button data-view="weather">WX</button><button data-view="notam">NOTAM</button><button data-view="enroute">ENROUTE</button><button data-view="arrival">ARR</button><button data-view="chart">MAP</button><button data-view="ops">OPS</button><button id="notepad-nav" aria-label="Open Notepad">╱</button></nav>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <div class="dialog-heading"><h2 id="settings-title">Settings</h2><button type="button" class="icon-button" id="close-settings" aria-label="Close Settings">×</button></div>
+    <p class="settings-help">The SimBrief Pilot ID and the Hoppie ACARS logon code are set in the AkiEFB launcher: Settings, Accounts.</p>
+    <p id="settings-message" role="status"></p>
+    <hr class="settings-divider">
+    <label>Airline theme
+      <select id="airline-theme-mode">
+        <option value="system">Follow device</option>
+        <option value="day">Day</option>
+        <option value="night">Night</option>
+        <option value="original">Original</option>
+      </select>
+    </label>
+    <label>Record time<select id="time-source"><option value="simulator">Simulator time</option><option value="real">Real time · Computer clock</option></select></label>
+    <p class="settings-help">Applies to OOOI, waypoint records and ETA. OFP times stay fixed. Pause detection and confirmation timers use elapsed simulator time.</p>
+    <p id="time-source-state" role="status"></p>
+  </form>
+</dialog>
+<dialog id="flight-setup-dialog" aria-labelledby="flight-setup-title">
+  <div class="dialog-heading"><h2 id="flight-setup-title">Flight plan</h2></div>
+  <article class="flight-preview" id="flight-preview" aria-label="Flight plan preview" hidden>
+    <header class="flight-preview-head">
+      <span class="flight-preview-mark">
+        <img id="preview-logo" alt="" hidden>
+        <svg id="preview-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
+      </span>
+      <div><h3 id="preview-flight-number"></h3><p id="preview-aircraft"></p></div>
+      <div class="flight-preview-block" id="preview-block" hidden><span>Block time</span><b id="preview-duration"></b></div>
+    </header>
+    <div class="flight-preview-route">
+      <div class="flight-preview-airport">
+        <span>Departure</span><b id="preview-origin"></b><span id="preview-origin-name"></span>
+        <time id="preview-from-time"></time><span id="preview-from-date"></span>
+      </div>
+      <span class="flight-preview-track" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
+      </span>
+      <div class="flight-preview-airport">
+        <span>Arrival</span><b id="preview-destination"></b><span id="preview-destination-name"></span>
+        <time id="preview-to-time"></time><span id="preview-to-date"></span>
+      </div>
+    </div>
+  </article>
+  <p id="flight-message" role="status" hidden></p>
+  <div class="flight-setup-actions">
+    <p id="flight-confirm-prompt" hidden>Is this your flight?</p>
+    <button type="button" class="flight-cancel" id="flight-cancel">Cancel flight</button>
+    <button type="button" id="flight-settings" hidden>Settings</button>
+    <button type="button" class="primary" id="flight-fetch" hidden>Retry</button>
+    <button type="button" class="primary" id="flight-confirm" aria-describedby="flight-confirm-prompt" hidden>Confirm flight</button>
+  </div>
+</dialog>
+<dialog id="oooi-dialog" aria-labelledby="oooi-title" aria-describedby="oooi-actual oooi-delta">
+  <div class="oooi-content">
+    <h2 id="oooi-title"></h2>
+    <dl class="oooi-times">
+      <div><dt>Actual UTC</dt><dd id="oooi-actual"></dd></div>
+      <div><dt>Difference from OFP</dt><dd id="oooi-delta"></dd></div>
+    </dl>
+  </div>
+  <div class="oooi-progress" aria-hidden="true"><i id="oooi-progress"></i></div>
+</dialog>
+<dialog id="metar-dialog" aria-labelledby="metar-title" aria-describedby="metar-new-text metar-old-text">
+  <div class="metar-body">
+    <p class="metar-eyebrow"><i aria-hidden="true"></i><span>METAR</span></p>
+    <div class="metar-head">
+      <div>
+        <h2 id="metar-title"></h2>
+        <p class="metar-route"><b id="metar-airport"></b><small id="metar-role"></small></p>
+      </div>
+      <button type="button" class="icon-button" id="metar-close" aria-label="Close METAR notice">×</button>
+    </div>
+    <section class="metar-block is-new" aria-labelledby="metar-new-label">
+      <header><span id="metar-new-label">New report</span><time id="metar-new-time"></time></header>
+      <p id="metar-new-text"></p>
+    </section>
+    <section class="metar-block is-old" aria-labelledby="metar-old-label" id="metar-old-block">
+      <header><span id="metar-old-label">Previous report</span><time id="metar-old-time"></time></header>
+      <p id="metar-old-text"></p>
+    </section>
+  </div>
+  <div class="oooi-progress" aria-hidden="true"><i id="metar-progress"></i></div>
+</dialog>
+<dialog id="crew-dialog"><form id="crew-form"><div class="dialog-heading"><h2>Crew</h2><button type="button" class="icon-button" id="crew-close" aria-label="Close Crew">×</button></div><label>Captain · CAPT<input id="crew-captain" maxlength="32" autocomplete="off" spellcheck="false"></label><label>First officer · FO<input id="crew-first-officer" maxlength="32" autocomplete="off" spellcheck="false"></label><label>Relief pilot · REL<input id="crew-relief" maxlength="32" autocomplete="off" spellcheck="false"></label><p class="settings-help">Shown on the DASH Crew card. Leave a name blank to hide that seat. Names are saved on the AkiEFB PC, so every device shows the same crew.</p><p id="crew-message" role="status"></p><button class="primary" type="submit">Save</button><button id="crew-reset" class="secondary" type="button">Restore default names</button></form></dialog>
+<dialog id="notepad-dialog"><div class="dialog-heading"><h2>Notepad</h2><button class="icon-button" id="close-notepad" aria-label="Close Notepad">×</button></div><textarea id="notepad" aria-label="Flight notes" spellcheck="false"></textarea><small id="note-state" role="status"></small></dialog>
+<dialog id="efficiency-dialog"><div class="dialog-heading"><h2>Efficiency</h2><button class="icon-button" id="efficiency-close" aria-label="Close">×</button></div>
+  <form id="xp-connect-form" class="xp-connect"><label>X-Plane host<input id="xp-host" value="127.0.0.1" required spellcheck="false"></label><label>Port<input id="xp-port" type="number" value="8086" min="1" max="65535" required></label><button class="primary">Connect</button><button type="button" id="xp-disconnect">Disconnect</button></form>
+  <p id="xp-state" role="status"></p><dl id="efficiency-details"></dl>
+  <form id="efficiency-start-form"><div class="reference-fields"><label>Taxi reference · min<input id="taxi-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label><label>ASMA reference · min<input id="asma-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label></div><label>Unimpeded reference source<input id="reference-source" placeholder="Airport / runway / sample source" maxlength="180"></label><button class="primary" id="efficiency-start">Start new record</button></form>
+  <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body></html>
+
+
+
+

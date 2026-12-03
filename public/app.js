@@ -1,0 +1,396 @@
+import { setWxPlan, refreshWx } from '/wx-ui.js';
+import { bindAirlineTheme } from '/airline-theme.js';
+import { setNotamPlan, refreshNotam } from '/notam-ui.js';
+import { setEnroutePlan, refreshEnroute } from '/enroute-ui.js';
+import { refreshAircraft } from '/aircraft-ui.js';
+import { setLogPlan, refreshLog } from '/log-ui.js';
+import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
+import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
+import { setArrivalPlan, refreshArrival, arrivalClearance } from '/arrival-ui.js';
+import { setGroundPlan, refreshGround } from '/ground-ui.js';
+import { setChartPlan, setChartClearances, refreshChart, suspendChart } from '/chart-ui.js';
+import '/crew-ui.js';
+import { formatLocalTime } from '/local-time.js';
+import { setEfficiencyPlan } from '/efficiency-ui.js';
+import { setOtpPlan, refreshOtp } from '/otp-ui.js';
+import { opsTouchdown, refreshOps } from '/ops-ui.js';
+import { restorePlanUnits } from '/plan-units.js';
+import { refreshDocs } from '/docs-ui.js';
+import { bindFlightSetup, showAirlineSymbol } from '/flight-setup.js';
+import { setOooiFlight } from '/oooi-ui.js';
+import { startMetarAlerts } from '/metar-alert.js';
+const $ = id => document.getElementById(id);
+const text = (id, value) => { $(id).textContent = value ?? '—'; };
+const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const num = v => v == null ? '—' : v.toLocaleString('en-US');
+const mass = v => v == null ? '—' : (v / 1000).toFixed(1);
+const utc = v => v == null ? '—' : new Date(v * 1000).toISOString().slice(11,16).replace(':','');
+const hhmm = v => v == null ? '—' : `${String(Math.floor(v / 3600)).padStart(2,'0')}${String(Math.floor(v % 3600 / 60)).padStart(2,'0')}`;
+const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const safeWrite = (key,data) => { try {localStorage.setItem(key,JSON.stringify(data));return true;} catch{return false;} };
+// The mark has a dark-background variant, so a tone change re-resolves it.
+document.addEventListener('akiefb-theme', () => brand());
+const setAirlineTheme = bindAirlineTheme($('airline-theme-mode'), safeRead('akiefb-airline-theme'),
+  mode => safeWrite('akiefb-airline-theme', mode));
+const field = (label,value,wide=false,note=null) => `<div class="fmc-field${wide?' wide':''}"${note?` title="${esc(note.title)}"`:''}><small>${esc(label)}${note?` <i class="fmc-tag">${esc(note.tag)}</i>`:''}</small><b>${esc(value)}</b></div>`;
+// A crew-entered DEP or ARR clearance replaces the OFP value; the tag keeps the change visible.
+const clearanceNote = (procedure,page) => procedure.source==='clearance'
+  ? { tag: page, title: `From the ${page} clearance · OFP ${procedure.planned ?? '—'}` } : null;
+
+// ICAO ATS message: strip the outer parentheses, then isolate the route block
+// (field 15 start "‑<ADEP><HHMM>" through "‑<ADES><HHMM> [altn]").
+const ATSPEED = /^[NKM]\d{3,4}[FSAM]\d{2,4}$/u;
+const ATS_DEPARTURE = /^-[A-Z]{4}\d{4}$/u;
+const ATS_ARRIVAL = /^-[A-Z]{4}\d{4}(?:\s|$)/u;
+function splitAts(text) {
+  if (!text) return null;
+  let body = text.trim();
+  if (body.startsWith('(')) body = body.slice(1);
+  if (body.endsWith(')')) body = body.slice(0, -1);
+  const lines = body.split(/\r?\n/u);
+  const departure = lines.findIndex(line => ATS_DEPARTURE.test(line.trim()));
+  let arrival = -1;
+  if (departure >= 0) {
+    for (let i = departure + 1; i < lines.length; i += 1) {
+      if (ATS_ARRIVAL.test(lines[i].trim())) { arrival = i; break; }
+    }
+  }
+  const found = departure >= 0 && arrival > departure;
+  return {
+    body, lines, departure, arrival, found,
+    route: found ? lines.slice(departure, arrival + 1).join('\n') : null,
+  };
+}
+
+// Route fields in cross-check order: aerodrome/time, then every route element.
+// The cruise speed/level token belongs to field 15 but is not a route element,
+// and the destination alternate after the arrival aerodrome is left out.
+let atsTokens = [];
+let atsRouteText = '';
+let atsSignature = null;
+let markedCount = 0;
+const HIGHLIGHT_KEY = 'akiefb-route-check-v1';
+
+function atsHash(text) {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function atsBlock(text) {
+  const pre = document.createElement('pre');
+  pre.textContent = text;
+  return pre;
+}
+
+function atsRouteBlock(parts) {
+  const pre = document.createElement('pre');
+  pre.className = 'ats-route';
+  const tokens = [];
+  for (let i = parts.departure; i <= parts.arrival; i += 1) {
+    if (i > parts.departure) pre.append('\n');
+    const line = parts.lines[i];
+    const leading = line.startsWith('-');
+    if (leading) pre.append('-');
+    const body = leading ? line.slice(1) : line;
+    let seenToken = false;
+    for (const chunk of body.split(/(\s+)/u)) {
+      if (!chunk) continue;
+      if (!chunk.trim()) { pre.append(chunk); continue; }
+      const isFirst = !seenToken;
+      seenToken = true;
+      const arrivalTail = i === parts.arrival && !isFirst;
+      const cruiseLevel = i !== parts.departure && i !== parts.arrival && ATSPEED.test(chunk);
+      if (arrivalTail || cruiseLevel) { pre.append(chunk); continue; }
+      const span = document.createElement('span');
+      span.className = 'ats-token';
+      span.textContent = chunk;
+      pre.append(span);
+      tokens.push(span);
+    }
+  }
+  atsTokens = tokens;
+  return pre;
+}
+
+function markRouteFields() {
+  atsTokens.forEach((token, index) => token.classList.toggle('is-marked', index < markedCount));
+  // Cyan while cross-checking; the whole route turns green once every field is confirmed.
+  $('ats-plan').classList.toggle('is-complete', atsTokens.length > 0 && markedCount >= atsTokens.length);
+}
+
+function renderAts(text) {
+  const box = $('ats-plan');
+  box.replaceChildren();
+  atsTokens = [];
+  atsRouteText = '';
+  const parts = splitAts(text);
+  if (!parts) { box.textContent = '—'; atsSignature = null; markedCount = 0; return; }
+  if (!parts.found) {
+    box.append(atsBlock(parts.body));
+    atsRouteText = parts.body;
+    atsSignature = null;
+    markedCount = 0;
+    return;
+  }
+  const head = parts.lines.slice(0, parts.departure).join('\n');
+  const tail = parts.lines.slice(parts.arrival + 1).join('\n');
+  if (head) box.append(atsBlock(head));
+  box.append(atsRouteBlock(parts));
+  if (tail) box.append(atsBlock(tail));
+  atsRouteText = parts.route;
+  atsSignature = atsHash(parts.body);
+  const saved = safeRead(HIGHLIGHT_KEY);
+  markedCount = saved && saved.hash === atsSignature ? Math.min(Number(saved.count) || 0, atsTokens.length) : 0;
+  markRouteFields();
+}
+let pilotId = null, plan = null;
+
+function finishLoading() {
+  const loader = $('app-loader');
+  if (!loader || loader.classList.contains('is-done')) return;
+  loader.classList.add('is-done');
+  setTimeout(() => loader.remove(), 400);
+}
+function state(type,message) {
+  $('data-state').dataset.state = type;
+  $('data-state').textContent = {ready:'●',loading:'◌',stale:'◐',error:'!'}[type] || '○';
+  $('data-state').title = message;
+  $('data-state').setAttribute('aria-label',message);
+}
+function brand() {
+  const airline = plan?.flight.airline.icao;
+  showAirlineSymbol('brand', airline);
+  setAirlineTheme(airline);
+}
+function noteKey() {return plan ? `akiefb-note-${pilotId}-${plan.flight.airline.callsign}-${plan.planned.times.offBlockUnix}` : null;}
+// FMC & ATS Plan grid (DASH card and detail page). Runways and procedures follow the DEP and ARR clearances once entered.
+function renderFmc() {
+  const f=plan.flight, fuel=plan.planned.fuel;
+  const departure=departureProcedures(f,departureClearance()), arrival=arrivalProcedures(f,arrivalClearance());
+  const fmcFields = [
+    ['Aircraft Type',f.aircraft],['REG',f.registration],['Fuel Factor',f.fuelFactor?.toFixed(2)],['MEL/CDL Pen','—'],
+    ['FMS Route',`${f.origin}${f.destination}`],['Total Distance',num(f.distanceNm)],
+    ['TOC',f.cruiseAltitudeFt == null ? null : `${f.cruiseAltitudeFt/100}`],['TOC Temp',f.topOfClimbTemperatureC],
+    ['Cruise Schedule',f.cruiseProfile,true],
+    ['Reserve',mass(fuel.reserve)],['ALTN Fuel',`${f.alternate || '—'} ${mass(fuel.alternate)}`],
+    ['Avg Wind',f.averageWindComponentKt == null ? null : `${f.averageWindComponentKt >= 0 ? 'T' : 'H'}${String(Math.abs(f.averageWindComponentKt)).padStart(3,'0')}`],['Avg Fuel Flow',mass(f.averageFuelFlow)],
+    ['Highest Trip MSA','—'],['EOG Margin','—'],
+    ['Dep Rwy',departure.runway.value,false,clearanceNote(departure.runway,'DEP')],['Arr Rwy',arrival.runway.value,false,clearanceNote(arrival.runway,'ARR')],
+    ['SID',departure.sid.value,false,clearanceNote(departure.sid,'DEP')],['STAR',arrival.star.value,false,clearanceNote(arrival.star,'ARR')],
+  ].map(([label,v,wide,note])=>field(label,v,wide,note)).join('');
+  $('fmc-grid').innerHTML = fmcFields;
+  $('fmc-grid-detail').innerHTML = fmcFields;
+}
+document.addEventListener(CLEARANCE_EVENT, () => {
+  if (plan) renderFmc();
+  setChartClearances(departureClearance(), arrivalClearance());
+});
+function render(p) {
+  p=restorePlanUnits(p);
+  plan = p;
+  const f=p.flight, fuel=p.planned.fuel, weights=p.planned.weights, t=p.planned.times;
+  const unit=p.planned.weightUnit?.toUpperCase() || '?';
+  text('callsign',f.airline.callsign || f.number);
+  const d=t.offBlockUnix == null ? null : new Date(t.offBlockUnix*1000);
+  text('day',d?.getUTCDate()); text('month',d?.toLocaleDateString('en-GB',{timeZone:'UTC',weekday:'short'}));
+  text('from',f.origin);text('to',f.destination);text('from-iata',f.originIata);text('to-iata',f.destinationIata);text('offblock',utc(t.offBlockUnix)+'Z');text('onblock',utc(t.onBlockUnix)+'Z');text('departure-local',formatLocalTime(t.offBlockUnix,f.originTimeZone));text('arrival-local',formatLocalTime(t.onBlockUnix,f.destinationTimeZone));
+  text('duration',hhmm(t.enrouteSeconds));text('block-header',hhmm(t.onBlockUnix != null && t.offBlockUnix != null ? t.onBlockUnix-t.offBlockUnix : null));text('unit-label',`× 1,000 ${unit}`);text('unit-full',`× 1,000 ${unit}`);
+  const massSuffix=unit==='KG'?'T':unit==='LB'?'klb':'';
+  text('final-fuel',mass(fuel.ramp));text('final-fuel-unit',massSuffix);text('alternate',f.alternate);text('load-zfw',mass(weights.zeroFuel));text('load-zfw-unit',massSuffix);text('release',p.release);
+  text('cruise',f.cruiseAltitudeFt == null ? null : `FL${f.cruiseAltitudeFt/100}`);text('airac',p.airac);
+  renderFmc();
+  text('ats-state',p.atcFlightPlan ? `${f.origin} → ${f.destination}` : 'Load flight to refresh');
+  renderAts(p.atcFlightPlan);
+  const rows=[
+    ['Taxi',fuel.taxi,t.taxiSeconds],['Trip Fuel',fuel.trip,t.enrouteSeconds],['Cont',fuel.contingency,t.contingencySeconds],
+    ['ETOPS',fuel.etops,t.etopsSeconds],['Additional',fuel.extra,t.extraSeconds],
+    [f.alternate || 'ALTN',fuel.alternate,null],['Reserve',fuel.reserve,t.reserveSeconds],
+    ['Fuel Reqs',fuel.requirements,t.requiredFuelSeconds,true],['Tankering',fuel.tankering,t.tankeringSeconds],['Extra',fuel.discretionaryExtra,t.discretionaryExtraSeconds],['Total Fuel',fuel.ramp,t.enduranceSeconds,true],
+  ];
+  $('fuel-rows').innerHTML = rows.map(([label,v,time,total])=>`<tr class="${total?'total':''}"><td>${label===f.alternate?`<span class="altn-fuel-label"><small>ALTN</small>${esc(label)}</span>`:esc(label)}</td><td>${mass(v)}</td><td></td><td>${hhmm(time)}</td></tr>`).join('');
+  $('weight-rows').innerHTML = [
+    ['ZFW',weights.zeroFuel,weights.maxZeroFuel],['TOW',weights.takeoff,weights.maxTakeoff],['LW',weights.landing,weights.maxLanding],
+  ].map(([label,v,limit])=>`<tr><td>${label}</td><td>${mass(v)}</td><td><span id="actual-${label}"${label==='ZFW'?' class="actual-weight-empty"':''}>—</span></td><td id="margin-${label}" title="OFP − limit">${mass(v != null && limit != null ? v-limit : null)}</td></tr>`).join('');
+  text('load-aircraft',f.aircraft);text('passengers',`${num(f.passengers)} PAX`);text('cost-index',`CI ${num(f.costIndex)}`);
+  $('load-rows').innerHTML=`<tr><td>Crew</td><td>—</td><td title="Roster: ${num(p.crew?.flightDeckCount)} flight deck + ${num(p.crew?.cabinCount)} cabin; dispatch excluded">${num(p.crew?.totalCount)}</td><td>—</td></tr><tr><td>PAX</td><td title="Passenger count × per-passenger weight; excludes baggage">${mass(weights.passengers)}</td><td>${num(f.passengers)}</td><td>—</td></tr>`;
+  text('airport-destination',f.destination);text('airport-efob',mass(fuel.landing));
+  const alternateEfob=fuel.landing!=null && fuel.alternate!=null ? fuel.landing-fuel.alternate : null;
+  $('airport-rows').innerHTML=`<tr class="alternate"><td>${esc(f.alternate)}</td><td>${mass(alternateEfob)}</td><td>${esc(p.weather[2]?.runway)}</td><td>—</td><td>—</td></tr>`;
+  text('route-text',f.route);
+  setLogPlan(p);setEnroutePlan(p);
+  setWxPlan(p);setNotamPlan(p);
+  setDeparturePlan(p,pilotId);
+  setArrivalPlan(p,pilotId);
+  setGroundPlan(p);
+  setChartPlan(p, departureClearance(), arrivalClearance());
+  $('notepad').value=safeRead(noteKey()) || '';
+  brand();setEfficiencyPlan(p,pilotId);setOtpPlan(p,pilotId);
+}
+function clearPlan() {
+  plan=null;
+  setEfficiencyPlan(null,pilotId);
+  setDeparturePlan(null,pilotId);
+  setArrivalPlan(null,pilotId);
+  setOtpPlan(null,pilotId);
+  setLogPlan(null);setEnroutePlan(null);setWxPlan(null);setNotamPlan(null);setGroundPlan(null);setChartPlan(null);
+  for(const id of ['callsign','day','month','from','to','from-iata','to-iata','offblock','onblock','departure-local','arrival-local','duration','block-header','final-fuel','final-fuel-unit','alternate','cruise','airac','load-zfw','load-zfw-unit','release','load-aircraft','passengers','cost-index','route-text','unit-label','unit-full','airport-destination','airport-efob'])text(id,'—');
+  for(const id of ['fmc-grid','fmc-grid-detail','fuel-rows','weight-rows','load-rows','airport-rows'])$(id).replaceChildren();
+  $('ats-plan').textContent='—';text('ats-state','—');
+  atsTokens=[];atsRouteText='';atsSignature=null;markedCount=0;
+  $('notepad').value='';brand();
+}
+const flightSetup = bindFlightSetup({
+  changeFlight(flight, seenEvents) {
+    pilotId = flight?.pilotId ?? null;
+    if (flight) render(flight.plan);
+    else clearPlan();
+    setOooiFlight(flight, seenEvents);
+  },
+  setStatus: state,
+});
+void flightSetup.startup.finally(finishLoading);
+$('settings').onclick = $('brand').onclick = flightSetup.openSettings;
+$('refresh').onclick = flightSetup.importFlight;
+$('data-state').onclick = () => { if ($('data-state').dataset.state !== 'ready') flightSetup.importFlight(); };
+// DASH detail pages keep the DASH tab active.
+let activeView='overview',viewAnimation=null;
+function showView(view, airportRole) {
+  const changed=view!==activeView;
+  const viewIds={overview:'workspace',fmc:'fmc-view',otp:'otp-view',aircraft:'aircraft-view',departure:'departure-view',plan:'plan-view',weather:'weather-view',notam:'notam-view',enroute:'enroute-view',arrival:'arrival-view',chart:'chart-view',ground:'ground-view',ops:'ops-view',docs:'docs-view'};
+  const order=['overview','departure','plan','weather','notam','enroute','arrival','chart','ground','ops','fmc','otp','aircraft','docs'];
+  const direction=order.indexOf(view)>=order.indexOf(activeView)?1:-1;
+  const tab=['fmc','otp','aircraft','docs'].includes(view)?'overview':view==='ground'?'chart':view;
+  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===tab));
+  $('workspace').hidden=view!=='overview';$('fmc-view').hidden=view!=='fmc';$('otp-view').hidden=view!=='otp';
+  $('departure-view').hidden=view!=='departure';$('plan-view').hidden=view!=='plan';$('weather-view').hidden=view!=='weather';
+  $('notam-view').hidden=view!=='notam';
+  $('aircraft-view').hidden=view!=='aircraft';
+  $('enroute-view').hidden=view!=='enroute';
+  $('arrival-view').hidden=view!=='arrival';
+  $('chart-view').hidden=view!=='chart';
+  $('ground-view').hidden=view!=='ground';
+  $('ops-view').hidden=view!=='ops';
+  $('docs-view').hidden=view!=='docs';
+  if(view==='docs')refreshDocs();
+  if(view==='enroute')refreshEnroute();
+  if(view==='ground')refreshGround(airportRole);
+  if(view==='chart')refreshChart();
+  else if(activeView==='chart')suspendChart();
+  if(view==='weather')refreshWx();
+  if(view==='notam')refreshNotam();
+  if(view==='aircraft')refreshAircraft();
+  if(view==='departure')refreshDeparture();
+  if(view==='arrival')refreshArrival();
+  if(view==='otp')refreshOtp();
+  if(view==='ops')void refreshOps();
+  if(view==='plan')refreshLog();
+  if(changed) {
+    viewAnimation?.cancel();
+    const target=$(viewIds[view]);
+    if(target?.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const slideDirection = view === 'chart' && activeView !== 'overview' ? -1
+        : activeView === 'chart' && view !== 'overview' ? 1 : direction;
+      viewAnimation=target.animate([{opacity:0,transform:`translate3d(${slideDirection*10}px,4px,0)`},{opacity:1,transform:'none'}],{duration:220,easing:'cubic-bezier(.2,.75,.25,1)'});
+    }
+    activeView=view;
+  }
+}
+const bottomNav = document.querySelector('.bottom-nav');
+bottomNav.querySelector('[data-view="overview"]').after(bottomNav.querySelector('[data-view="chart"]'));
+document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>showView(button.dataset.view));
+$('fmc-open').onclick=()=>showView('fmc');
+$('fmc-back').onclick=()=>showView('overview');
+$('otp-open').onclick=()=>showView('otp');
+$('otp-back').onclick=()=>showView('overview');
+$('aircraft-open').onclick=()=>showView('aircraft');
+$('aircraft-back').onclick=()=>showView('overview');
+$('docs-open').onclick=()=>showView('docs');
+$('docs-back').onclick=()=>{showView('overview');$('docs-open').focus();};
+refreshDocs({ localOnly: true });
+$('airport-open').onclick=()=>showView('arrival');
+function openGround(airportRole) {
+  showView('ground',airportRole);
+  $('gm-chart').focus();
+}
+$('chart-airport').onclick=()=>openGround();
+$('dep-airport-map').onclick=()=>openGround('DEP');
+$('arr-airport-map').onclick=()=>openGround('ARR');
+$('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
+$('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('oooi-dialog').open) return;
+  if (!$('otp-view').hidden && $('otp-map').classList.contains('is-expanded')) {
+    $('otp-fullscreen').click();
+  } else if (!$('docs-view').hidden && !event.defaultPrevented) {
+    $('docs-back').click();
+  } else if (!$('fmc-view').hidden || !$('otp-view').hidden || !$('aircraft-view').hidden) {
+    showView('overview');
+  }
+});
+setInterval(()=>{if(!$('otp-view').hidden)refreshOtp();},1000);
+
+let toastTimer;
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 1800);
+}
+
+// iOS Safari only exposes navigator.clipboard in a secure context, so the plain
+// HTTP address used on the LAN falls back to a selection copy.
+function copyText(value) {
+  const fallback = () => {
+    try {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0';
+      document.body.append(area);
+      area.select();
+      area.setSelectionRange(0, value.length);
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    } catch { return false; }
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(value).then(() => true, fallback);
+  }
+  return Promise.resolve(fallback());
+}
+
+$('copy-routes').onclick = async () => {
+  const value = atsRouteText || $('ats-plan').textContent.trim();
+  if (!value || value === '—') { toast('No route to copy'); return; }
+  toast(await copyText(value) ? 'Route copied' : 'Copy failed');
+};
+$('highlight-routes').onclick = () => {
+  if (!atsTokens.length) { toast('No route to check'); return; }
+  if (markedCount >= atsTokens.length) { toast('Route check complete'); return; }
+  markedCount += 1;
+  markRouteFields();
+  safeWrite(HIGHLIGHT_KEY, { hash: atsSignature, count: markedCount });
+  const token = atsTokens[markedCount - 1];
+  if (token) token.scrollIntoView({ block: 'nearest' });
+  if (markedCount === atsTokens.length) toast('Route check complete');
+};
+// Clears every mark and the "route checked" flag for the current plan.
+$('undo-routes').onclick = () => {
+  if (!atsTokens.length) { toast('No route to reset'); return; }
+  markedCount = 0;
+  markRouteFields();
+  safeWrite(HIGHLIGHT_KEY, { hash: atsSignature, count: 0 });
+  toast('Route check cleared');
+};
+function notepad(){if(!plan)return;$('notepad-dialog').showModal();}
+$('notepad-open').onclick=notepad;$('notepad-nav').onclick=notepad;$('close-notepad').onclick=()=>$('notepad-dialog').close();
+$('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};
+
+// Watch the departure and arrival METARs for changes worth a prompt.
+startMetarAlerts({ flight: () => plan });

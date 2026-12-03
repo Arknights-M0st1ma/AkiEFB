@@ -1,0 +1,142 @@
+:root:not([data-airline-theme]) #ops-view {
+  --brand-surface: #12191f;
+  --brand-raised: #202a33;
+  --brand-border: #36434e;
+  --brand-text: #edf2f6;
+  --brand-muted: #b0bdc8;
+  --brand-accent: #b0d5e8;
+  --brand-sim: #9ad5f5;
+  --brand-positive: #a2e0bc;
+  --brand-warning: #ffcd91;
+  --brand-danger: #ff9b9e;
+}
+
+#ops-view {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 2.5vw, 28px);
+  background: var(--brand-surface);
+  color: var(--brand-text);
+  font: 15px/1.45 'EFB Sans', Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+
+  > * { max-width: 1200px; margin-inline: auto; }
+  .ops-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 14px; }
+  .ops-head h1 { font-size: 21px; }
+  #ops-state, .ops-note { color: var(--brand-muted); font-size: 13px; }
+  .ops-note { margin-top: 5px; }
+  .ops-note:empty { display: none; }
+  #ops-airport-map { margin-top: 7px; padding: 6px 10px; border: 1px solid var(--brand-border); border-radius: 5px; color: var(--brand-accent); background: var(--brand-raised); }
+  #ops-contacts { margin-top: 7px; color: var(--brand-muted); font-size: 13px; }
+  #ops-contacts summary { cursor: pointer; }
+  .ops-table { margin-top: 4px; width: 100%; border-collapse: collapse; }
+  .ops-table th, .ops-table td { padding: 4px 2px; text-align: left; border-bottom: 1px solid var(--brand-border); }
+  h1,h2,p,figure,dl,dd { margin: 0; }
+  h2 { font-size: 17px; margin-bottom: 9px; }
+  small,dt,figcaption,.muted { color: var(--brand-muted); font-size: 13px; }
+  .flight-card {
+    max-width: 760px;
+    margin-inline: auto;
+    padding: 15px 20px 16px;
+    border: 1px solid var(--brand-border);
+    border-radius: 12px;
+    background: linear-gradient(115deg, var(--brand-surface) 7%, var(--brand-raised) 50%, color-mix(in srgb, var(--brand-accent) 18%, var(--brand-surface)));
+  }
+  .flight-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-bottom: 11px; border-bottom: 1px solid var(--brand-border); }
+  .flight-id, .flight-aircraft { display: flex; align-items: center; gap: 6px 10px; }
+  #ops-number { font-size: 20px; line-height: 1; }
+  .flight-aircraft span, .flight-top time { font-size: 14px; font-weight: 600; }
+  .flight-top > time { margin-left: auto; }
+  .flight-logo { display: block; width: 42px; height: 28px; object-fit: contain; }
+  .flight-logo:is([data-airline="ANA"], [data-airline="APJ"]) { width: 53px; object-fit: cover; }
+  :root:not([data-theme-tone="day"]) & .flight-logo[data-airline="ANA"] { filter: brightness(0) invert(1); }
+  .ops-flight-route { display: grid; grid-template-columns: max-content minmax(0,1fr) max-content; align-items: start; gap: 14px; margin-top: 12px; }
+  .airport:last-child { text-align: right; }
+  .airport strong { display: block; font-size: clamp(28px, 4vw, 44px); line-height: 1; }
+  .airport span { display: block; max-width: 16ch; margin-top: 5px; color: var(--brand-muted); font-weight: 550; overflow-wrap: anywhere; }
+  .route-line { display: flex; align-items: center; gap: 8px; color: var(--brand-accent); margin-top: 5px; }
+  .route-line::before, .route-line::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .5; }
+  .route-line svg { flex: 0 0 24px; width: 24px; height: 24px; }
+  .route-duration { margin-top: 3px; text-align: center; font-size: 13px; white-space: nowrap; }
+  .route-duration span { color: var(--brand-muted); }
+  .columns { display: grid; grid-template-columns: minmax(278px, .83fr) minmax(0, 1.6fr); gap: 24px; margin-top: 16px; }
+  .side { min-width: 0; display: grid; align-content: start; gap: 19px; }
+  .side section + section { border-top: 1px solid var(--brand-border); padding-top: 14px; }
+  .analysis {
+    --plot-line: #a2cdf0;
+    --plot-axis: #aeb8c1;
+    --plot-grid: #36434d;
+    --plot-event: #f6b17e;
+    --plot-input: #dbb6ef;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--brand-border);
+    padding-left: 24px;
+  }
+  .times,.durations { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .time { padding: 7px 9px 8px; border: 1px solid var(--brand-border); border-left: 3px solid var(--status); border-radius: 5px; background: color-mix(in srgb,var(--status) 6%,var(--brand-surface)); }
+  .time[data-status="unknown"] { --status: var(--brand-muted); }
+  .time[data-status="on-time"] { --status: var(--brand-positive); }
+  .time[data-status="minor"] { --status: var(--brand-warning); }
+  .time[data-status="major"] { --status: var(--brand-danger); }
+  .time b { display: block; font-size: 23px; line-height: 1.15; }
+  .time .delta { color: var(--status); font-size: 13px; font-weight: 650; white-space: nowrap; }
+  .time-head,.fuel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
+  .durations { margin-top: 9px; }
+  .durations dd { font-weight: 650; }
+  .durations small { font-weight: 400; }
+  .metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+  .metrics dd { font-size: clamp(17px, 2vw, 23px); font-weight: 650; }
+  .metrics small { font-weight: 400; }
+  .runway { display: block; width: 100%; height: auto; border-radius: 4px; }
+  figcaption { margin-top: 5px; }
+  .runway-wind { margin-top: 10px; }
+  .runway-wind h3 { margin: 0 0 5px; font-size: 13px; font-weight: 600; }
+  .wind-values { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .wind-card { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 0 8px; padding: 6px 8px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--brand-raised); }
+  .wind-card dt { grid-column: 2; grid-row: 1; }
+  .wind-card dd { display: contents; }
+  .wind-icon { grid-column: 1; grid-row: 1 / 3; color: var(--brand-accent); font-size: 22px; line-height: 1; }
+  .wind-speed { grid-column: 2; font-size: 17px; font-weight: 650; line-height: 1.2; }
+  .wind-speed small { font-weight: 400; }
+  .fuel-key { font-size: 12px; color: var(--brand-muted); }
+  .fuel-key i { display: inline-block; width: 13px; height: 5px; vertical-align: 2px; margin-right: 3px; }
+  .fuel-row { padding: 7px 0; }
+  .fuel-row + .fuel-row { border-top: 1px solid var(--brand-border); }
+  .fuel-values { display: flex; gap: 7px; align-items: baseline; white-space: nowrap; }
+  .fuel-delta { color: var(--brand-muted); font-size: 12px; }
+  .fuel-bars { display: grid; gap: 3px; margin-top: 3px; }
+  .fuel-bars i { height: 5px; }
+  .actual { background: var(--brand-sim); }
+  .plan { border: 1px solid var(--brand-muted); }
+  .trace-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 13px; color: var(--brand-muted); margin-bottom: 9px; }
+  .trace-key i { display: inline-block; width: 16px; margin-right: 5px; vertical-align: .25em; border-top: 2px dashed var(--plot-axis); }
+  .trace-key .recontact { border-top: 2px dotted var(--plot-event); }
+  [data-airline-theme][data-theme-tone="day"] & .analysis {
+    --plot-line: #174871;
+    --plot-axis: #52606b;
+    --plot-grid: #dce2e7;
+    --plot-event: #a14818;
+    --plot-input: #724280;
+  }
+  .plots { position: relative; flex: 1; min-height: 540px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  @media (max-width: 760px) {
+    .columns { grid-template-columns: 1fr; }
+    .analysis { border-left: 0; border-top: 1px solid var(--brand-border); padding: 14px 0 0; }
+    .plots { flex: none; height: 754px; }
+  }
+  @media (max-width: 440px) {
+    .flight-card { padding: 12px; }
+    .flight-top { align-items: flex-start; }
+    .flight-aircraft { flex-wrap: wrap; }
+    .flight-aircraft span, .flight-top time, .airport span { font-size: 13px; }
+    .flight-top > time { margin-left: 0; }
+    .ops-flight-route { gap: 8px; }
+  }
+  @media (max-width: 390px) {
+    .route-duration span { display: block; }
+  }
+}

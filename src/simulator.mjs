@@ -1,0 +1,86 @@
+import { EventEmitter } from 'node:events';
+import { EfficiencyTracker } from './efficiency.mjs';
+import { LiveFlight } from './live-flight.mjs';
+import { NavlogRecorder } from './navlog.mjs';
+import { navlogSignature } from '../public/navlog-model.js';
+
+export class SimulatorService extends EventEmitter {
+  constructor(simulator, navlogRecords) {
+    super();
+    this.simulator=simulator;this.navlogRecords=navlogRecords;
+    this.connection='idle';this.error=null;this.latest=null;this.tracker=null;
+    this.generation=0;this.timeSource='simulator';
+  }
+  state() { return { simulator:this.simulator, navlog:this.navlog?.result() ?? null, timeSource:this.timeSource, connection: this.connection, transport:this.transport, error: this.error, latest: this.latest, efficiency: this.tracker?.result() ?? null, live:this.live?.result() ?? null }; }
+  setTimeSource(source) {
+    if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
+    this.timeSource=source;this.live?.setTimeSource(source);this.publish();
+  }
+  setPlan(plan) {
+    const key=`${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`;
+    if(this.live?.key===key && this.navlog?.signature===navlogSignature(plan)){
+      this.plan=plan;this.live.plan=plan;this.navlog.plan=plan;this.navlog.fixes=plan.planned.navlog ?? [];return;
+    }
+    this.plan=plan;this.live=new LiveFlight(plan,this.timeSource,this.simulator);this.tracker=null;
+    const storageKey=this.simulator==='xplane'?key:`${this.simulator}:${key}`;
+    this.navlog=new NavlogRecorder(plan,this.navlogRecords[storageKey],record=>{
+      this.navlogRecords[storageKey]=record;
+      const keys=Object.keys(this.navlogRecords);
+      if(keys.length>30)delete this.navlogRecords[keys.find(k=>k!==storageKey)];
+      this.emit('navlog',this.navlogRecords);
+    });
+    if(this.latest && this.connection==='connected')this.accept(this.latest);
+    this.publish();
+  }
+  accept(s) {
+    if(s.totalMassKg<=0)throw new Error('Aircraft weight is unavailable. Wait for the flight to load.');
+    const first=this.connection!=='connected';
+    this.latest=s;this.connection='connected';this.error=null;
+    this.live?.update(s);
+    if(this.live)this.navlog?.update(s,this.live.result());
+    if(this.plan && !this.tracker && s.onGround && !s.paused && !s.replay) {
+      const tracker=new EfficiencyTracker(this.plan);tracker.update(s);
+      if(!tracker.invalidReason)this.tracker=tracker;
+    } else this.tracker?.update(s);
+    this.emit('sample', s, this.live);
+    if(first || !this.lastPublished || Date.now()-this.lastPublished>=900){this.lastPublished=Date.now();this.publish();}
+  }
+  gap(reason) {
+    this.tracker?.invalidate(reason);
+    this.live?.gap();
+    this.navlog?.gap();
+    this.emit('gap');
+  }
+  interrupt(reason) {
+    this.gap(reason);
+    if(this.live)this.live.armed=false;
+  }
+  publish() { this.emit('state',this.state()); }
+  editNavlog(body) {
+    if(!this.navlog || body.flightKey!==this.navlog.key)throw new Error('The flight plan changed. Refresh LOG.');
+    if(body.routeSignature!==this.navlog.signature)throw new Error('The route changed. Refresh LOG.');
+    if(body.action==='direct') {
+      if(this.connection!=='connected' || !this.latest || Date.now()-this.latest.receivedAtMs>5000)throw new Error('Connect to the simulator first');
+      this.navlog.directTo(body.index,this.latest);
+    } else if(body.action==='resume')this.navlog.cancelDirect();
+    else this.navlog.edit(body);
+    this.publish();
+  }
+  start(plan,references) {
+    if (this.connection!=='connected' || !this.latest || Date.now()-this.latest.receivedAtMs>5000) throw new Error('Connect to the simulator first');
+    if (!this.latest.onGround || this.latest.paused || this.latest.replay) throw new Error('Start recording before takeoff with pause and replay disabled');
+    const tracker = new EfficiencyTracker(plan,references);
+    tracker.update(this.latest);
+    if (tracker.invalidReason) throw new Error(tracker.invalidReason);
+    if(this.live?.warning || this.live?.events.in) {
+      this.live=new LiveFlight(plan,this.timeSource,this.simulator);
+      this.live.update(this.latest);
+    }
+    this.tracker=tracker; this.publish();
+  }
+  markOut() {
+    if (this.connection!=='connected' || !this.tracker || !this.latest || Date.now()-this.latest.receivedAtMs>5000) throw new Error('No live flight record is available');
+    this.tracker.markOut(this.latest); this.publish();
+    this.live?.markOut(this.latest);this.publish();
+  }
+}

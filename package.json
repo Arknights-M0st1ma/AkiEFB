@@ -1,0 +1,12 @@
+{
+  "name": "akiefb",
+  "version": "0.7.6",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "AkiEFBBridge.exe",
+    "test": "node --test",
+    "simbrief": "node scripts/simbrief.mjs"
+  },
+  "engines": { "node": ">=22.13" }
+}

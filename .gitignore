@@ -1,0 +1,15 @@
+.local/
+/navdata/
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+/tools/bridge/bin/
+/dist/
+
+# Private research, design references and development records
+/artifacts/
+/docs/handoff.md
+/docs/progress.md
+/docs/log-research.md

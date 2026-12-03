@@ -1,0 +1,73 @@
+import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
+import { delayText, liveFlightKey, oooiTimes } from '/live-ui.js';
+
+const $ = id => document.getElementById(id);
+const dialog = $('oooi-dialog'), progress = $('oooi-progress'), delta = $('oooi-delta');
+const duration = 5000;
+const seen = new Set();
+const queue = [];
+let flightId = null, flightKey = null, times = [], showing = false, timer, animation;
+
+// Both source clocks are retained when the user changes the displayed record time.
+const identity = (event, record) => event + ':' + record.simTimeSec + ':' + record.realUnix;
+
+function showNext() {
+  if (showing || !queue.length || document.hidden) return;
+  showing = true;
+  const { label, actual, difference } = queue.shift();
+  $('oooi-title').textContent = label + ' Detected';
+  $('oooi-actual').textContent = Number.isFinite(actual) ? new Date(actual * 1000).toISOString().slice(11, 19) + 'Z' : '—';
+  delta.textContent = delayText(difference);
+  delta.dataset.sign = Math.abs(difference) >= 30 ? (difference > 0 ? 'early' : 'late') : '';
+  dialog.showModal();
+  animation = progress.animate?.([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration, fill: 'forwards' });
+  timer = setTimeout(() => dialog.close(), duration);
+}
+
+function observe() {
+  const { snapshot } = currentLive();
+  if (!flightId || snapshot?.flightId !== flightId || snapshot.live?.flightKey !== flightKey) return;
+  for (const [label, event, scheduled] of times) {
+    const record = snapshot.live.events[event];
+    if (!record) continue;
+    const id = identity(event, record);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (document.hidden) continue;
+    const actual = record.unix;
+    const difference = Number.isFinite(scheduled) && Number.isFinite(actual) ? scheduled - actual : null;
+    queue.push({ label, actual, difference });
+  }
+  showNext();
+}
+
+function clearNotices() {
+  queue.length = 0;
+  if (dialog.open) dialog.close();
+}
+
+export function setOooiFlight(flight, seenEvents = {}) {
+  clearNotices();
+  seen.clear();
+  flightId = flight?.id ?? null;
+  flightKey = flight ? liveFlightKey(flight.plan) : null;
+  times = flight ? oooiTimes(flight.plan) : [];
+  for (const [, event] of times) if (seenEvents[event]) seen.add(identity(event, seenEvents[event]));
+  observe();
+}
+
+dialog.addEventListener('close', () => {
+  clearTimeout(timer);
+  animation?.cancel();
+  showing = false;
+  showNext();
+});
+
+dialog.addEventListener('click', event => {
+  if (event.target !== dialog) return;
+  const { top, right, bottom, left } = dialog.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
+});
+
+document.addEventListener(TELEMETRY_EVENT, observe);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearNotices(); });

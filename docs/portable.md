@@ -1,0 +1,25 @@
+# AkiEFB for Windows
+
+1. Extract the entire `AkiEFB-X.Y.Z-win64.zip` to a folder you can write to, then double-click `AkiEFBBridge.exe`.
+2. In the launcher, open **Settings** and load your Little Navmap AIRAC package under **NAVDATA**. Pick the `.tar.xz` file you downloaded or its `.sqlite` database. The card turns green when the cycle is current.
+3. Choose **X-Plane** or **MSFS 2024** in the launcher. Enter the cockpit to start receiving telemetry.
+4. Connect the iPad and the PC to the same network. Open the iPad address displayed in the launcher.
+5. Save your SimBrief Pilot ID in the launcher under **Settings**, **Accounts**. The first entry without an active flight fetches the latest plan and shows a flight card. Review it and select **Confirm flight**. Reopening the EFB resumes the flight while the bridge is running.
+
+The archive includes the Windows runtime and the launcher. Keep the extracted directory together. Navigation data is not included, because the AIRAC cycle changes every 28 days.
+
+Open **DASH → DOCS** in the browser on the Windows host. Select **Sign in for cloud manuals** to open the authorization window in AkiEFB Bridge. **Voice packs** in the launcher uses the same GitHub session. Enter the device code on GitHub using an account with read access to `JapanCoastGuard114514/AkiEFB-manuals`. Check **Remember me on this PC** to restore the session on demand next time. **Sign out** clears access to the private resources and the saved sign-in.
+
+DOCS reads private GitHub Release PDFs as needed and caches opened manuals in `.local/manuals-cache/`
+once the complete download is verified. For local manuals, place PDFs named
+`ICAO AIRCRAFT TYPE.pdf` in `.local/manuals/` or save the absolute path of your
+manual folder in `.local/manuals-path.txt`. Restart the launcher after changing
+the folder. Personal bookmarks are saved in the browser.
+
+- [Updates and repair](docs/updates.md)
+- [Cabin announcements](docs/aircraft-cabin.md)
+- [ARR arrival briefing](docs/arrival.md)
+- [ENROUTE diversion screening](docs/enroute.md)
+- [MAP airport ground map](docs/ground-map.md)
+
+For flight simulation only. Navigation packages, voice packs and flight manuals are not part of this archive. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [external API terms](docs/third-party-apis.md).

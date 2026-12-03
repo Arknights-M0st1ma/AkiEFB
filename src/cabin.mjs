@@ -1,0 +1,367 @@
+﻿import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cabinRules, CabinRules } from './cabin-rules.mjs';
+import { IN_CONFIRM_SECONDS, STOP_SPEED_MPS, isOutMovement } from './flight-events.mjs';
+
+export const cabinPackNames = {
+  'jal-domestic': 'JAL Domestic 路 Inbound HND',
+  'jal-domestic-haneda-departure': 'JAL Domestic 路 From HND',
+  'jal-international': 'JAL International',
+  'ana-domestic': 'ANA Domestic', 'ana-international': 'ANA International',
+  'hk-express': 'HK Express', 'china-eastern': 'China Eastern',
+  'cathay-pacific': 'Cathay Pacific',
+  'lufthansa': 'Lufthansa',
+};
+export const cabinMusic = ['music_boarding_iwill', 'music_soaring', 'music_deboarding_orchestral', 'music_deboarding_piano'];
+const anaMusic = ['music_boarding_another_sky', 'music_deboarding_pokemon'];
+export const cabinPackMusic = {
+  'jal-domestic': cabinMusic,
+  'jal-domestic-haneda-departure': cabinMusic,
+  'jal-international': cabinMusic,
+  'ana-domestic': anaMusic,
+  'ana-international': anaMusic,
+  'hk-express': [],
+  'china-eastern': ['music_yulanfu', 'music_yulanfu'],
+  'cathay-pacific': ['music_boarding_song_of_cathay'],
+  // Boarding and de-boarding music recorded from Lufthansa's own theme.
+  'lufthansa': ['music_boarding_lufthansa', 'music_deboarding_lufthansa'],
+};
+const defaultRoot = fileURLToPath(new URL('../.local/cabin-packs/', import.meta.url));
+const playerScript = fileURLToPath(new URL('../scripts/play-cabin.ps1', import.meta.url));
+export const validCabinVolume = value => Number.isInteger(value) && value >= 0 && value <= 100;
+const defaultCabinVolume = 40;
+// The music bed is mixed below the announcements; the music volume slider scales it.
+export const musicGain = 0.22;
+const defaultMusicVolume = 100;
+
+function cabinSample(state) {
+  const sample = state.latest;
+  return state.connection === 'connected' && sample && !sample.paused && !sample.replay &&
+    Date.now() - sample.receivedAtMs <= 5000 ? sample : null;
+}
+
+export function playOnPc(file, signal, {
+  loop = false, volume = 0.8, masterVolume = defaultCabinVolume, ducked = false, setDuck, setVolume,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { resolve(); return; }
+    if (process.platform !== 'win32') { reject(new Error('PC playback requires Windows')); return; }
+    const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const player = spawn(powershell, [
+      '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', playerScript,
+      '-Track', file, '-BridgePid', String(process.pid), '-Volume', String(volume),
+      '-MasterVolume', String(masterVolume),
+      ...(loop ? ['-Loop'] : []), ...(ducked ? ['-Ducked'] : []),
+    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const send = byte => { if (player.stdin.writable) player.stdin.write(Buffer.from([byte])); };
+    player.stdin.on('error', () => {}); // Playback may finish while a command is in flight.
+    if (loop) setDuck?.(value => send(value ? 49 : 48));
+    // High bytes carry the master level; ASCII 0/1/2 continue to control ducking and fade-out.
+    setVolume?.(percent => send(128 + percent));
+    let error = '';
+    player.stderr.setEncoding('utf8').on('data', chunk => { if (error.length < 2000) error += chunk; });
+    let fadeTimeout;
+    const stop = () => {
+      if (!loop) { player.kill(); return; }
+      send(50);
+      fadeTimeout = setTimeout(() => player.kill(), 3000).unref();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    player.once('error', reject);
+    player.once('close', code => {
+      signal.removeEventListener('abort', stop);
+      clearTimeout(fadeTimeout);
+      if (code === 0 || signal.aborted) resolve();
+      else reject(new Error(error.trim() || 'Windows could not play this announcement'));
+    });
+  });
+}
+
+export class Cabin {
+  constructor({ root = defaultRoot, play = playOnPc, random = Math.random } = {}) {
+    this.root = root;
+    this.play = play;
+    this.random = random;
+    this.pack = 'jal-domestic';
+    this.auto = false;
+    this.volume = defaultCabinVolume;
+    this.musicVolume = defaultMusicVolume;
+    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    this.queue = [];
+    this.fadingMusic = new Set();
+  }
+  file(id) { return join(this.root, this.pack, 'audio', id + '.mp3'); }
+  events(pack = this.pack) {
+    return cabinRules[pack].map(([id]) => id).filter(id => existsSync(join(this.root, pack, 'audio', id + '.mp3')));
+  }
+  state() {
+    return {
+      pack: this.pack, packs: Object.entries(cabinPackNames).map(([id, name]) => ({ id, name })),
+      events: this.events(), auto: this.auto, current: this.current?.id ?? null,
+      queued: this.queue.map(item => item.id), error: this.error ?? null,
+      volume: this.volume, musicVolume: this.musicVolume,
+      available: this.availableMusic(),
+      flight: this.flight?.finished ? 'complete' : this.flight ? 'started' : this.flightKey ? 'ready' : 'unloaded',
+      music: this.music?.phase ?? null,
+      musicError: this.flight?.error ?? null,
+    };
+  }
+  availableMusic(pack = this.pack) {
+    return (cabinPackMusic[pack] ?? []).some(id => existsSync(join(this.root, pack, 'audio', id + '.mp3')));
+  }
+  command(body) {
+    switch (body.action) {
+      case 'pack':
+        if (!Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
+        if (body.pack !== this.pack) {
+          this.stop();
+          this.stopMusic();
+          this.pack = body.pack;
+          this.auto = false;
+          this.rules = new CabinRules(cabinRules[this.pack], this.random);
+          if (this.flight) this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+        }
+        break;
+      case 'start':
+        this.startFlight();
+        break;
+      case 'auto':
+        if (typeof body.enabled !== 'boolean') throw new Error('Choose Manual or Auto');
+        if (body.enabled && !this.events().length) throw new Error('Install a cabin pack first');
+        this.auto = body.enabled;
+        this.rules.gap();
+        if (!this.auto) this.queue = this.queue.filter(item => !item.auto);
+        else if (this.flight) this.update(this.snapshot);
+        break;
+      case 'play':
+        if (!this.events().includes(body.id)) throw new Error('Announcement unavailable');
+        this.enqueue(body.id, false);
+        break;
+      case 'volume':
+        this.setVolume(body.volume);
+        break;
+      case 'musicVolume':
+        this.setMusicVolume(body.volume);
+        break;
+      case 'music':
+        this.toggleMusic(body.enabled);
+        break;
+      case 'stop':
+        this.stop();
+        if (this.music) this.flight.mutedPhase = this.music.phase;
+        this.stopMusic();
+        break;
+      default: throw new Error('Unknown cabin command');
+    }
+    return this.state();
+  }
+  setVolume(value) {
+    if (!validCabinVolume(value)) throw new Error('Volume must be a whole percentage from 0 to 100');
+    this.volume = value;
+    this.current?.setVolume?.(value);
+    this.sendMusicVolume();
+    for (const music of this.fadingMusic) music.setVolume?.(this.musicPercent());
+  }
+  setMusicVolume(value) {
+    if (!validCabinVolume(value)) throw new Error('Music volume must be a whole percentage from 0 to 100');
+    this.musicVolume = value;
+    this.sendMusicVolume();
+    for (const music of this.fadingMusic) music.setVolume?.(this.musicPercent());
+  }
+  // Music keeps its own level inside the master volume, so the bed sits under the
+  // announcements at any master setting.
+  musicPercent() { return Math.round(this.musicVolume * this.volume / 100); }
+  sendMusicVolume() { this.music?.setVolume?.(this.musicPercent()); }
+  toggleMusic(enabled) {
+    if (typeof enabled !== 'boolean') throw new Error('Choose whether the background music plays');
+    if (!this.flight) throw new Error('Start the flight first');
+    if (!enabled) {
+      if (this.music) this.flight.mutedPhase = this.music.phase;
+      this.stopMusic();
+      return;
+    }
+    // Dropping the mute lets the current phase choose the track the automation would
+    // have picked, so a manual start never invents its own music. A track that is still
+    // fading out must not hold the new one back, hence the forced start.
+    this.flight.mutedPhase = null;
+    this.updateMusic(this.snapshot, cabinSample(this.snapshot), { force: true });
+    if (!this.music) throw new Error('This voice pack has no music for the current phase');
+  }
+  stop() {
+    this.queue = [];
+    this.current?.controller.abort();
+    this.error = null;
+  }
+  isPlayingPack(id) {
+    return this.current?.pack === id || this.music?.pack === id
+      || [...this.fadingMusic].some(music => music.pack === id);
+  }
+  startFlight() {
+    if (!this.flightKey) throw new Error('Load a flight plan first');
+    if (this.flight) return;
+    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    // Telemetry may already contain events recorded before the cabin session.
+    this.flight = { eventsAtStart: { ...this.snapshot.live.events } };
+    this.update(this.snapshot);
+  }
+  resetFlight() {
+    this.stop();
+    this.stopMusic();
+    this.flight = null;
+    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+  }
+  stopMusic() {
+    if (!this.music) return;
+    this.fadingMusic.add(this.music);
+    this.music.controller.abort();
+    this.music = null;
+  }
+  updateMusic(state, sample, { force = false } = {}) {
+    const flight = this.flight;
+    if (!sample) {
+      flight.touchdownAt = flight.shutdownAt = null;
+      this.stopMusic();
+      return;
+    }
+    const events = state.live?.events;
+    const observed = name => events?.[name] && events[name] !== flight.eventsAtStart[name];
+    const time = sample.simTimeSec;
+    flight.lastSimTime = time;
+    flight.boardingClosed ||= flight.out || Boolean(observed('off') || !sample.onGround || isOutMovement(sample));
+    flight.airborne ||= Boolean(observed('off') || !sample.onGround);
+    if (sample.onGround && flight.airborne) flight.touchdownAt ??= time;
+    else flight.touchdownAt = null;
+    const confirmedTouchdown = flight.touchdownAt != null && time - flight.touchdownAt >= 3;
+    const landed = sample.onGround && flight.airborne && (observed('on') || confirmedTouchdown);
+    const enginesOff = sample.engineN1?.length && sample.engineN1.every(n1 => Number.isFinite(n1) && n1 < 3);
+    if (landed && enginesOff && sample.groundSpeedMps <= STOP_SPEED_MPS) flight.shutdownAt ??= time;
+    else flight.shutdownAt = null;
+    const confirmedShutdown = flight.shutdownAt != null && time - flight.shutdownAt >= IN_CONFIRM_SECONDS;
+    flight.finished ||= flight.airborne && Boolean(observed('in') || confirmedShutdown);
+    const phase = flight.finished ? null : landed ? 'arrival' : flight.boardingClosed ? null : 'boarding';
+    const [boardingMusic, ...arrivalMusic] = cabinPackMusic[this.pack];
+    const hasMusic = phase === 'boarding' ? Boolean(boardingMusic) : arrivalMusic.length > 0;
+    if (!phase || !hasMusic || flight.mutedPhase === phase) {
+      flight.error = null;
+      this.stopMusic();
+      return;
+    }
+    if (phase === 'arrival' && (!flight.arrivalTrack || !existsSync(this.file(flight.arrivalTrack)))) {
+      const available = arrivalMusic.filter(id => existsSync(this.file(id)));
+      flight.arrivalTrack = available[Math.floor(this.random() * available.length)];
+    }
+    const track = phase === 'boarding' ? boardingMusic : flight.arrivalTrack;
+    if (!track || !existsSync(this.file(track))) {
+      flight.error = phase === 'boarding' ? 'Boarding music is missing from this voice pack.' : 'Arrival music is missing from this voice pack.';
+      this.stopMusic();
+      return;
+    }
+    if (this.music?.phase === phase && this.music.pack === this.pack) return;
+    this.stopMusic();
+    if (flight.failed?.pack === this.pack && flight.failed.track === track) {
+      flight.error = 'Windows could not play the background music.';
+      return;
+    }
+    flight.error = null;
+    if (this.fadingMusic.size && !force) return;
+    const controller = new AbortController();
+    const music = this.music = { phase, pack: this.pack, controller };
+    void this.play(this.file(track), controller.signal, {
+      loop: true, volume: musicGain, masterVolume: this.musicPercent(), ducked: !!this.current,
+      setDuck: duck => { music.duck = duck; },
+      setVolume: update => { music.setVolume = update; },
+    }).finally(() => {
+      this.fadingMusic.delete(music);
+      if (this.music !== music) return;
+      this.music = null;
+      // A looping track that ended on its own stopped for a reason the cabin can recover
+      // from (the player finished the file early, or lost it). Restart it while the phase
+      // still wants music, and only report an error once the retries are spent.
+      const tries = flight.musicRetries ??= {};
+      tries[music.phase] = (tries[music.phase] ?? 0) + 1;
+      if (tries[music.phase] <= 3) {
+        flight.error = null;
+        this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+        return;
+      }
+      flight.failed = { pack: music.pack, track };
+      flight.error = 'Windows could not play the background music.';
+    }).catch(error => console.warn('Cabin background music:', error.message));
+  }
+  update(state) {
+    this.snapshot = state;
+    const flightKey = state.live?.flightKey;
+    if (flightKey !== this.flightKey || state.simulator !== this.simulator) {
+      if (this.flightKey != null || this.simulator != null && state.simulator !== this.simulator) this.resetFlight();
+      this.flightKey = flightKey;
+      this.simulator = state.simulator;
+    }
+    if (!this.flight) return;
+    const sample = cabinSample(state);
+    if (sample && sample.simTimeSec < this.flight.lastSimTime) {
+      this.resetFlight();
+      return;
+    }
+    const out = state.live?.events?.out;
+    this.flight.out ||= Boolean(out && out !== this.flight.eventsAtStart.out);
+    this.updateMusic(state, sample);
+    if (!this.auto || !sample) {
+      this.rules.gap();
+      return;
+    }
+    if (this.flight.out && !this.rules.out) this.skipBoarding();
+    const boardingClosed = this.flight.doorsClosed || this.flight.airborne;
+    for (const id of this.rules.update(sample, { out: this.flight.out, boardingClosed })) {
+      // A pack without this track, or a player that refuses it, must not wedge the
+      // announcements that are chained behind it.
+      if (existsSync(this.file(id))) this.enqueue(id, true);
+      else this.rules.complete(id, { played: false });
+    }
+  }
+  skipBoarding() {
+    const boarding = new Set(cabinRules[this.pack].filter(([, rule]) => rule.beforeOut).map(([id]) => id));
+    this.queue = this.queue.filter(item => !boarding.has(item.id));
+    if (boarding.has(this.current?.id)) this.current.controller.abort();
+  }
+  enqueue(id, auto) {
+    if ((this.current?.id === id && !this.current.controller.signal.aborted) || this.queue.some(item => item.id === id)) return;
+    this.queue.push({ id, auto });
+    this.error = null;
+    this.next();
+  }
+  async next() {
+    if (this.current || !this.queue.length) return;
+    const { id, auto } = this.queue.shift();
+    if (auto && this.flight?.airborne && cabinRules[this.pack].some(([cue, rule]) => cue === id && rule.beforeTakeoff)) {
+      return this.next();
+    }
+    const controller = new AbortController(), rules = this.rules;
+    const current = this.current = { id, controller, pack: this.pack };
+    this.music?.duck?.(true);
+    if (id === 'doors_closed' && this.flight) {
+      this.flight.doorsClosed = true;
+      // The boarding music keeps playing until the aircraft moves. Real cabins fade the
+      // music out during pushback, not when the doors close, so this only records that
+      // the boarding cues are done.
+    }
+    try {
+      await this.play(this.file(id), controller.signal, {
+        masterVolume: this.volume, setVolume: update => { current.setVolume = update; },
+      });
+      if (!controller.signal.aborted && rules === this.rules) rules.complete(id);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        this.error = error.message;
+        // Playback failed rather than being stopped: let the chain continue.
+        if (rules === this.rules) rules.complete(id, { played: false });
+      }
+    } finally {
+      this.current = null;
+      this.next();
+      if (!this.current) this.music?.duck?.(false);
+    }
+  }
+}
+

@@ -1,0 +1,32 @@
+# ARR arrival briefing
+
+Open **ARR** from the bottom navigation or select the **Airport** heading on DASH. ARR uses the DEP layout. Airport information, Clipboard and the Arrival form are at the top. The lower panels show runways, approaches, weather and ATIS, with diversion fuel and airport information on the right.
+
+| Section | Content | Source |
+|---|---|---|
+| Arrive at | Destination ICAO and IATA codes, name, time zone, ETA and estimated on-block time, in UTC and local time | OFP. A LOG fuel or time check can revise the ETA, shown in blue. |
+| Arrival | STAR, TRANS, RWY, APP, LEVEL, QNH, COMS, BAY, ATIS, MINIMA and OTHER | Crew entries are saved for the current plan in this browser when a field loses focus. |
+| Procedure choices | STAR and approach choices filtered by runway and transitions filtered by STAR and runway. A mismatch displays a warning. | Little Navmap Navigraph database |
+| Form hints | OFP STAR and runway, METAR QNH and the latest arrival ATIS code | Reference values displayed in gray. |
+| Runways | Landing runway ends and wind components. Select a runway for LDA, width, true heading, threshold elevation, displacement and ILS details. | Navigraph database and METAR or TAF |
+| Approaches | Procedures for the selected or planned runway, including ILS or LOC frequency, magnetic course, available glide slope and initial transitions. Select one to fill APP. | Navigraph database |
+| Weather | Live METAR, TAF and forecast groups valid at ETA, with cached or OFP reports as fallbacks | NOAA Aviation Weather Center, sharing the DEP and WX cache |
+| Airport ATIS | Arrival first, then combined and departure broadcasts | Hong Kong Civil Aviation Department, ATIS.info and VATSIM, as on DEP |
+| Diversion | Destination EFOB, MDF, Hold, Time and ETA for each alternate, final reserve, landing weight and margin to MLW | OFP, with EFOB and Hold revised when LOG checks are available |
+| Airport Brief | Elevation, transition altitude and level, magnetic variation, and ATIS, APP, DIR, TWR and GND frequencies | Navigraph database |
+
+## Calculations
+
+- **Runway wind** uses true wind direction and true runway heading. Yellow `TW` indicates a tailwind. L or R indicates where the crosswind comes from. Gusts are shown in the crosswind component. **TAF ETA** uses the strongest wind among forecast groups valid at ETA. The selected source is saved in the browser.
+- **LDA** is runway length minus threshold displacement and excludes stopways and clearways. Use the published chart for the official value.
+- **ILS course** converts the database's true localizer heading using station magnetic variation. The result can differ from the published value by 1°.
+- **Minimum diversion fuel (MDF)** is alternate fuel plus final reserve. **Hold** is destination EFOB minus MDF and is red when negative. **Time** divides Hold by the final-reserve fuel rate, based on the OFP's reserve duration. Time displays `--` below MDF. **ETA** is destination ETA plus flight time to the alternate after a missed approach.
+- Each SimBrief alternate gets a row. Older locked plans without alternate-leg details show MDF and Hold for the first alternate. Reload the plan for alternate ETAs.
+
+## Scope
+
+- Landing reference speed, autobrake and landing distance require aircraft performance data.
+- Clipboard and Curfew are placeholders.
+- ARINC 424 `RWxxB` applies to all parallel arrival runways with that number, including C. This covers three-runway airports such as VHHH. DEP uses its own SID matching rules.
+
+Code entry points are `readArrivalNavdata` in `src/navdata.mjs`, `/api/airport-arrival`, `public/arrival-model.js` and `public/arrival-ui.js`. Tests are in `test/arrival.test.mjs`.

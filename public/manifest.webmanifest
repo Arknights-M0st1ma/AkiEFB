@@ -1,0 +1,14 @@
+{
+  "name": "AkiEFB · Flight Folder",
+  "short_name": "AkiEFB",
+  "description": "Electronic flight bag for X-Plane and MSFS 2024, served from your PC.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#070707",
+  "theme_color": "#070707",
+  "icons": [
+    { "src": "/icons/akiefb.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/akiefb-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

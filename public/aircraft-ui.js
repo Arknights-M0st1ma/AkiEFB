@@ -1,0 +1,180 @@
+import { currentLive } from '/efficiency-ui.js';
+
+const $ = id => document.getElementById(id);
+const label = id => id.replaceAll('_', ' ').replace(/(\d)min\b/u, '$1 min').replace(/^./u, char => char.toUpperCase());
+const programBanks = [
+  ['Departure', [
+    'refuelling', 'boarding_started', 'cabin_check', 'cabin_conduct', 'captain_welcome',
+    'doors_closed', 'pushback_started', 'seat_upgrade', 'departure_welcome', 'safety_demo',
+    'turbulence_safety', 'business_class_reminder', 'pre_takeoff', 'takeoff_announce',
+  ]],
+  ['In flight', ['after_takeoff', 'seatbelt_off', 'cruise_cabin', 'turbulence', 'retail_promotion']],
+  ['Arrival', [
+    'arrival_briefing', 'arrival_30min', 'arrival_25min', 'arrival_10min', 'cabin_prepare_landing',
+    'landing_seatbelt', 'final_approach', 'landing_imminent', 'landed', 'taxi_hold',
+    'gate_occupied', 'gate_arrival', 'deboarding',
+  ]],
+];
+const bankFor = new Map(programBanks.flatMap(([name, ids]) => ids.map(id => [id, name])));
+
+let cabin, loading = false, sending = false, revision = 0;
+const packSelect = $('cabin-pack');
+const startButton = $('cabin-start');
+const manualButton = $('cabin-manual');
+const autoButton = $('cabin-auto');
+const stopButton = $('cabin-stop');
+const volumeSlider = $('cabin-volume');
+const volumeValue = $('cabin-volume-value');
+const musicButton = $('cabin-music');
+const musicVolumeRow = $('cabin-music-volume-row');
+const musicVolumeSlider = $('cabin-music-volume');
+const musicVolumeValue = $('cabin-music-volume-value');
+const events = $('cabin-events');
+
+function renderKeys(ids) {
+  const groups = new Map([...programBanks.map(([name]) => [name, []]), ['Other', []]]);
+  for (const id of ids) groups.get(bankFor.get(id) ?? 'Other').push(id);
+  events.replaceChildren(...[...groups].filter(([, keys]) => keys.length).map(([name, keys]) => {
+    const bank = document.createElement('section');
+    bank.className = 'cabin-bank';
+    const heading = document.createElement('h2');
+    heading.textContent = name;
+    const buttons = document.createElement('div');
+    buttons.className = 'cabin-keys';
+    for (const id of keys) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cabin-key';
+      button.value = id;
+      const caption = document.createElement('span');
+      caption.className = 'cabin-key-label';
+      caption.textContent = label(id);
+      const status = document.createElement('small');
+      status.hidden = true;
+      caption.append(status);
+      button.append(caption);
+      buttons.append(button);
+    }
+    bank.append(heading, buttons);
+    return bank;
+  }));
+}
+
+function statusMessage(error) {
+  if (error || cabin?.error) return ['error', error || cabin.error];
+  if (!cabin) return ['idle', 'Connecting to PC audio…'];
+  if (!cabin.events.length) return ['error', 'Voice pack files missing'];
+  if (cabin.current) return ['active', `On air · ${label(cabin.current)}`];
+  if (cabin.music) return ['active', cabin.music === 'boarding' ? 'Boarding music' : 'Arrival music'];
+  if (cabin.musicError) return ['error', cabin.musicError];
+  if (cabin.flight === 'unloaded') return ['idle', 'Load a flight plan'];
+  if (cabin.flight === 'ready') return ['idle', 'Ready to start flight'];
+  if (cabin.flight === 'complete') return ['idle', 'Flight complete'];
+  return ['idle', currentLive().fresh ? 'PA ready' : 'Waiting for simulator'];
+}
+
+function updateReadout(error, queued) {
+  const [state, message] = statusMessage(error);
+  $('cabin-status').dataset.state = state;
+  if ($('cabin-state').textContent !== message) $('cabin-state').textContent = message;
+  const queue = $('cabin-queue');
+  const count = queued.length ? `${queued.length} queued` : '';
+  if (queue.textContent !== count) queue.textContent = count;
+  queue.hidden = !count;
+}
+
+function renderCabin(error) {
+  if (cabin && !packSelect.options.length) {
+    packSelect.replaceChildren(...cabin.packs.map(pack => new Option(pack.name, pack.id)));
+  }
+  packSelect.disabled = sending || !cabin;
+  if (cabin) packSelect.value = cabin.pack;
+  const ids = cabin?.events ?? [];
+  const queued = cabin?.queued ?? [];
+  startButton.disabled = sending || cabin?.flight !== 'ready' || !ids.length;
+  startButton.textContent = cabin?.flight === 'started' ? 'Flight started'
+    : cabin?.flight === 'complete' ? 'Flight complete' : 'Start flight';
+  manualButton.disabled = autoButton.disabled = sending || !ids.length;
+  manualButton.setAttribute('aria-pressed', String(!cabin?.auto));
+  autoButton.setAttribute('aria-pressed', String(!!cabin?.auto));
+  stopButton.disabled = sending || !(cabin?.current || queued.length || cabin?.music);
+  volumeSlider.disabled = sending || !Number.isInteger(cabin?.volume);
+  if (!sending && !volumeSlider.matches(':active') && Number.isInteger(cabin?.volume)) {
+    volumeSlider.value = cabin.volume;
+    volumeValue.value = cabin.volume + '%';
+  }
+  // The music controls stay in place and disable themselves for packs without music, so
+  // the switchboard never reflows between voice packs.
+  const musicAvailable = Boolean(cabin?.available);
+  const musicPlaying = Boolean(cabin?.music);
+  musicVolumeRow.hidden = !musicAvailable;
+  musicButton.disabled = sending || !musicAvailable || cabin?.flight !== 'started';
+  musicButton.setAttribute('aria-pressed', String(musicPlaying));
+  musicButton.dataset.state = musicPlaying ? 'playing' : '';
+  musicVolumeSlider.disabled = sending || !musicAvailable || !Number.isInteger(cabin?.musicVolume);
+  if (!sending && !musicVolumeSlider.matches(':active') && Number.isInteger(cabin?.musicVolume)) {
+    musicVolumeSlider.value = cabin.musicVolume;
+    musicVolumeValue.value = cabin.musicVolume + '%';
+  }
+  updateReadout(error, queued);
+  if (ids.join() !== events.dataset.ids) {
+    events.dataset.ids = ids.join();
+    renderKeys(ids);
+  }
+  for (const button of events.querySelectorAll('.cabin-key')) {
+    button.disabled = sending;
+    const state = button.value === cabin?.current ? 'playing' : queued.includes(button.value) ? 'queued' : '';
+    if (button.dataset.state !== state) {
+      button.dataset.state = state;
+      const stateLabel = button.querySelector('small');
+      stateLabel.textContent = state === 'playing' ? 'On air' : state === 'queued' ? 'Queued' : '';
+      stateLabel.hidden = !state;
+    }
+  }
+}
+async function readCabin(body) {
+  const response = await fetch('/api/cabin', body && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+async function send(body) {
+  if (sending) return;
+  sending = true;
+  revision++;
+  let error;
+  renderCabin();
+  try { cabin = await readCabin(body); }
+  catch (failure) { error = failure.message; }
+  finally { sending = false; renderCabin(error); }
+}
+packSelect.onchange = () => send({ action: 'pack', pack: packSelect.value });
+startButton.onclick = () => send({ action: 'start' });
+manualButton.onclick = () => { if (cabin?.auto) void send({ action: 'auto', enabled: false }); };
+autoButton.onclick = () => { if (!cabin?.auto) void send({ action: 'auto', enabled: true }); };
+stopButton.onclick = () => send({ action: 'stop' });
+musicButton.onclick = () => send({ action: 'music', enabled: !cabin?.music });
+volumeSlider.oninput = () => { volumeValue.value = volumeSlider.value + '%'; };
+volumeSlider.onchange = () => send({ action: 'volume', volume: volumeSlider.valueAsNumber });
+musicVolumeSlider.oninput = () => { musicVolumeValue.value = musicVolumeSlider.value + '%'; };
+musicVolumeSlider.onchange = () => send({ action: 'musicVolume', volume: musicVolumeSlider.valueAsNumber });
+events.onclick = event => {
+  const button = event.target.closest('.cabin-key');
+  if (button) send({ action: 'play', id: button.value });
+};
+
+export async function refreshAircraft() {
+  if ($('aircraft-view').hidden) return;
+  if (loading || sending) return;
+  loading = true;
+  const expected = revision;
+  try {
+    const data = await readCabin();
+    if (expected === revision) { cabin = data; renderCabin(); }
+  } catch {
+    if (expected === revision) renderCabin('PC audio unavailable');
+  } finally { loading = false; }
+}
+setInterval(refreshAircraft, 1000);

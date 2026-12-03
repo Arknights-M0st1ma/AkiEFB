@@ -1,0 +1,496 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+const source = 'Navigraph · Little Navmap';
+const filename = 'little_navmap_navigraph.sqlite';
+const projectPath = fileURLToPath(new URL(`../navdata/little_navmap_db/${filename}`, import.meta.url));
+const localPath = fileURLToPath(new URL(`../.local/${filename}`, import.meta.url));
+
+function runwayName(value) {
+  return value?.trim().toUpperCase().replace(/^RW/u, '').replace(/^(\d)([LCRB]?)$/u, '0$1$2') ?? '';
+}
+
+export function navdataPath(path = process.env.AKIEFB_NAVDATA_PATH) {
+  const defaultPath = process.env.APPDATA && join(process.env.APPDATA, 'ABarthel', 'little_navmap_db', filename);
+  return path || [projectPath, localPath, defaultPath].find(file => file && existsSync(file));
+}
+
+// Opens the database per query so FMS Data Manager can replace the file between AIRAC cycles.
+function withNavdata(path, empty, read) {
+  const databasePath = navdataPath(path);
+  if (!databasePath || !existsSync(databasePath)) return { ...empty, status: 'missing' };
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const meta = db.prepare('SELECT airac_cycle, data_source FROM metadata').get();
+    const airac = String(meta?.airac_cycle ?? '');
+    if (!/^\d{4}$/u.test(airac) || !/^(?:NAVIGRAPH|NG|JEPPESEN)$/iu.test(meta?.data_source?.trim() ?? '')) {
+      throw new Error('Expected a Little Navmap Navigraph database with AIRAC metadata');
+    }
+    return read(db, airac);
+  } finally {
+    db.close();
+  }
+}
+
+function withAirport(icao, path, empty, read) {
+  return withNavdata(path, empty, (db, airac) => {
+    const airport = db.prepare(`
+      SELECT airport_id, ident, altitude, transition_altitude, transition_level, mag_var
+      FROM airport WHERE ident = ? OR icao = ?
+      ORDER BY CASE WHEN ident = ? THEN 0 ELSE 1 END, airport_id LIMIT 1
+    `).get(icao, icao, icao);
+    if (!airport) return { ...empty, airac, status: 'airport-missing' };
+    return read(db, airport, airac);
+  });
+}
+
+const airportBrief = airport => ({
+  elevationFt: airport.altitude, transitionAltitudeFt: airport.transition_altitude,
+  transitionLevelFt: airport.transition_level, magneticVariation: airport.mag_var,
+});
+
+export function readAirportNavdata(icao, path) {
+  const empty = { source, airac: null, runways: [], sids: {}, allSids: [] };
+  return withAirport(icao, path, empty, (db, airport, airac) => {
+
+    const ends = db.prepare(`
+      SELECT e.name, r.length, r.width, e.heading FROM runway AS r
+      JOIN runway_end AS e ON e.runway_end_id IN (r.primary_end_id, r.secondary_end_id)
+      WHERE r.airport_id = ? AND e.has_closed_markings = 0 AND e.is_takeoff = 1
+    `).all(airport.airport_id);
+    const runwayDetails = Object.fromEntries(ends.filter(end => runwayName(end.name)).map(end => [
+      runwayName(end.name), { lengthFt: end.length, widthFt: end.width, headingTrue: end.heading },
+    ]));
+    const runways = Object.keys(runwayDetails).sort();
+    const departures = db.prepare(`
+      SELECT a.approach_id, a.fix_ident AS sid, a.arinc_name AS applicability, COALESCE(e.name, a.runway_name) AS runway
+      FROM approach AS a LEFT JOIN runway_end AS e USING (runway_end_id)
+      WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = 'D' AND a.fix_ident <> ''
+      ORDER BY a.fix_ident
+    `).all(airport.airport_id);
+    const transitionsByProcedure = new Map();
+    for (const row of db.prepare(`
+      SELECT t.approach_id, t.fix_ident FROM transition AS t JOIN approach AS a USING (approach_id)
+      WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = 'D' AND t.fix_ident <> ''
+    `).all(airport.airport_id)) {
+      if (!transitionsByProcedure.has(row.approach_id)) transitionsByProcedure.set(row.approach_id, []);
+      transitionsByProcedure.get(row.approach_id).push(row.fix_ident);
+    }
+    const procedures = departures.map(row => {
+      const match = runwayName(row.runway || row.applicability);
+      return {
+        sid: row.sid,
+        runways: runways.filter(runway => match === 'ALL' || match === runway ||
+          (/^\d{2}B$/u.test(match) && runway.slice(0, 2) === match.slice(0, 2) && /[LR]$/u.test(runway))),
+        transitions: [...new Set(transitionsByProcedure.get(row.approach_id))].sort(),
+      };
+    });
+    const sids = Object.fromEntries(runways.map(runway => [runway, [...new Set(
+      procedures.filter(row => row.runways.includes(runway)).map(row => row.sid),
+    )]]));
+    return {
+      source, airac, status: 'ready', runways, runwayDetails, sids,
+      allSids: [...new Set(procedures.map(row => row.sid))], procedures,
+      brief: airportBrief(airport),
+    };
+  });
+}
+
+// ARINC 424 codes a procedure's runway as RW07R, RW07B (all parallels numbered 07) or ALL.
+function appliesTo(code, runways) {
+  const match = runwayName(code);
+  return runways.filter(runway => match === 'ALL' || match === runway ||
+    (/^\d{2}B$/u.test(match) && runway.slice(0, 2) === match.slice(0, 2) && /[LCR]$/u.test(runway)));
+}
+
+const APPROACH_TYPES = {
+  ILS: 'ILS', GLS: 'GLS', IGS: 'IGS', LOC: 'LOC', LOCB: 'LOC BC', LDA: 'LDA', SDF: 'SDF',
+  RNAV: 'RNAV', GPS: 'RNAV', GNSS: 'GNSS', FMS: 'FMS', VOR: 'VOR', VORDME: 'VOR DME',
+  TCN: 'TACAN', NDB: 'NDB', NDBDME: 'NDB DME',
+};
+const APPROACH_ORDER = ['ILS', 'GLS', 'IGS', 'RNAV', 'GNSS', 'FMS', 'LOC', 'LDA', 'SDF', 'LOC BC', 'VOR DME', 'VOR', 'TACAN', 'NDB DME', 'NDB'];
+const LOCALIZER_TYPES = new Set(['ILS', 'IGS', 'LOC', 'LOC BC', 'LDA', 'SDF']);
+const FREQUENCY_TYPES = [['ATIS', 'ATIS'], ['A', 'APP'], ['DIR', 'DIR'], ['T', 'TWR'], ['G', 'GND']];
+const heading = value => ((Math.round(value) % 360) + 360) % 360 || 360;
+const approachType = type => APPROACH_TYPES[type] ?? type;
+function approachLabel(type, suffix, runway) {
+  const name = approachType(type);
+  const variant = suffix?.trim() || '';
+  return runway ? [name, variant, runway].filter(Boolean).join(' ') : `${name}-${variant || 'A'}`;
+}
+
+/** Landing runways, STARs and approaches for the ARR page. */
+export function readArrivalNavdata(icao, path) {
+  const empty = { source, airac: null, runways: [], runwayDetails: {}, stars: {}, allStars: [], starProcedures: [], approaches: [], frequencies: [] };
+  return withAirport(icao, path, empty, (db, airport, airac) => {
+    const ils = new Map();
+    for (const row of db.prepare(`
+      SELECT ident, frequency, loc_heading, mag_var, gs_pitch, loc_runway_name FROM ils
+      WHERE loc_airport_ident = ? AND loc_runway_name IS NOT NULL
+    `).all(airport.ident)) {
+      const runway = runwayName(row.loc_runway_name);
+      if (!runway || ils.has(runway)) continue;
+      ils.set(runway, {
+        ident: row.ident,
+        frequencyMHz: Number.isFinite(row.frequency) ? (row.frequency / 1000).toFixed(2) : null,
+        // Localizer heading is true; the published course is magnetic (variation east positive).
+        courseMag: Number.isFinite(row.loc_heading) ? heading(row.loc_heading - (row.mag_var ?? airport.mag_var ?? 0)) : null,
+        glideslopeDeg: Number.isFinite(row.gs_pitch) && row.gs_pitch > 0 ? row.gs_pitch : null,
+      });
+    }
+    const ends = db.prepare(`
+      SELECT e.name, r.length, r.width, e.heading, e.offset_threshold, e.altitude, e.ils_ident FROM runway AS r
+      JOIN runway_end AS e ON e.runway_end_id IN (r.primary_end_id, r.secondary_end_id)
+      WHERE r.airport_id = ? AND e.has_closed_markings = 0 AND e.is_landing = 1
+    `).all(airport.airport_id);
+    const runwayDetails = Object.fromEntries(ends.filter(end => runwayName(end.name)).map(end => {
+      const name = runwayName(end.name), offset = Math.max(0, end.offset_threshold ?? 0);
+      const localizer = ils.get(name);
+      return [name, {
+        lengthFt: end.length, widthFt: end.width, headingTrue: end.heading,
+        thresholdOffsetFt: offset, ldaFt: Number.isFinite(end.length) ? end.length - offset : null,
+        thresholdElevationFt: end.altitude ?? null,
+        ils: localizer && (!end.ils_ident || end.ils_ident === localizer.ident) ? localizer : null,
+      }];
+    }));
+    const runways = Object.keys(runwayDetails).sort();
+
+    const transitions = new Map();
+    for (const row of db.prepare(`
+      SELECT t.approach_id, t.fix_ident FROM transition AS t JOIN approach AS a USING (approach_id)
+      WHERE a.airport_id = ? AND t.fix_ident <> ''
+    `).all(airport.airport_id)) {
+      if (!transitions.has(row.approach_id)) transitions.set(row.approach_id, new Set());
+      transitions.get(row.approach_id).add(row.fix_ident);
+    }
+    const via = id => [...(transitions.get(id) ?? [])].sort();
+
+    const starProcedures = db.prepare(`
+      SELECT a.approach_id, a.fix_ident AS star, a.arinc_name AS applicability, COALESCE(e.name, a.runway_name) AS runway
+      FROM approach AS a LEFT JOIN runway_end AS e USING (runway_end_id)
+      WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = 'A' AND a.fix_ident <> ''
+      ORDER BY a.fix_ident
+    `).all(airport.airport_id).map(row => ({
+      star: row.star, runways: appliesTo(row.runway || row.applicability, runways), transitions: via(row.approach_id),
+    }));
+    const stars = Object.fromEntries(runways.map(runway => [runway, [...new Set(
+      starProcedures.filter(row => row.runways.includes(runway)).map(row => row.star),
+    )]]));
+
+    // One entry per published approach; coded variants (aircraft categories) share their transitions.
+    const approachesByLabel = new Map();
+    for (const row of db.prepare(`
+      SELECT a.approach_id, a.type, a.suffix, COALESCE(e.name, a.runway_name) AS runway
+      FROM approach AS a LEFT JOIN runway_end AS e USING (runway_end_id)
+      WHERE a.airport_id = ? AND NOT (a.type = 'GPS' AND a.suffix IN ('A', 'D'))
+    `).all(airport.airport_id)) {
+      const type = approachType(row.type);
+      const runway = runwayName(row.runway) || null;
+      const suffix = row.suffix?.trim() || '';
+      const label = approachLabel(row.type, row.suffix, runway);
+      const existing = approachesByLabel.get(label);
+      if (existing) {
+        existing.transitions = [...new Set([...existing.transitions, ...via(row.approach_id)])].sort();
+        continue;
+      }
+      approachesByLabel.set(label, {
+        label, type, suffix, runway, transitions: via(row.approach_id),
+        ils: runway && LOCALIZER_TYPES.has(type) ? runwayDetails[runway]?.ils ?? ils.get(runway) ?? null : null,
+      });
+    }
+    const approaches = [...approachesByLabel.values()].sort((a, b) =>
+      // Circling approaches without a runway go last.
+      (a.runway === null) - (b.runway === null) || (a.runway ?? '').localeCompare(b.runway ?? '') ||
+      (APPROACH_ORDER.indexOf(a.type) + 1 || 99) - (APPROACH_ORDER.indexOf(b.type) + 1 || 99) ||
+      b.suffix.localeCompare(a.suffix));
+
+    const coms = db.prepare('SELECT type, frequency FROM com WHERE airport_id = ? ORDER BY frequency').all(airport.airport_id);
+    const frequencies = FREQUENCY_TYPES.map(([type, label]) => ({
+      label, mhz: [...new Set(coms.filter(row => row.type === type && Number.isFinite(row.frequency))
+        .map(row => (row.frequency / 1000).toFixed(3)))],
+    })).filter(row => row.mhz.length);
+
+    return {
+      source, airac, status: 'ready', runways, runwayDetails, stars,
+      allStars: [...new Set(starProcedures.map(row => row.star))], starProcedures, approaches, frequencies,
+      brief: airportBrief(airport),
+    };
+  });
+}
+
+const FEET = 0.3048;
+const finiteOr = (value, fallback = null) => Number.isFinite(value) ? value : fallback;
+
+/** Runway outlines and stand positions for the airport map when no Navigraph layout is loaded. */
+export function readGroundNavdata(icao, path) {
+  const empty = { source, airac: null, airport: null, runways: [], stands: [] };
+  return withAirport(icao, path, empty, (db, airport, airac) => {
+    const place = db.prepare('SELECT ident, name, lonx, laty FROM airport WHERE airport_id = ?').get(airport.airport_id);
+    const runways = db.prepare(`
+      SELECT r.length, r.width, r.primary_lonx, r.primary_laty, r.secondary_lonx, r.secondary_laty,
+        p.name AS primary_name, p.offset_threshold AS primary_offset, s.name AS secondary_name, s.offset_threshold AS secondary_offset
+      FROM runway AS r
+      JOIN runway_end AS p ON p.runway_end_id = r.primary_end_id
+      JOIN runway_end AS s ON s.runway_end_id = r.secondary_end_id
+      WHERE r.airport_id = ?
+    `).all(airport.airport_id).filter(row =>
+      [row.primary_lonx, row.primary_laty, row.secondary_lonx, row.secondary_laty].every(Number.isFinite)).map(row => ({
+      widthM: Math.round(finiteOr(row.width, 148) * FEET * 10) / 10,
+      lengthM: Number.isFinite(row.length) ? Math.round(row.length * FEET) : null,
+      ends: [
+        { ident: runwayName(row.primary_name), lat: row.primary_laty, lon: row.primary_lonx, displacedM: Math.round(Math.max(0, finiteOr(row.primary_offset, 0)) * FEET) },
+        { ident: runwayName(row.secondary_name), lat: row.secondary_laty, lon: row.secondary_lonx, displacedM: Math.round(Math.max(0, finiteOr(row.secondary_offset, 0)) * FEET) },
+      ],
+    }));
+    const stands = db.prepare(`
+      SELECT name, number, suffix, heading, lonx, laty FROM parking
+      WHERE airport_id = ? AND lonx IS NOT NULL AND laty IS NOT NULL
+    `).all(airport.airport_id).map(row => ({
+      name: [row.name, row.number >= 0 ? row.number : null, row.suffix].filter(part => part != null && part !== '').join(' ').trim(),
+      lat: row.laty, lon: row.lonx, headingTrue: finiteOr(row.heading),
+    })).filter(stand => stand.name);
+    return {
+      source, airac, status: 'ready',
+      airport: { icao: place.ident, name: place.name ?? null, lat: place.laty, lon: place.lonx, elevationFt: finiteOr(airport.altitude) },
+      runways, stands,
+    };
+  });
+}
+
+const tma = "(upper(name) LIKE '% TMA%' OR upper(name) LIKE 'TMA %' OR upper(name) LIKE '%(TMA)%' OR upper(name) LIKE '%APPROACH CONTROL AREA%')";
+const chartBoundaryFilters = {
+  fir: "type = 'FIR'",
+  acc: `NOT ${tma} AND (
+    (type = 'C' AND upper(name) NOT LIKE '%(FIR)%' AND upper(name) NOT LIKE '% FIR' AND upper(name) NOT LIKE '% SECTOR%'
+      AND upper(name) NOT GLOB '* CTA [A-Z][A-Z][A-Z][A-Z]AR*')
+    OR (type IN ('CA','GCA') AND upper(name) LIKE '% CTA%'))`,
+  tma: `type IN ('C','CA','CB','CC','CD','CE','GCA','RD') AND ${tma}`,
+  ctr: `NOT ${tma} AND (type IN ('CC','CD','T','MCTR','TRSA') OR upper(name) LIKE '% CTR%')`,
+  airspace: `type IN ('C','CA','CB','CC','CD','GCA','MCTR','TRSA','T','RD')
+    OR (type = 'CE' AND (${tma} OR upper(name) LIKE '%CTR%' OR upper(name) LIKE '%CONTROL AREA%' OR upper(name) LIKE '% CTA%'))`,
+};
+const layerLimits = { high: 1400, low: 1400, airports: 700, fixes: 650, vor: 450, ndb: 450,
+  fir: 450, acc: 450, tma: 450, ctr: 450, airspace: 450 };
+
+export function chartQuery(params) {
+  const bounds = Object.fromEntries(['west', 'east', 'south', 'north'].map(key => {
+    const value = params.get(key);
+    return [key, value?.trim() ? Number(value) : NaN];
+  }));
+  const { west, east, south, north } = bounds;
+  const layers = [...new Set(params.get('layers')?.split(',') ?? [])];
+  if (!Object.values(bounds).every(Number.isFinite) || west < -180 || west >= 180 ||
+      east <= west || east - west > 360 || south < -90 || north > 90 || north <= south ||
+      !layers.length || layers.some(layer => !Object.hasOwn(layerLimits, layer))) return null;
+  return { ...bounds, layers };
+}
+
+// Little Navmap stores a big-endian point count, then float32 lon/lat pairs.
+function boundaryRing(bytes) {
+  if (!bytes || bytes.byteLength < 28) return null;
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = data.getUint32(0);
+  if (data.byteLength !== 4 + count * 8) return null;
+  const points = [];
+  for (let index = 0; index < count; index++) {
+    const lon = data.getFloat32(4 + index * 8), lat = data.getFloat32(8 + index * 8);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) return null;
+    points.push([lon, lat]);
+  }
+  return points;
+}
+
+export function readChartNavdata({ west, east, south, north, layers }, path) {
+  const empty = { airac: null, layers: {}, incomplete: [] };
+  return withNavdata(path, empty, (db, airac) => {
+    const ranges = east > 180 ? [[west, 180], [-180, east - 360]] : [[west, east]];
+    const longitude = (left, right) => ranges.map(() =>
+      left === right ? `${left} BETWEEN ? AND ?`
+        : `((${left} <= ${right} AND ${right} >= ? AND ${left} <= ?)
+          OR (${left} > ${right} AND (${right} >= ? OR ${left} <= ?)))`
+    ).join(' OR ');
+    const spatial = (left, right, bottom, top) => ({
+      where: `${top} >= ? AND ${bottom} <= ? AND (${longitude(left, right)})`,
+      args: [south, north, ...ranges.flatMap(range => left === right ? range : [...range, ...range])],
+    });
+    const points = spatial('lonx', 'lonx', 'laty', 'laty');
+    const airways = spatial('left_lonx', 'right_lonx', 'bottom_laty', 'top_laty');
+    const sectors = spatial('min_lonx', 'max_lonx', 'min_laty', 'max_laty');
+    const result = { airac, status: 'ready', layers: {}, incomplete: [] };
+    for (const layer of layers) {
+      const limit = layerLimits[layer];
+      let rows;
+      if (layer === 'high' || layer === 'low') {
+        rows = db.prepare(`
+          SELECT airway_name AS ident, from_lonx, from_laty, to_lonx, to_laty FROM airway
+          WHERE airway_type IN ('B', ?) AND ${airways.where} LIMIT ?
+        `).all(layer === 'high' ? 'J' : 'V', ...airways.args, limit + 1);
+        result.layers[layer] = rows.slice(0, limit).map(row => [row.ident,
+          [row.from_lonx, row.from_laty], [row.to_lonx, row.to_laty]]);
+      } else if (Object.hasOwn(chartBoundaryFilters, layer)) {
+        rows = db.prepare(`
+          SELECT DISTINCT name, type, geometry FROM boundary WHERE geometry IS NOT NULL AND ${sectors.where}
+          AND (${chartBoundaryFilters[layer]})
+          LIMIT ?
+        `).all(...sectors.args, limit + 1);
+        result.layers[layer] = rows.slice(0, limit).flatMap(row => {
+          const ring = boundaryRing(row.geometry);
+          return ring ? [[row.name, row.type, ring]] : [];
+        });
+      } else if (layer === 'airports') {
+        rows = db.prepare(`
+          SELECT COALESCE(NULLIF(icao, ''), ident) AS ident, lonx, laty FROM airport
+          WHERE ${points.where} AND coalesce(is_closed, 0) = 0 AND (icao <> '' OR ident <> '')
+          ORDER BY longest_runway_length DESC, ident LIMIT ?
+        `).all(...points.args, limit + 1);
+        result.layers.airports = rows.slice(0, limit).map(row => [row.ident, [row.lonx, row.laty]]);
+      } else {
+        const table = layer === 'fixes' ? 'waypoint' : layer;
+        const filter = layer === 'fixes' ? 'AND airport_id IS NULL AND coalesce(artificial, 0) = 0'
+          : layer === 'vor' ? 'AND coalesce(dme_only, 0) = 0' : '';
+        rows = db.prepare(`
+          SELECT ident, lonx, laty FROM ${table}
+          WHERE ${points.where} AND ident <> '' ${filter} LIMIT ?
+        `).all(...points.args, limit + 1);
+        result.layers[layer] = rows.slice(0, limit).map(row => [row.ident, [row.lonx, row.laty]]);
+      }
+      if (rows.length > limit) result.incomplete.push(layer);
+    }
+    return result;
+  });
+}
+
+const STRAIGHT_LEGS = new Set(['TF', 'DF', 'CF']);
+const RUNWAY_CLIMB = new Set(['VA', 'CA']);
+const chartPoint = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) &&
+  Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null;
+
+export function chartProcedureQuery(params) {
+  const icao = params.get('icao')?.trim().toUpperCase();
+  const side = params.get('side');
+  if (!/^[A-Z0-9]{4}$/u.test(icao ?? '') || !['departure', 'arrival'].includes(side)) return null;
+  const values = Object.fromEntries(['runway', 'procedure', 'transition', 'approach'].map(key =>
+    [key, (params.get(key) ?? '').trim().toUpperCase().replace(/\s+/gu, ' ')]));
+  if (Object.values(values).some(value => value.length > 40)) return null;
+  return { icao, side, ...values };
+}
+
+export function readChartProcedures({ icao, side, runway, procedure, transition, approach }, path) {
+  const empty = { airac: null, runway: null, paths: [], unresolved: [] };
+  return withAirport(icao, path, empty, (db, airport, airac) => {
+    const result = { ...empty, airac, status: 'ready' };
+    const runways = db.prepare(`
+      SELECT p.name AS first, s.name AS second, p.heading AS heading1, s.heading AS heading2, r.primary_lonx AS lon1, r.primary_laty AS lat1,
+        r.secondary_lonx AS lon2, r.secondary_laty AS lat2 FROM runway r
+      JOIN runway_end p ON p.runway_end_id = r.primary_end_id
+      JOIN runway_end s ON s.runway_end_id = r.secondary_end_id
+      WHERE r.airport_id = ?
+    `).all(airport.airport_id);
+    runway = runwayName(runway);
+    if (runway) {
+      const row = runways.find(r => [r.first, r.second].some(name => runwayName(name) === runway));
+      const first = row && chartPoint(row.lon1, row.lat1), second = row && chartPoint(row.lon2, row.lat2);
+      if (first && second) {
+        const useFirst = runwayName(row.first) === runway;
+        result.runway = {
+          ident: runway, ends: useFirst ? [first, second] : [second, first], headingTrue: useFirst ? row.heading1 : row.heading2,
+        };
+      } else result.unresolved.push(runway);
+    }
+
+    const rows = db.prepare(`
+      SELECT a.approach_id, a.type, a.suffix, a.fix_ident, a.arinc_name,
+        COALESCE(e.name, a.runway_name) AS runway FROM approach a
+      LEFT JOIN runway_end e USING (runway_end_id)
+      WHERE a.airport_id = ? ORDER BY a.approach_id
+    `).all(airport.airport_id);
+    const departures = side === 'departure';
+    const isProcedure = row => row.type === 'GPS' && ['D', 'A'].includes(row.suffix);
+    const legFields = 'type, fix_ident, fix_lonx, fix_laty, alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit';
+    const mainLegs = db.prepare(`
+      SELECT ${legFields} FROM approach_leg
+      WHERE approach_id = ? AND COALESCE(is_missed, 0) = 0 ORDER BY approach_leg_id
+    `);
+    const transLegs = db.prepare(`
+      SELECT ${legFields} FROM transition_leg
+      WHERE transition_id = ? ORDER BY transition_leg_id
+    `);
+    const findTransition = db.prepare(`
+      SELECT transition_id FROM transition WHERE approach_id = ? AND UPPER(fix_ident) = ?
+      ORDER BY transition_id LIMIT 1
+    `);
+    function pathFor(kind, label, legs) {
+      return {
+        kind, label,
+        legs: legs.map(row => ({
+          ident: row.fix_ident, at: chartPoint(row.fix_lonx, row.fix_laty), connect: STRAIGHT_LEGS.has(row.type),
+          altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
+          speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
+        })),
+      };
+    }
+    function addPath(section) {
+      if (section.legs.some(leg => leg.at)) result.paths.push(section);
+      else result.unresolved.push(section.label);
+    }
+
+    if (procedure && !(departures && procedure === 'RV')) {
+      const kind = departures ? 'sid' : 'star';
+      const candidates = rows.filter(row => isProcedure(row) && row.suffix === (departures ? 'D' : 'A') &&
+        row.fix_ident === procedure).map(row => {
+        const applicability = runwayName(row.runway || row.arinc_name);
+        const match = runway ? applicability === runway ? 2 : appliesTo(applicability, [runway]).length : 0;
+        const branch = transition && findTransition.get(row.approach_id, transition);
+        return { row, applicability, match, branch };
+      }).filter(candidate => runway ? candidate.match > 0 : candidate.applicability === 'ALL' || !candidate.applicability);
+      candidates.sort((a, b) => Number(Boolean(b.branch)) - Number(Boolean(a.branch)) || b.match - a.match);
+      const selection = candidates[0];
+      if (selection) {
+        const rawLegs = mainLegs.all(selection.row.approach_id);
+        const center = pathFor(kind, procedure, rawLegs);
+        if (departures && result.runway) {
+          const first = center.legs.findIndex(leg => leg.at);
+          if (first >= 0 && rawLegs[first].type === 'DF' &&
+              rawLegs.slice(0, first).every(leg => RUNWAY_CLIMB.has(leg.type))) {
+            // A climb-to-altitude leg has no fixed turn point. Draw its connection schematically.
+            result.runwayLink = { to: center.legs[first].at, approximate: first > 0 };
+          }
+        }
+        const branch = selection.branch && pathFor('transition', transition, transLegs.all(selection.branch.transition_id));
+        if (transition && !branch) result.unresolved.push(transition);
+        if (!departures && branch) addPath(branch);
+        addPath(center);
+        if (departures && branch) addPath(branch);
+      } else result.unresolved.push(procedure, ...(transition ? [transition] : []));
+    }
+
+    if (!departures && approach) {
+      const matches = rows.filter(row => {
+        if (isProcedure(row)) return false;
+        const end = runwayName(row.runway);
+        if (runway && end && end !== runway) return false;
+        const label = approachLabel(row.type, row.suffix, end);
+        return approach === label || (runway && end === runway && approach === label.slice(0, -(end.length + 1)));
+      });
+      let selection = matches[0];
+      if (selection) {
+        const starExit = result.paths.find(path => path.kind === 'star')?.legs.at(-1);
+        for (const candidate of matches) {
+          const branch = starExit?.ident && starExit.at && findTransition.get(candidate.approach_id, starExit.ident);
+          if (!branch) continue;
+          const entry = pathFor('approach-transition', starExit.ident, transLegs.all(branch.transition_id));
+          const first = entry.legs[0];
+          if (first?.ident === starExit.ident && first.at?.every((value, axis) => Math.abs(value - starExit.at[axis]) < .001)) {
+            addPath(entry);
+            selection = candidate;
+            break;
+          }
+        }
+        addPath(pathFor('approach', approach, mainLegs.all(selection.approach_id)));
+      } else result.unresolved.push(approach);
+    }
+    return result;
+  });
+}
