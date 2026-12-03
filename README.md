@@ -15,7 +15,7 @@
 
 ---
 
-AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a touch-friendly web EFB designed for iPad and desktop browsers. It imports your SimBrief operational flight plan, streams live read-only telemetry from X-Plane 12 or MSFS 2024, and brings departure/arrival briefings, live weather, enroute diversion screening, offline airport ground maps, flight conclusion analysis, PDF manuals, and cabin PA playback into one cohesive workspace.
+AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a touch-friendly web EFB designed for iPad and desktop browsers. It imports your SimBrief operational flight plan, streams live read-only telemetry from X-Plane 12 or MSFS 2024, and brings departure/arrival briefings, live weather, enroute diversion screening, offline airport ground maps, flight conclusion analysis, and cabin PA playback into one cohesive workspace.
 
 <p align="center">
   <img src="docs/screenshots/dash.png" alt="AkiEFB DASH view showing flight summary, fuel and weights, loadsheet, OTP, and crew" width="100%" />
@@ -52,7 +52,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **ENROUTE** — Real-time diversion screening by aircraft and runway suitability with fuel checks and nominated alternate support.
 - **MAP** — Enroute chart and Airport view combining user-supplied Little Navmap runways/stands with offline OpenStreetMap layouts for supported airports and direct BAY linking.
 - **OPS** — Post-flight conclusion recorded on engine shutdown with planned vs. actual OOOI, touchdown sink rate, peak load, bounces, flare curves, and touchdown position.
-- **DOCS & Cabin PA** — Built-in PDF.js manual viewer (text search, outline, bookmarks) and automated/manual PC cabin announcements with boarding music, plus airline day/night/original themes.
+- **Cabin PA & Themes** — Automated and manual PC cabin announcements with boarding music, plus airline day, night, and original interface themes.
 
 ## Supported Simulators
 
@@ -85,13 +85,12 @@ The Windows portable archive bundles the launcher, Node.js runtime, MSFS SimConn
 
 See [docs/portable.md](docs/portable.md) for the complete portable setup guide.
 
-## Navigation Data & Optional Resources
+## Navigation Data & Optional Audio
 
-AkiEFB does **not** bundle proprietary navigation databases, flight manuals, or cabin voice audio.
+AkiEFB does **not** bundle proprietary navigation databases or cabin audio files.
 
 - **Navigation data (Little Navmap AIRAC)**: Obtain a current Little Navmap navigation database independently under your provider's license. In the launcher under **Settings → NAVDATA**, click **Browse…** and select the `.tar.xz` archive or `little_navmap_navigraph.sqlite` file. AkiEFB unpacks it locally and updates without restarting.
-- **Flight manuals (`DOCS`)**: Place local PDFs named `ICAO AIRCRAFT TYPE.pdf` in `.local/manuals/` (or point `.local/manuals-path.txt` to an existing folder). Users with authorized read access to the separate private resources repository (`JapanCoastGuard114514/AkiEFB-manuals`) can optionally sign in via GitHub Device Flow on the Windows host.
-- **Cabin voice packs**: Install locally under `.local/cabin-packs/` or download through the launcher's **Voice packs** tab when authorized for the separate private resources repository. See [docs/aircraft-cabin.md](docs/aircraft-cabin.md).
+- **Cabin announcements**: Cabin PA supports automated flight-phase cues, manual triggers, and boarding music played on the Windows host. Audio files are not included with AkiEFB and must be provided independently by the user.
 
 ## Automatic Updates
 
@@ -130,14 +129,14 @@ To build a full portable release archive locally (requires `runtime/node.exe`, p
 
 1. Keep changes focused and run `npm test` before opening a pull request.
 2. Follow the interface guidelines in [AGENTS.md](AGENTS.md) (shared theme tokens across Original, Day, and Night modes; semantic state colors).
-3. **Never commit** proprietary navigation databases (`.sqlite`, `.tar.xz`), flight manuals (`.pdf`), cabin audio (`.mp3`, `.wav`), `.local/` personal files, cached flight plans, or credentials.
+3. **Never commit** proprietary navigation databases (`.sqlite`, `.tar.xz`), PDF documents (`.pdf`), audio files (`.mp3`, `.wav`), `.local/` personal files, cached flight plans, or credentials.
 4. When adding or updating any third-party dependency, asset, or external API integration, update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/third-party-apis.md](docs/third-party-apis.md).
 
 ## Documentation
 
 | Guide | Topic |
 | --- | --- |
-| [Portable Installation](docs/portable.md) | Windows portable setup, manuals, and quick reference |
+| [Portable Installation](docs/portable.md) | Windows portable setup and quick reference |
 | [Updates & Publishing](docs/updates.md) | Automatic updates, optional tokens, and release workflow |
 | [Technical Reference](docs/reference.md) | Navdata lookup order, SimBrief retries, DASH calculations, and defaults |
 | [Windows Launcher](tools/bridge/README.md) | Bridge build, tabs, MSFS collector build, and portable Node setup |
@@ -145,7 +144,6 @@ To build a full portable release archive locally (requires `runtime/node.exe`, p
 | [ARR Briefing](docs/arrival.md) | Arrival clearances, runway winds, approaches, and diversion fuel |
 | [ENROUTE Diversion](docs/enroute.md) | Enroute diversion airport screening and nominated alternates |
 | [Airport Ground Map](docs/ground-map.md) | Offline OpenStreetMap airport layouts and coverage |
-| [Cabin Announcements](docs/aircraft-cabin.md) | Voice packs, boarding music, and automated triggers |
 | [Telemetry & X-Plane](docs/realtime-aircraft-otp.md) | Real-time fields, OOOI logic, [X-Plane DataRefs](docs/xplane-integration.md), and [live testing](docs/xplane-live-test.md) |
 | [External API Terms](docs/third-party-apis.md) | Provider references, usage constraints, and ATIS opt-in flags |
 
