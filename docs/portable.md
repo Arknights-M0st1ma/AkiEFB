@@ -22,4 +22,4 @@ the folder. Personal bookmarks are saved in the browser.
 - [ENROUTE diversion screening](docs/enroute.md)
 - [MAP airport ground map](docs/ground-map.md)
 
-For flight simulation only. Navigation packages, voice packs and flight manuals are not part of this archive. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [external API terms](docs/third-party-apis.md).
+For flight simulation only. Navigation packages, voice packs and flight manuals are not part of this archive. AkiEFB's original source code is licensed under the [MIT License](docs/LICENSE); third-party components and assets retain their own terms. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [external API terms](docs/third-party-apis.md).

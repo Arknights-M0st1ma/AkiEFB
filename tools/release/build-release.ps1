@@ -41,6 +41,7 @@ foreach ($file in 'aircraft-cabin.md', 'arrival.md', 'enroute.md', 'ground-map.m
     Copy-Item -LiteralPath (Join-Path $repo "docs/$file") -Destination $releaseDocs
 }
 
+Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $releaseDocs 'LICENSE') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'THIRD_PARTY_NOTICES.md') -Destination $releaseDocs
 Copy-Tree 'licenses' 'docs/licenses'
 Copy-Item -LiteralPath (Join-Path $repo 'runtime/NODE-LICENSE.txt') -Destination (Join-Path $stage 'docs/licenses/Node.js.txt') -Force
