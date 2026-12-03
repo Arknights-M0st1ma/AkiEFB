@@ -156,4 +156,4 @@ To build a full portable release archive locally (requires `runtime/node.exe`, p
 
 ---
 
-> **Disclaimer**: AkiEFB is developed strictly for desktop flight simulation. It is **not** certified or approved for real-world aviation, navigation, or flight operations. AkiEFB is an independent project and is not affiliated with or endorsed by any airline, simulator developer, or aviation data provider.
+> **Disclaimer**: AkiEFB is developed strictly for desktop flight simulation. This application is not intended or approved for real-world flight operations. It is not affiliated with, endorsed by, or sponsored by any airline, aircraft manufacturer, or commercial EFB provider.
