@@ -14,6 +14,17 @@ export function weightMargin(planned,actual,limit) {
   return Number.isFinite(weight) && Number.isFinite(limit) && limit>0?weight-limit:null;
 }
 export const marginAlert=margin=>Number.isFinite(margin) && (Math.abs(margin)<5000 || margin>0);
+export function flightPhase(p, live, latest, active) {
+  if (!p) return '—';
+  if (!active) return 'Planned';
+  if (latest?.replay) return 'Replay';
+  if (latest?.paused) return 'Paused';
+  if (live?.events?.in) return 'On Blocks';
+  if (live?.events?.on) return 'Taxi In';
+  if (live?.events?.off || (latest && !latest.onGround)) return 'Airborne';
+  if (live?.events?.out) return 'Taxi Out';
+  return 'Preflight';
+}
 export function renderLive(p,snapshot,fresh) {
   const live=p && snapshot?.live?.flightKey===liveFlightKey(p)?snapshot.live:null;
   const active=fresh && !!live;
@@ -64,7 +75,22 @@ export function renderLive(p,snapshot,fresh) {
   const preflight=active && snapshot.latest.onGround && !snapshot.latest.replay && !live.events.off;
   renderRefueling(preflight?fuelKg:null,ramp!=null && kgPerUnit!=null?ramp*kgPerUnit:null);
   const auto=document.querySelector('.auto-indicator');auto.dataset.live=String(active);auto.title=active?`Live · ${snapshot.transport}`:`${simulatorLabel(snapshot)} disconnected / stale`;
+  renderFlightStatus(p,snapshot,live,active,fresh);
   renderOtp(p,live);
+}
+function renderFlightStatus(p,snapshot,live,active,fresh) {
+  const simName=simulatorLabel(snapshot,true);
+  const conn=snapshot?.connection==='connected'?(fresh?'Live':'Stale'):snapshot?.connection==='connecting'?'Connecting':snapshot?.connection==='error'?'Error':'Offline';
+  text('flight-status-link',`${simName} · ${conn}`);
+  markXp('flight-status-link',active);
+  text('flight-status-phase',flightPhase(p,live,snapshot?.latest,active));
+  markXp('flight-status-phase',active);
+  const distNm=active && Number.isFinite(live.distanceNm)?Math.round(live.distanceNm):null;
+  text('flight-status-dist',distNm!=null?`${distNm.toLocaleString('en-US')} NM`:'—');
+  markXp('flight-status-dist',distNm!=null);
+  const gsKt=active && Number.isFinite(snapshot?.latest?.groundSpeedMps)?Math.round(snapshot.latest.groundSpeedMps*1.943844):null;
+  text('flight-status-gs',gsKt!=null?`${gsKt} kt`:'—');
+  markXp('flight-status-gs',gsKt!=null);
 }
 function renderRefueling(fuelKg,targetKg) {
   const bar=$('refuel-progress');

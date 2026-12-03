@@ -44,21 +44,21 @@
 <main id="workspace" class="dashboard">
   <div class="left-stack">
     <section class="panel fmc-panel"><button id="fmc-open" class="panel-heading" aria-label="Open  FMC &amp; ATS Plan"><h1>FMC &amp; ATS Plan</h1><span class="chevron">›</span></button><div id="fmc-grid" class="fmc-grid"></div></section>
-    <div class="document-counts"><span>SNN <b>—</b></span><button id="docs-open" type="button" aria-label="Open DOCS">DOCS <b id="docs-count">—</b></button></div>
+    <div class="document-counts"><span class="document-blank" aria-hidden="true"></span><button id="docs-open" type="button" aria-label="Open DOCS">DOCS <b id="docs-count">—</b></button></div>
     <section class="panel crew-panel"><button id="crew-open" class="panel-heading" aria-label="Edit crew names"><h2>Crew</h2><span class="chevron">›</span></button><div id="crew-rows"><div class="crew-row"><i></i><span>Aki Chen</span><small>CAPT</small></div><div class="crew-row"><i></i><span>Naruse Shiroha</span><small>FO</small></div><div class="crew-row"><i></i><span>Hitachi Mako</span><small>REL</small></div></div></section>
   </div>
   <section class="panel fuel-panel"><div class="panel-heading"><h2>Fuel &amp; Weight</h2><span class="auto-indicator" title="X-Plane disconnected"><i></i>Auto</span></div><div class="fuel-banner"><span>Final fuel <b id="final-fuel">—</b><span id="final-fuel-unit" class="banner-unit"></span></span><span>ALTN <b id="alternate">—</b> <svg class="fuel-banner-arrow" viewBox="0 0 60 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h22l38 50-38 50H0l38-50z"/></svg></span></div><table class="fuel-table"><colgroup><col class="fuel-label-col"><col class="fuel-ofp-col"><col class="fuel-actual-col"><col class="fuel-time-col"></colgroup><thead><tr><th></th><th>OFP</th><th>Actual</th><th>Time</th></tr></thead><tbody id="fuel-rows"></tbody></table><table class="weight-table"><colgroup><col class="fuel-label-col"><col class="fuel-ofp-col"><col class="fuel-actual-col"><col class="fuel-time-col"></colgroup><thead><tr><th></th><th>OFP</th><th>Actual</th><th id="weight-margin-heading" title="Weight − SimBrief maximum weight">Margin</th></tr></thead><tbody id="weight-rows"></tbody></table><div class="balance-summary"><div><span>LDM CG</span><b>—</b><b>—</b></div><div><span>RAMP</span><b>—</b><b>—</b></div></div><div class="fuel-footer" hidden><span>CRZ <b id="cruise">—</b></span><span>AIRAC <b id="airac">—</b></span><span id="unit-full">—</span></div><span id="unit-label" hidden></span></section>
   <div class="middle-stack">
     <section class="panel loadsheet-panel"><div class="panel-heading"><h2>Loadsheet</h2><span class="chevron">›</span></div><div class="load-meta"><span id="load-aircraft">—</span><span id="cost-index">—</span><span>OFP</span></div><table class="load-table"><thead><tr><th></th><th>Weight</th><th>Total</th><th>Latest</th></tr></thead><tbody id="load-rows"></tbody></table><div class="load-banner"><span>ZFW <b id="load-zfw">—</b><span id="load-zfw-unit" class="banner-unit"></span></span><span>OFP <b id="release">—</b></span></div><span id="passengers" hidden></span></section>
-    <section class="panel notoc-panel"><div class="panel-heading"><h2>NOTOC</h2><span class="chevron">›</span></div><svg class="notoc-watermark" viewBox="0 0 120 70" aria-hidden="true"><path d="M3 34h27L59 3h9L50 34h34l19-15h7L98 37l12 16h-7L84 42H50l18 25h-9L30 42H3l9-4Z"/></svg><div class="notoc-grid"><div><small>DG Types</small><b>—</b></div><div><small>Crew Actions</small><b>—</b></div><div><small>Check Notes</small><b>—</b></div></div></section>
-    <section class="panel airport-panel"><button id="airport-open" class="panel-heading" aria-label="Open  ARR"><h2>Airport</h2><span class="chevron">›</span></button><div class="destination-summary"><span id="airport-destination">—</span><div><small>EFOB</small><b id="airport-efob">—</b></div></div><table class="airport-table"><colgroup><col style="width:29%"><col style="width:23%"><col style="width:18%"><col style="width:13%"><col style="width:17%"></colgroup><thead><tr><th>ALTN</th><th>EFOB</th><th>RWY</th><th>Time</th><th>ETA</th></tr></thead><tbody id="airport-rows"></tbody></table><div class="airport-bottom"><span>Critical Points</span><span>Margin</span></div><p id="route-text" hidden></p></section>
+    <section class="panel flight-status-panel"><div class="panel-heading"><h2>Flight Status</h2><small id="flight-status-link" class="flight-status-link">—</small></div><div class="flight-status-grid"><div><small>Phase</small><b id="flight-status-phase">—</b></div><div><small>Dest Dist</small><b id="flight-status-dist">—</b></div><div><small>Ground Spd</small><b id="flight-status-gs">—</b></div></div></section>
+    <section class="panel airport-panel"><button id="airport-open" class="panel-heading" aria-label="Open  ARR"><h2>Airport</h2><span class="chevron">›</span></button><div class="destination-summary"><span id="airport-destination">—</span><div><small>EFOB</small><b id="airport-efob">—</b></div></div><table class="airport-table"><colgroup><col style="width:29%"><col style="width:23%"><col style="width:18%"><col style="width:13%"><col style="width:17%"></colgroup><thead><tr><th>ALTN</th><th>EFOB</th><th>RWY</th><th>Time</th><th>ETA</th></tr></thead><tbody id="airport-rows"></tbody></table><p id="route-text" hidden></p></section>
   </div>
   <div class="right-stack">
     <section class="panel refuel-panel">
       <div class="panel-heading"><h2>Refueling</h2><svg class="fuel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9v13H4zM5 3h7v5H5zM13 9h3l3 3v6h2V9l-4-4M2 20h13"/></svg></div>
       <div id="refuel-progress" class="refuel-progress" data-state="unavailable" role="progressbar" aria-label="Refueling" aria-valuetext="Unavailable"><span id="refuel-label">—</span></div>
     </section>
-    <section class="panel aircraft-panel"><button id="aircraft-open" class="panel-heading" aria-label="Open Cabin PA"><h2>Aircraft</h2><span class="chevron">›</span></button><div class="aircraft-times"><div><small>ETD</small><b id="aircraft-etd">—</b></div><div><small>ETA</small><b id="aircraft-eta">—</b></div><div><small>Delay</small><b id="aircraft-delay">—</b></div></div><div class="aircraft-fuel"><div class="actual-fuel-field"><small>Actual fuel</small><b id="actual-fuel">—</b></div><div><small>Estimated uplift</small><b id="estimated-uplift">—</b></div></div><small class="sub-label">MDD</small><div class="maintenance-empty">—</div><small class="sub-label">Defects / ADD</small><div class="maintenance-empty">—</div></section>
+    <section class="panel aircraft-panel"><button id="aircraft-open" class="panel-heading" aria-label="Open Cabin PA"><h2>Aircraft</h2><span class="chevron">›</span></button><div class="aircraft-times"><div><small>ETD</small><b id="aircraft-etd">—</b></div><div><small>ETA</small><b id="aircraft-eta">—</b></div><div><small>Delay</small><b id="aircraft-delay">—</b></div></div><div class="aircraft-fuel"><div class="actual-fuel-field"><small>Actual fuel</small><b id="actual-fuel">—</b></div><div><small>Estimated uplift</small><b id="estimated-uplift">—</b></div></div></section>
     <section class="panel efficiency-panel"><div class="panel-heading"><h2>Efficiency</h2></div><small id="efficiency-state" class="efficiency-subtitle">XP · Offline</small><div class="gauge-row"><div><small>Taxi extra</small><b id="taxi-extra">—</b><small>MIN</small></div><div><small>Fuel Δ</small><b id="fuel-delta">—</b><small>KG</small></div><div><small>ASMA extra</small><b id="asma-extra">—</b><small>MIN</small></div></div></section>
     <section class="panel otp-panel">
       <button id="otp-open" class="panel-heading" aria-label="Open  OTP"><h2 id="otp-heading">OTP</h2><span class="chevron">›</span></button>
@@ -196,14 +196,6 @@
       <div class="dep-airport-meta"><span id="dep-zone">—</span><span>Curfew <b>—</b></span></div>
       <button id="dep-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
     </section>
-    <section class="panel dep-clipboard">
-      <h2>Clipboard</h2>
-      <dl>
-        <div><dt>Company NOTAMs</dt><dd>—</dd></div>
-        <div><dt>Port page</dt><dd>—</dd></div>
-        <div><dt>Crew feedback</dt><dd>—</dd></div>
-      </dl>
-    </section>
     <form class="panel dep-clearance" id="dep-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Clearance</h2><small id="dep-save-state" class="dep-source" role="status">Manual entry</small></div>
       <dl class="dep-clearance-grid">
@@ -269,14 +261,6 @@
         <div><dt>On block</dt><dd id="arr-onblock">—</dd></div>
       </dl>
       <button id="arr-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
-    </section>
-    <section class="panel dep-clipboard">
-      <h2>Clipboard</h2>
-      <dl>
-        <div><dt>Company NOTAMs</dt><dd>—</dd></div>
-        <div><dt>Port page</dt><dd>—</dd></div>
-        <div><dt>Crew feedback</dt><dd>—</dd></div>
-      </dl>
     </section>
     <form class="panel dep-clearance arr-clearance" id="arr-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Arrival</h2><small id="arr-save-state" class="dep-source" role="status">Manual entry</small></div>

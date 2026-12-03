@@ -23,6 +23,13 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.7.7", "3 Dec 2026", new string[]
+            {
+                "Replace DASH placeholders with a live Flight Status card",
+                "Add Munich Airport (EDDM) offline OpenStreetMap ground layout",
+                "Add first-launch User Agreement dialog to the Windows launcher",
+                "Adopt MIT License for AkiEFB source code and portable builds",
+            }),
             new ReleaseNote("0.7.6", "3 Dec 2026", new string[]
             {
                 "Public update checks work without a GitHub token",
@@ -47,14 +54,6 @@ namespace AkiEFB
             {
                 "Lufthansa voice pack with boarding and de-boarding music",
                 "JAL Domestic is now JAL Domestic · Inbound HND",
-            }),
-            new ReleaseNote("0.7.2", "2 Dec 2026", new string[]
-            {
-                "Cabin PA follows the EFB theme and groups announcement keys",
-                "Landing lights cue takeoff calls after the safety demo",
-                "JAL Domestic adds a Haneda departure voice pack",
-                "OPS charts and WX text use readable theme colors",
-                "Voice packs shows airline marks and OFP loading stays visible",
             }),
         };
     }

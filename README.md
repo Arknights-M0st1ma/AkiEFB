@@ -30,21 +30,21 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
       <p align="center"><strong>WX</strong> — Route basemap, Open-Meteo GFS layers, SIGMETs, METAR &amp; TAF</p>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/map-airport.png" alt="AkiEFB MAP offline OpenStreetMap airport layout for KJFK" />
-      <p align="center"><strong>MAP</strong> — Offline airport ground layouts with runways, taxiways &amp; stands</p>
+      <img src="docs/screenshots/map-airport.png" alt="AkiEFB MAP offline OpenStreetMap airport layout for Munich (EDDM)" />
+      <p align="center"><strong>MAP</strong> — Offline airport ground layouts with runways, taxiways &amp; stands (EDDM)</p>
     </td>
   </tr>
   <tr>
     <td colspan="2">
-      <img src="docs/screenshots/arr.png" alt="AkiEFB ARR arrival briefing with runway wind components, approaches, weather, and diversion table" />
-      <p align="center"><strong>ARR</strong> — Arrival clearances, runway wind components, approach details &amp; diversion fuel screening</p>
+      <img src="docs/screenshots/dash-night.png" alt="AkiEFB DASH in airline night mode showing Flight Status, fuel, loadsheet, and OTP" />
+      <p align="center"><strong>Night Theme</strong> — Airline-aware day, night, and original cockpit palettes</p>
     </td>
   </tr>
 </table>
 
 ## Key Features
 
-- **DASH** — Four-column operational overview combining aircraft & route summary, live-linked DEP/ARR clearances, fuel & weight margins, loadsheet, OTP (planned vs. actual UTC/local times), refueling, efficiency readout, editable crew card, and persistent notepad.
+- **DASH** — Four-column operational overview combining aircraft & route summary, live-linked DEP/ARR clearances, fuel & weight margins, loadsheet, live Flight Status (phase, destination distance, ground speed), OTP (planned vs. actual UTC/local times), refueling, efficiency readout, editable crew card, and persistent notepad.
 - **DEP & ARR** — Runway-filtered SIDs, STARs, coded transitions, approaches, ILS details, wind components, NOAA AWC METAR/TAF, VATSIM simulation ATIS, ATC flight plan, and diversion fuel calculations.
 - **LOG** — Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates.
 - **WX** — Airport weather, ETA-linked TAF periods, international SIGMETs, and an offline route basemap with Open-Meteo GFS cloud, precipitation, and 10 m wind overlays.
@@ -76,7 +76,7 @@ The Windows portable archive bundles the launcher, Node.js runtime, MSFS SimConn
 
 1. Download `AkiEFB-<version>-win64.zip` from [**GitHub Releases**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest).
 2. Extract the entire archive to a writable folder (keep all folders together).
-3. Double-click **`AkiEFBBridge.exe`**.
+3. Double-click **`AkiEFBBridge.exe`** and review and accept the first-launch User Agreement.
 4. Open **Settings → Accounts** in the launcher and enter your **SimBrief Pilot ID**.
 5. Under **Simulator**, select **X-Plane** or **MSFS 2024**.
 6. Connect your iPad to the same Wi-Fi network and scan the pairing QR code (or open the LAN URL shown in the launcher). On the PC, open `http://localhost:4173`.

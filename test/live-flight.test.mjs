@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveFlight, FlightClock } from '../src/live-flight.mjs';
-import { delayText, weightMargin, marginAlert } from '../public/live-ui.js';
+import { delayText, flightPhase, weightMargin, marginAlert } from '../public/live-ui.js';
 import { zoneOffset } from '../public/local-time.js';
 const plan=()=>({flight:{airline:{callsign:'TEST'},originLatitude:0,originLongitude:0,destinationLatitude:0,destinationLongitude:10},planned:{times:{offBlockUnix:1000,estimatedOffBlockUnix:1100,onBlockUnix:2500,estimatedOnBlockUnix:2300,enrouteSeconds:1000,taxiInSeconds:100},fuel:{ramp:5000},weightUnit:'kg'}});
 const sample=(t,extra={})=>({simTimeSec:t,zuluTimeSec:t,latitude:0,longitude:0,onGround:true,groundSpeedMps:0,parkingBrake:1,fuelKg:5000,totalMassKg:15000,paused:false,replay:false,...extra});
@@ -173,4 +173,17 @@ test('margin close to the limit turns red in the displayed thousands unit',()=>{
   assert.equal(marginAlert(-10000),false);
   assert.equal(marginAlert(6000),true);
   assert.equal(marginAlert(null),false);
+});
+
+test('flightPhase maps OFP and live OOOI state for the DASH Flight Status card',()=>{
+  const p=plan();
+  assert.equal(flightPhase(null,null,null,false),'—');
+  assert.equal(flightPhase(p,null,null,false),'Planned');
+  assert.equal(flightPhase(p,{events:{}},{onGround:true},true),'Preflight');
+  assert.equal(flightPhase(p,{events:{out:{unix:1}}},{onGround:true},true),'Taxi Out');
+  assert.equal(flightPhase(p,{events:{out:{unix:1},off:{unix:2}}},{onGround:false},true),'Airborne');
+  assert.equal(flightPhase(p,{events:{out:{unix:1},off:{unix:2},on:{unix:3}}},{onGround:true},true),'Taxi In');
+  assert.equal(flightPhase(p,{events:{out:{unix:1},off:{unix:2},on:{unix:3},in:{unix:4}}},{onGround:true},true),'On Blocks');
+  assert.equal(flightPhase(p,{events:{}},{onGround:false,paused:true},true),'Paused');
+  assert.equal(flightPhase(p,{events:{}},{onGround:false,replay:true},true),'Replay');
 });

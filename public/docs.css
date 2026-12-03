@@ -13,7 +13,6 @@
 
 .document-counts #docs-open:hover { background: #3a3a3a; }
 .document-counts #docs-open b { background: var(--yellow); }
-.document-counts > span:first-child b { background: #eaeaea; }
 
 .docs-view {
   position: relative;

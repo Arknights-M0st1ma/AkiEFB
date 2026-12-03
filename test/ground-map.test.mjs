@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { readGroundNavdata } from '../src/navdata.mjs';
-import { createGroundMap, layoutStands, simplifyLayout } from '../src/ground-map.mjs';
+import { createGroundMap, layoutStands, readProjectLayout, simplifyLayout } from '../src/ground-map.mjs';
 import { NavigraphError } from '../src/navigraph.mjs';
 import {
   createFrame, findStand, fitView, metersPerPixel, placeLabels, runwayOutline, taxiwayName, alongLine,
@@ -182,4 +182,15 @@ test('labels skip overlaps and repeat the same taxiway only with spacing', () =>
   const frame = createFrame(22.3, 113.91);
   const view = fitView(frame, { minX: -1000, minY: -500, maxX: 1000, maxY: 500 }, 600, 400);
   assert.ok(view.zoom > 17 && view.zoom < 18.5);
+});
+
+test('bundled EDDM OpenStreetMap airport layout loads with terminals, aprons, taxiways and stands', async () => {
+  const eddm = await readProjectLayout('EDDM');
+  assert.equal(eddm?.source, 'osm');
+  assert.ok(eddm.osmTimestamp);
+  assert.ok(eddm.layout.apronelement?.length > 0);
+  assert.ok(eddm.layout.taxiwayguidanceline?.length > 0);
+  assert.ok(eddm.layout.verticalpolygonalstructure?.some(item => item.p?.plysttyp === 1));
+  assert.ok(eddm.layout.parkingstandlocation?.length > 0);
+  assert.equal(eddm.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'EDDM');
 });

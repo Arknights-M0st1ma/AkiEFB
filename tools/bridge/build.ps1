@@ -17,7 +17,7 @@ $staged = Join-Path $outDir 'AkiEFBBridge.exe'
     "/out:$staged" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Security.dll /r:System.Web.Extensions.dll `
     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
-    (Join-Path $here 'AkiEFBBridge.cs') (Join-Path $here 'GitHubLogin.cs') (Join-Path $here 'Navdata.cs') (Join-Path $here 'Updates.cs') (Join-Path $here 'QrCode.cs') (Join-Path $here 'Changelog.cs')
+    (Join-Path $here 'AkiEFBBridge.cs') (Join-Path $here 'GitHubLogin.cs') (Join-Path $here 'Navdata.cs') (Join-Path $here 'Updates.cs') (Join-Path $here 'UserAgreement.cs') (Join-Path $here 'QrCode.cs') (Join-Path $here 'Changelog.cs')
 
 if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
 

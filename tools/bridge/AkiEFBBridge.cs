@@ -601,10 +601,16 @@ namespace AkiEFB.Bridge
 
         bool ReadNightPreference()
         {
+            return ReadNightPreference(_root);
+        }
+
+        internal static bool ReadNightPreference(string root)
+        {
             try
             {
-                if (!File.Exists(_prefPath)) return false;
-                return File.ReadAllText(_prefPath).Trim().Equals("night", StringComparison.OrdinalIgnoreCase);
+                string prefPath = Path.Combine(root, ".local", "bridge-prefs.txt");
+                if (!File.Exists(prefPath)) return false;
+                return File.ReadAllText(prefPath).Trim().Equals("night", StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception) { return false; }
         }
@@ -3040,6 +3046,8 @@ namespace AkiEFB.Bridge
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                string root = BridgeForm.FindRoot();
+                if (!UserAgreement.EnsureAccepted(root, BridgeForm.ReadNightPreference(root))) return;
                 using (var bridge = new BridgeForm()) Application.Run(bridge);
             }
         }

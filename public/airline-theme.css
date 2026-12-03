@@ -129,17 +129,16 @@
 [data-airline-theme] #refresh { color: var(--brand-accent); }
 
 [data-airline-theme] .dashboard .panel { box-shadow: inset 0 0 0 1px var(--brand-border); }
-[data-airline-theme] .dashboard .notoc-watermark { stroke: var(--brand-border); }
-[data-airline-theme] .dashboard :is(.chevron, .aircraft-times b, .aircraft-fuel b, .actual-fuel-field b, .otp-table td, .airport-table td:first-child) {
+[data-airline-theme] .dashboard :is(.chevron, .aircraft-times b, .aircraft-fuel b, .actual-fuel-field b, .flight-status-grid b, .otp-table td, .airport-table td:first-child) {
   color: var(--brand-text);
 }
-[data-airline-theme] .dashboard :is(.airport-table td, .fuel-table td:first-child, .fuel-table td:nth-child(n+3), .weight-table td:first-child, .weight-table td:nth-child(n+3), .load-table td:last-child, .load-meta, .airport-bottom, .aircraft-fuel small, .maintenance-empty, .otp-table tbody th, .otp-table thead th, .otp-zones, .balance-summary span) {
+[data-airline-theme] .dashboard :is(.airport-table td, .fuel-table td:first-child, .fuel-table td:nth-child(n+3), .weight-table td:first-child, .weight-table td:nth-child(n+3), .load-table td:last-child, .load-meta, .aircraft-fuel small, .flight-status-link, .flight-status-grid small, .otp-table tbody th, .otp-table thead th, .otp-zones, .balance-summary span) {
   color: var(--brand-muted);
 }
 [data-airline-theme] .dashboard :is(.fuel-table tbody tr, .fuel-table td, .weight-table td, .load-table td, .airport-table td, .otp-table td, .otp-table th, .balance-summary > div) {
   border-color: var(--brand-border);
 }
-[data-airline-theme] .dashboard :is(.actual-fuel-field, .actual-weight-empty, .maintenance-empty, .balance-summary, .document-counts > span, #docs-open) {
+[data-airline-theme] .dashboard :is(.actual-fuel-field, .actual-weight-empty, .balance-summary, #docs-open) {
   background: var(--brand-raised);
 }
 [data-airline-theme] .dashboard :is(.fuel-banner, .load-banner) {
@@ -275,7 +274,6 @@
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
-[data-airline-theme] .dep-clipboard { background: var(--brand-raised); color: var(--brand-accent); }
 
 /* Selected and pressed controls carry the airline accent in every page. */
 [data-airline-theme] :is(.dep-runway[aria-pressed="true"], .arr-approach[aria-pressed="true"],
