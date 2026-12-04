@@ -302,6 +302,32 @@ function boundaryRing(bytes) {
   return points;
 }
 
+function tableColumns(db, table) {
+  try {
+    return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(col => col.name));
+  } catch {
+    return new Set();
+  }
+}
+
+function vorKind(row) {
+  const t = String(row.type ?? '').toUpperCase();
+  if (t === 'TC') return 'tacan';
+  if (t.startsWith('VT')) return 'vortac';
+  if (Number.isFinite(row.dme_lonx) || (typeof row.channel === 'string' && row.channel.trim())) return 'vordme';
+  return 'vor';
+}
+
+function formatVorFreq(freq) {
+  return Number.isFinite(freq) && freq > 0 ? (freq / 1000).toFixed(2) : null;
+}
+
+function formatNdbFreq(freq) {
+  if (!Number.isFinite(freq) || freq <= 0) return null;
+  const khz = freq / 100;
+  return Number.isInteger(khz) ? String(khz) : khz.toFixed(1);
+}
+
 export function readChartNavdata({ west, east, south, north, layers }, path) {
   const empty = { airac: null, layers: {}, incomplete: [] };
   return withNavdata(path, empty, (db, airac) => {
@@ -340,21 +366,82 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
           return ring ? [[row.name, row.type, ring]] : [];
         });
       } else if (layer === 'airports') {
+        const cols = tableColumns(db, 'airport');
+        const rich = cols.has('longest_runway_heading') && cols.has('num_runway_end_ils');
+        const extra = rich
+          ? ', longest_runway_length, longest_runway_heading, num_runway_end_ils, is_military, altitude'
+          : '';
         rows = db.prepare(`
-          SELECT COALESCE(NULLIF(icao, ''), ident) AS ident, lonx, laty FROM airport
+          SELECT COALESCE(NULLIF(icao, ''), ident) AS ident, lonx, laty${extra} FROM airport
           WHERE ${points.where} AND coalesce(is_closed, 0) = 0 AND (icao <> '' OR ident <> '')
           ORDER BY longest_runway_length DESC, ident LIMIT ?
         `).all(...points.args, limit + 1);
-        result.layers.airports = rows.slice(0, limit).map(row => [row.ident, [row.lonx, row.laty]]);
+        result.layers.airports = rows.slice(0, limit).map(row => rich ? [
+          row.ident,
+          [row.lonx, row.laty],
+          {
+            rwyLenFt: Number.isFinite(row.longest_runway_length) ? Math.round(row.longest_runway_length) : null,
+            rwyHdg: Number.isFinite(row.longest_runway_heading) ? Math.round(row.longest_runway_heading) : null,
+            ils: Number(row.num_runway_end_ils) > 0,
+            mil: Number(row.is_military) === 1,
+            elevFt: Number.isFinite(row.altitude) ? Math.round(row.altitude) : null,
+          },
+        ] : [row.ident, [row.lonx, row.laty]]);
       } else {
         const table = layer === 'fixes' ? 'waypoint' : layer;
-        const filter = layer === 'fixes' ? 'AND airport_id IS NULL AND coalesce(artificial, 0) = 0'
-          : layer === 'vor' ? 'AND coalesce(dme_only, 0) = 0' : '';
-        rows = db.prepare(`
-          SELECT ident, lonx, laty FROM ${table}
-          WHERE ${points.where} AND ident <> '' ${filter} LIMIT ?
-        `).all(...points.args, limit + 1);
-        result.layers[layer] = rows.slice(0, limit).map(row => [row.ident, [row.lonx, row.laty]]);
+        const cols = tableColumns(db, table);
+        const filter = layer === 'fixes'
+          ? `${cols.has('airport_id') ? 'AND airport_id IS NULL ' : ''}${cols.has('artificial') ? 'AND coalesce(artificial, 0) = 0' : ''}`.trim()
+          : layer === 'vor' && cols.has('dme_only') ? 'AND coalesce(dme_only, 0) = 0' : '';
+        if (layer === 'vor' && cols.has('type') && cols.has('frequency')) {
+          const hasDme = cols.has('dme_lonx');
+          const hasCh = cols.has('channel');
+          rows = db.prepare(`
+            SELECT ident, lonx, laty, type, frequency${hasCh ? ', channel' : ''}${hasDme ? ', dme_lonx' : ''} FROM vor
+            WHERE ${points.where} AND ident <> '' ${filter} LIMIT ?
+          `).all(...points.args, limit + 1);
+          result.layers.vor = rows.slice(0, limit).map(row => [
+            row.ident,
+            [row.lonx, row.laty],
+            {
+              kind: vorKind(row),
+              freq: formatVorFreq(row.frequency),
+              ch: hasCh && typeof row.channel === 'string' && row.channel.trim() ? row.channel.trim() : null,
+            },
+          ]);
+        } else if (layer === 'ndb' && cols.has('frequency')) {
+          rows = db.prepare(`
+            SELECT ident, lonx, laty, frequency FROM ndb
+            WHERE ${points.where} AND ident <> '' LIMIT ?
+          `).all(...points.args, limit + 1);
+          result.layers.ndb = rows.slice(0, limit).map(row => [
+            row.ident,
+            [row.lonx, row.laty],
+            { freq: formatNdbFreq(row.frequency) },
+          ]);
+        } else if (layer === 'fixes' && cols.has('arinc_type')) {
+          const hasJet = cols.has('num_jet_airway');
+          const hasVic = cols.has('num_victor_airway');
+          rows = db.prepare(`
+            SELECT ident, lonx, laty, arinc_type${hasJet ? ', num_jet_airway' : ''}${hasVic ? ', num_victor_airway' : ''} FROM waypoint
+            WHERE ${points.where} AND ident <> '' ${filter}
+            ${hasJet ? 'ORDER BY (num_jet_airway > 0) DESC, num_jet_airway DESC, ident' : ''} LIMIT ?
+          `).all(...points.args, limit + 1);
+          result.layers.fixes = rows.slice(0, limit).map(row => [
+            row.ident,
+            [row.lonx, row.laty],
+            {
+              rnav: !String(row.arinc_type ?? '').startsWith('V'),
+              high: hasJet ? Number(row.num_jet_airway) > 0 : false,
+            },
+          ]);
+        } else {
+          rows = db.prepare(`
+            SELECT ident, lonx, laty FROM ${table}
+            WHERE ${points.where} AND ident <> '' ${filter} LIMIT ?
+          `).all(...points.args, limit + 1);
+          result.layers[layer] = rows.slice(0, limit).map(row => [row.ident, [row.lonx, row.laty]]);
+        }
       }
       if (rows.length > limit) result.incomplete.push(layer);
     }
@@ -408,13 +495,15 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
     `).all(airport.airport_id);
     const departures = side === 'departure';
     const isProcedure = row => row.type === 'GPS' && ['D', 'A'].includes(row.suffix);
-    const legFields = 'type, fix_ident, fix_lonx, fix_laty, alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit';
+    const appLegCols = tableColumns(db, 'approach_leg');
+    const transLegCols = tableColumns(db, 'transition_leg');
+    const baseLegFields = 'type, fix_ident, fix_lonx, fix_laty, alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit';
     const mainLegs = db.prepare(`
-      SELECT ${legFields} FROM approach_leg
+      SELECT ${baseLegFields}${appLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM approach_leg
       WHERE approach_id = ? AND COALESCE(is_missed, 0) = 0 ORDER BY approach_leg_id
     `);
     const transLegs = db.prepare(`
-      SELECT ${legFields} FROM transition_leg
+      SELECT ${baseLegFields}${transLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM transition_leg
       WHERE transition_id = ? ORDER BY transition_leg_id
     `);
     const findTransition = db.prepare(`
@@ -426,10 +515,33 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
         kind, label,
         legs: legs.map(row => ({
           ident: row.fix_ident, at: chartPoint(row.fix_lonx, row.fix_laty), connect: STRAIGHT_LEGS.has(row.type),
+          flyover: Boolean(row.is_flyover),
           altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
           speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
         })),
       };
+    }
+
+    // Attach ILS localizer feather geometry for the arrival runway when available.
+    if (!departures && runway && tableColumns(db, 'ils').has('end1_lonx')) {
+      const ilsRows = db.prepare(`
+        SELECT ident, frequency, loc_heading, loc_runway_name, lonx, laty,
+          end1_lonx, end1_laty, end_mid_lonx, end_mid_laty, end2_lonx, end2_laty
+        FROM ils WHERE loc_airport_ident = ? AND loc_runway_name IS NOT NULL
+      `).all(airport.ident);
+      const match = ilsRows.find(r => runwayName(r.loc_runway_name) === runway);
+      const origin = match && chartPoint(match.lonx, match.laty);
+      const end1 = match && chartPoint(match.end1_lonx, match.end1_laty);
+      const endMid = match && chartPoint(match.end_mid_lonx, match.end_mid_laty);
+      const end2 = match && chartPoint(match.end2_lonx, match.end2_laty);
+      if (origin && end1 && endMid && end2) {
+        result.ils = {
+          ident: match.ident || '',
+          freqMHz: formatVorFreq(match.frequency),
+          locHeading: Number.isFinite(match.loc_heading) ? Math.round(match.loc_heading) : null,
+          origin, end1, endMid, end2,
+        };
+      }
     }
     function addPath(section) {
       if (section.legs.some(leg => leg.at)) result.paths.push(section);

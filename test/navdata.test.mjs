@@ -173,3 +173,83 @@ test('reads Little Navmap runways and filters SIDs by runway applicability', t =
   update.close();
   assert.equal(readAirportNavdata('VHHH', path).airac, '2612');
 });
+
+test('chart enriches navaids, airports, fixes, flyover flags, and ILS localizer feathers', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-chart-rich-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, 'navdata.sqlite');
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      CREATE TABLE metadata (airac_cycle, data_source);
+      INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+      CREATE TABLE airport (airport_id, icao, ident, lonx, laty, is_closed, longest_runway_length,
+        longest_runway_heading, num_runway_end_ils, is_military, altitude, transition_altitude, transition_level, mag_var);
+      INSERT INTO airport VALUES
+        (1, 'VHHH', 'VHHH', 113.915, 22.309, 0, 12467, 73.4, 6, 0, 28, 9000, 110, -3);
+      CREATE TABLE vor (ident, type, frequency, channel, dme_lonx, lonx, laty);
+      INSERT INTO vor VALUES
+        ('SMT', 'H', 114800, '95X', 114.1, 114.1, 22.35),
+        ('CH', 'L', 112300, NULL, NULL, 114.03, 22.22),
+        ('TKN', 'VT', 116400, '111X', 114.2, 114.2, 22.4),
+        ('MIL', 'TC', NULL, '42X', 114.3, 114.3, 22.5);
+      CREATE TABLE ndb (ident, frequency, lonx, laty);
+      INSERT INTO ndb VALUES ('SL', 23600, 113.9, 22.25);
+      CREATE TABLE waypoint (ident, lonx, laty, arinc_type, num_jet_airway, num_victor_airway);
+      INSERT INTO waypoint VALUES
+        ('BEKOL', 114.1, 22.5, 'W', 2, 0),
+        ('VHFPT', 114.2, 22.6, 'V', 0, 1);
+      CREATE TABLE runway_end (runway_end_id, name, heading);
+      INSERT INTO runway_end VALUES (1, '07L', 73), (2, '25R', 253);
+      CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, primary_lonx, primary_laty, secondary_lonx, secondary_laty);
+      INSERT INTO runway VALUES (1, 1, 2, 113.89, 22.31, 113.93, 22.32);
+      CREATE TABLE approach (approach_id, airport_id, runway_end_id, type, suffix, fix_ident, arinc_name, runway_name);
+      INSERT INTO approach VALUES (1, 1, 1, 'ILS', '', 'FAF', 'I07L', '07L');
+      CREATE TABLE approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+      INSERT INTO approach_leg VALUES
+        (1, 1, 0, 'IF', 'LIMES', 113.7, 22.1, '+', 4000, 0, NULL, 200, 1),
+        (2, 1, 0, 'TF', 'FAF', 113.8, 22.25, '@', 2000, 0, NULL, NULL, 0);
+      CREATE TABLE transition (transition_id, approach_id, fix_ident);
+      CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+      CREATE TABLE ils (loc_airport_ident, loc_runway_name, ident, frequency, loc_heading,
+        lonx, laty, end1_lonx, end1_laty, end_mid_lonx, end_mid_laty, end2_lonx, end2_laty);
+      INSERT INTO ils VALUES
+        ('VHHH', '07L', 'ITF', 111100, 73.2, 113.93, 22.32, 113.74, 22.26, 113.75, 22.28, 113.76, 22.30);
+    `);
+  } finally {
+    db.close();
+  }
+
+  const query = chartQuery(new URLSearchParams({
+    west: '113', east: '115', south: '21.5', north: '23', layers: 'airports,vor,ndb,fixes',
+  }));
+  const chart = readChartNavdata(query, path);
+  assert.equal(chart.status, 'ready');
+  assert.deepEqual(chart.layers.airports, [
+    ['VHHH', [113.915, 22.309], { rwyLenFt: 12467, rwyHdg: 73, ils: true, mil: false, elevFt: 28 }],
+  ]);
+  const vors = Object.fromEntries(chart.layers.vor.map(([id, , meta]) => [id, meta]));
+  assert.deepEqual(vors.SMT, { kind: 'vordme', freq: '114.80', ch: '95X' });
+  assert.deepEqual(vors.CH, { kind: 'vor', freq: '112.30', ch: null });
+  assert.deepEqual(vors.TKN, { kind: 'vortac', freq: '116.40', ch: '111X' });
+  assert.deepEqual(vors.MIL, { kind: 'tacan', freq: null, ch: '42X' });
+  assert.deepEqual(chart.layers.ndb, [['SL', [113.9, 22.25], { freq: '236' }]]);
+  const fixes = Object.fromEntries(chart.layers.fixes.map(([id, , meta]) => [id, meta]));
+  assert.deepEqual(fixes.BEKOL, { rnav: true, high: true });
+  assert.deepEqual(fixes.VHFPT, { rnav: false, high: false });
+
+  const proc = readChartProcedures({ icao: 'VHHH', side: 'arrival', runway: '07L', approach: 'ILS 07L' }, path);
+  assert.equal(proc.paths[0].legs[0].flyover, true);
+  assert.equal(proc.paths[0].legs[1].flyover, false);
+  assert.deepEqual(proc.ils, {
+    ident: 'ITF',
+    freqMHz: '111.10',
+    locHeading: 73,
+    origin: [113.93, 22.32],
+    end1: [113.74, 22.26],
+    endMid: [113.75, 22.28],
+    end2: [113.76, 22.3],
+  });
+});

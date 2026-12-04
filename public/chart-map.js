@@ -1,12 +1,23 @@
 import { TILE, project, unproject, wrapNear } from '/map-projection.js';
 import { bindMapGestures } from '/map-gestures.js';
-import { placeLabels } from '/ground-model.js';
 import { createChartBasemap } from '/chart-basemap.js';
+import { routeProgress } from '/route-progress.js';
+import {
+  chartLod,
+  drawIcaoAirport,
+  drawIcaoNdb,
+  drawIcaoVor,
+  drawIcaoWaypoint,
+  drawTocTodMarker,
+  placeChartLabels,
+  rangeRingRadii,
+} from '/chart-symbology.js';
 
 const WORLD = { lat: 29, lon: 120, zoom: 3 };
 const MIN_ZOOM = 1, MAX_ZOOM = 12;
 const finite = Number.isFinite;
-const chartFont = 'Bahnschrift, "EFB Sans", sans-serif';
+const chartFont = '"Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "EFB Sans", sans-serif';
+const monoFont = '"EFB Mono", "Bahnschrift", ui-monospace, monospace';
 const clampZoom = zoom => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 const airspaceDashes = { fir: [10, 5], acc: [5, 4], tma: [], ctr: [2, 3] };
 const procedureContinuations = new Set(['sid:transition', 'transition:star', 'approach-transition:approach']);
@@ -31,14 +42,22 @@ export function procedureLimits(leg) {
   return lines;
 }
 
+function tocTodKind(ident) {
+  const s = String(ident ?? '').trim().toUpperCase();
+  if (s === 'TOC' || s === 'T/C') return 'TOC';
+  if (s === 'TOD' || s === 'T/D') return 'TOD';
+  return null;
+}
+
 export function createChartMap({ box, base, canvas, panel, scale, onView, onFollow }) {
   const ctx = canvas.getContext('2d');
   const drawBase = createChartBasemap(base);
-  let view = { ...WORLD }, route = [], terminals = {}, selected = null, layers = {}, enabled = new Set();
-  let width = 0, height = 0, center, labelCandidates;
+  let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, layers = {}, enabled = new Set();
+  let preset = 'high';
+  let width = 0, height = 0, center, labelCandidates, routeCorridor;
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
-  let trackSegments = [], showTrack = true;
+  let trackSegments = [], showTrack = true, showRings = true;
 
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
@@ -55,7 +74,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     }
   }
   function addLabel(kind, text, [x, y], color, priority, spacing = 0, options) {
-    if (text && (options?.anchors || (x > 10 && x < width - 10 && y > 8 && y < height - 8))) {
+    if (text && (options?.anchors || options?.pointAnchor || (x > 10 && x < width - 10 && y > 8 && y < height - 8))) {
       labelCandidates.push({ kind, text, x, y, color, priority, spacing, ...options });
     }
   }
@@ -88,29 +107,33 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.lineWidth = 0.65;
     ctx.stroke(gridPath);
   }
-  function drawAirspace(kind, color) {
+  function drawAirspace(kind, color, lod) {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = kind === 'fir' || kind === 'acc' ? 1.6 : 1.15;
+    ctx.lineWidth = kind === 'fir' || kind === 'acc' ? 1.45 : 1.1;
     ctx.setLineDash(airspaceDashes[kind]);
     for (const [name, , points] of layers[kind] ?? []) {
       const at = sequence(points);
       const outline = new Path2D();
       addLine(outline, at);
       outline.closePath();
-      if (kind === 'tma' || kind === 'ctr') {
-        ctx.globalAlpha = .055;
+      if ((kind === 'tma' || kind === 'ctr') && lod.showAirspaceFill) {
+        ctx.globalAlpha = .05;
         ctx.fill(outline, 'evenodd');
       }
-      ctx.globalAlpha = .85;
+      ctx.globalAlpha = kind === 'fir' ? .75 : .82;
       ctx.stroke(outline);
-      const anchor = at.find(([x, y]) => x > 25 && x < width - 25 && y > 50 && y < height - 10);
-      if (anchor) addLabel(kind, name, [anchor[0], anchor[1] - 8], color, 2, 180);
+      if (lod.showAirspaceLabels) {
+        const anchor = at.find(([x, y]) => x > 28 && x < width - 28 && y > 54 && y < height - 14);
+        if (anchor) addLabel(kind, name, [anchor[0], anchor[1] - 8], color, 2.8, 190);
+      }
     }
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
   }
-  function drawAirways(kind, color, seen) {
+  function drawAirways(kind, color, seen, lod) {
+    if (kind === 'high' && !lod.showHighAirways) return;
+    if (kind === 'low' && !lod.showLowAirways) return;
     const paths = new Path2D();
     for (const [ident, a, b] of layers[kind] ?? []) {
       if (![...a, ...b].every(finite)) continue;
@@ -119,112 +142,279 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       seen.add(key);
       const at = sequence([a, b]);
       addLine(paths, at);
-      const [[x, y], [nextX, nextY]] = at;
-      if (Math.hypot(nextX - x, nextY - y) >= 19) {
-        addLabel(kind, ident, [(x + nextX) / 2, (y + nextY) / 2 - 8], color, 4, 120);
+      if (lod.showAirwayLabels) {
+        const [[x, y], [nextX, nextY]] = at;
+        if (Math.hypot(nextX - x, nextY - y) >= 26) {
+          addLabel(kind, ident, [(x + nextX) / 2, (y + nextY) / 2], color, 4.2, 130, { boxed: true, compact: true });
+        }
       }
     }
     ctx.strokeStyle = color;
-    ctx.lineWidth = .85;
-    ctx.globalAlpha = .73;
-    ctx.setLineDash(kind === 'high' ? [5, 3] : []);
+    ctx.lineWidth = kind === 'high' ? 0.9 : 0.8;
+    ctx.globalAlpha = .68;
+    ctx.setLineDash(kind === 'high' ? [6, 3] : []);
     ctx.stroke(paths);
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
   }
-  function drawPoints(kind, color, water) {
-    for (const [ident, [lon, lat]] of layers[kind] ?? []) {
-      const [x, y] = screen(wrapNear(lon, view.lon), lat);
-      if (x < 0 || x > width || y < 0 || y > height) continue;
-      const symbol = new Path2D(), sides = kind === 'vor' ? 6 : 4, radius = kind === 'fixes' ? 3 : 4.5;
-      if (kind === 'ndb' || kind === 'airports') symbol.arc(x, y, radius, 0, Math.PI * 2);
-      else {
-        addLine(symbol, Array.from({ length: sides }, (_, index) => {
-          const angle = index * 2 * Math.PI / sides - Math.PI / 2;
-          return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
-        }));
-        symbol.closePath();
-      }
-      ctx.fillStyle = water;
-      ctx.fill(symbol);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.setLineDash(kind === 'ndb' ? [1, 1.5] : []);
-      ctx.stroke(symbol);
-      ctx.setLineDash([]);
+  function drawPoints(kind, color, water, lod) {
+    if (kind === 'vor' && !lod.showVor) return;
+    if (kind === 'ndb' && !lod.showNdb) return;
+    if (kind === 'fixes' && !lod.showHighFixes) return;
+    if (kind === 'airports' && !lod.showMajorAirports) return;
+
+    const routeAirports = new Set(route.filter(p => p.airport).map(p => p.ident));
+    for (const row of layers[kind] ?? []) {
+      const [ident, [lon, lat], meta] = row;
       if (kind === 'airports') {
-        ctx.beginPath();
-        ctx.moveTo(x - 2, y + 2);
-        ctx.lineTo(x + 2, y - 2);
-        ctx.stroke();
+        const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 6000) || routeAirports.has(ident));
+        if (!major && !lod.showMinorAirports) continue;
       }
-      addLabel(kind, ident, [x, y + 11], color, kind === 'fixes' ? 5 : 3, 48);
+      if (kind === 'fixes' && !lod.showAllFixes && meta && !meta.high) continue;
+
+      const [x, y] = screen(wrapNear(lon, view.lon), lat);
+      if (x < -12 || x > width + 12 || y < -12 || y > height + 12) continue;
+
+      if (kind === 'vor') {
+        drawIcaoVor(ctx, x, y, meta?.kind || 'vor', color, water);
+        const details = [];
+        if (lod.showVorFreq && meta?.freq) details.push(meta.ch ? `${meta.freq} ${meta.ch}` : meta.freq);
+        addLabel(kind, ident, [x, y], color, 3.0, 52, {
+          pointAnchor: true, anchorPad: 8, details, navaidBox: details.length > 0,
+        });
+      } else if (kind === 'ndb') {
+        drawIcaoNdb(ctx, x, y, color, water);
+        const details = [];
+        if (lod.showNdbFreq && meta?.freq) details.push(meta.freq);
+        addLabel(kind, ident, [x, y], color, 3.4, 52, {
+          pointAnchor: true, anchorPad: 8, details, navaidBox: details.length > 0,
+        });
+      } else if (kind === 'airports') {
+        drawIcaoAirport(ctx, x, y, meta, color, water);
+        const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 7000));
+        addLabel(kind, ident, [x, y], color, major ? 2.4 : 3.2, 46, { pointAnchor: true, anchorPad: 7 });
+      } else {
+        drawIcaoWaypoint(ctx, x, y, { rnav: meta?.rnav ?? true, radius: 3.3 }, color, water);
+        if (lod.showFixLabels) {
+          addLabel(kind, ident, [x, y], color, 4.8, 48, { pointAnchor: true, anchorPad: 6 });
+        }
+      }
     }
   }
-  function drawRoute(color, ink, water) {
+  function drawIlsFeather(ils, color, water) {
+    if (!ils) return;
+    const [o, e1, em, e2] = sequence([ils.origin, ils.end1, ils.endMid, ils.end2]);
+    const leftWing = new Path2D();
+    addLine(leftWing, [o, e1, em]);
+    leftWing.closePath();
+    const rightWing = new Path2D();
+    addLine(rightWing, [o, e2, em]);
+    rightWing.closePath();
+
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.28;
+    ctx.fill(leftWing);
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.15;
+    ctx.stroke(leftWing);
+    ctx.stroke(rightWing);
+
+    // Extended localizer centerline
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(o[0], o[1]);
+    ctx.lineTo(em[0], em[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    const tag = [ils.ident, ils.freqMHz].filter(Boolean).join(' ');
+    if (tag) {
+      addLabel('ils', tag, [em[0], em[1]], color, 1.3, 60, {
+        pointAnchor: true, anchorPad: 8, navaidBox: true,
+      });
+    }
+  }
+  function drawRoute(color, flownColor, ink, water, lod) {
     if (!route.length) return;
     const midpoint = (route[0].lon + route.at(-1).lon) / 2;
     const shift = wrapNear(midpoint, view.lon) - midpoint;
     const positions = route.map(point => screen(point.lon + shift, point.lat));
     const names = route.map(point => point.viaAirway?.trim().toUpperCase() || '');
-    const solid = new Path2D();
-    let direct, previousPath;
+
+    // Determine live progress along the route to split flown vs upcoming legs cleanly.
+    const progress = aircraft && route.length >= 2
+      ? routeProgress(route, { latitude: aircraft.lat, longitude: aircraft.lon })
+      : null;
+
+    const upcomingSolid = new Path2D();
+    const flownSolid = new Path2D();
+    let upcomingDirect, flownDirect;
     const runs = [];
+
     for (let i = 1; i < positions.length; i++) {
       const name = names[i];
-      const path = name === 'DCT' ? (direct ??= new Path2D()) : solid;
-      const [x, y] = positions[i - 1], [endX, endY] = positions[i];
-      if (path !== previousPath) path.moveTo(x, y);
-      path.lineTo(endX, endY);
-      previousPath = path;
+      const directLeg = name === 'DCT';
+      const [x0, y0] = positions[i - 1], [x1, y1] = positions[i];
+      routeCorridor.push([x0, y0, x1, y1]);
+
+      const segIdx = i - 1;
+      const addSeg = (isFlown, ax, ay, bx, by) => {
+        let p;
+        if (directLeg) p = isFlown ? (flownDirect ??= new Path2D()) : (upcomingDirect ??= new Path2D());
+        else p = isFlown ? flownSolid : upcomingSolid;
+        p.moveTo(ax, ay);
+        p.lineTo(bx, by);
+      };
+
+      if (progress == null || progress <= segIdx) {
+        addSeg(false, x0, y0, x1, y1);
+      } else if (progress >= segIdx + 1) {
+        addSeg(true, x0, y0, x1, y1);
+      } else {
+        const frac = progress - segIdx;
+        const mx = x0 + (x1 - x0) * frac;
+        const my = y0 + (y1 - y0) * frac;
+        addSeg(true, x0, y0, mx, my);
+        addSeg(false, mx, my, x1, y1);
+      }
+
       if (i === 1 || name !== names[i - 1]) runs.push({ name, legs: [] });
-      const length = Math.hypot(endX - x, endY - y);
-      if (name && length >= Math.max(30, name.length * 7 + 10)) {
-        runs.at(-1).legs.push({ length, x, y, endX, endY });
+      const length = Math.hypot(x1 - x0, y1 - y0);
+      if (name && length >= Math.max(32, name.length * 7 + 12)) {
+        runs.at(-1).legs.push({ length, x: x0, y: y0, endX: x1, endY: y1 });
+      }
+
+      // Leg magnetic course & NM distance badge on sufficiently long legs.
+      if (lod.showLegBadges && length >= 105) {
+        const pt = route[i];
+        const parts = [];
+        if (finite(pt.trackMagDeg)) parts.push(`${String(Math.round(pt.trackMagDeg) % 360 || 360).padStart(3, '0')}°`);
+        if (finite(pt.distanceNm) && pt.distanceNm > 0) parts.push(`${Math.round(pt.distanceNm)} NM`);
+        if (parts.length) {
+          const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+          const dx = x1 - x0, dy = y1 - y0;
+          const nx = -dy / length * 13, ny = dx / length * 13;
+          addLabel('leg-info', parts.join(' · '), [mx + nx, my + ny], color, 1.85, 0, {
+            anchors: [[mx + nx, my + ny], [mx - nx, my - ny]],
+          });
+        }
       }
     }
+
     for (const { name, legs } of runs) {
       const anchors = legs.sort((a, b) => b.length - a.length).flatMap(({ x, y, endX, endY }) =>
-        [.5, .28, .72].map(f => [x + (endX - x) * f, y + (endY - y) * f])
-          .filter(([px, py]) => px > 20 && px < width - 20 && py > 12 && py < height - 12));
-      if (anchors.length) addLabel('planned-airway', name, anchors[0], color, 1.5, 0, { anchors, boxed: true });
+        [.5, .3, .7].map(f => [x + (endX - x) * f, y + (endY - y) * f])
+          .filter(([px, py]) => px > 24 && px < width - 24 && py > 14 && py < height - 14));
+      if (anchors.length) addLabel('planned-airway', name, anchors[0], color, 1.4, 0, { anchors, boxed: true });
     }
+
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    for (const [path, dash] of [[solid, []], [direct, [8, 6]]]) {
+    // Draw flown legs first (subdued), then upcoming legs (vivid) on top.
+    for (const [path, dash, stroke, w] of [
+      [flownSolid, [], flownColor, 2.4],
+      [flownDirect, [7, 5], flownColor, 2.4],
+      [upcomingSolid, [], color, 3.2],
+      [upcomingDirect, [8, 6], color, 3.2],
+    ]) {
       if (!path) continue;
       ctx.setLineDash(dash);
       ctx.strokeStyle = water;
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = w + 3.2;
       ctx.stroke(path);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = w;
       ctx.stroke(path);
     }
     ctx.setLineDash([]);
+
+    const airportMeta = new Map();
+    for (const row of layers.airports ?? []) airportMeta.set(row[0], row[2]);
+
     for (const [index, [x, y]] of positions.entries()) {
       const point = route[index];
       const active = point.index === selected?.index;
+      const tocTod = tocTodKind(point.ident);
+      const isFlown = progress != null && progress > 0.02 && index <= Math.floor(progress);
+      const ptColor = isFlown ? flownColor : color;
+
+      if (tocTod) {
+        drawTocTodMarker(ctx, x, y, tocTod, ptColor, water);
+        addLabel('toc-tod', tocTod === 'TOC' ? 'T/C' : 'T/D', [x, y], ptColor, 0.35, 0, {
+          pointAnchor: true, anchorPad: 9, boxed: true,
+        });
+        continue;
+      }
+
       const junction = point.junction || point.index < 0 ||
         (index > 0 && names[index] && names[index + 1] && names[index] !== names[index + 1]);
-      ctx.beginPath();
-      if (junction) {
-        const r = active ? 8 : 5.5;
+      if (point.airport) {
+        const meta = airportMeta.get(point.ident) ?? { ils: true, rwyLenFt: 10000 };
+        drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 10000) }, ptColor, water);
+      } else if (junction) {
+        const r = active ? 7.5 : 5.2;
+        ctx.beginPath();
         ctx.moveTo(x, y - r);
         ctx.lineTo(x + r, y);
         ctx.lineTo(x, y + r);
         ctx.lineTo(x - r, y);
         ctx.closePath();
-      } else ctx.arc(x, y, active ? 7 : point.airport ? 4.5 : 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = active || point.airport || junction ? water : color;
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      addLabel('route', point.ident, [x, y + 13], ink, active || point.airport || junction ? 0 : 1);
+        ctx.fillStyle = water;
+        ctx.fill();
+        ctx.strokeStyle = ptColor;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      } else {
+        drawIcaoWaypoint(ctx, x, y, {
+          rnav: true,
+          flyover: Boolean(point.flyover),
+          filled: !active,
+          radius: active ? 6.5 : 4.2,
+        }, ptColor, water);
+      }
+
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.strokeStyle = ptColor;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      addLabel('route', point.ident, [x, y], isFlown ? flownColor : ink, active || point.airport || junction ? 0.1 : 0.9, 0, {
+        pointAnchor: true, anchorPad: point.airport ? 9 : 7,
+      });
     }
   }
-  function drawTerminal(side, geometry, color, water) {
+  function drawAlternates(color, water) {
+    if (!alternates.length) return;
+    // Resolve missing coordinates and runway heading metadata from loaded airports layer if available.
+    const byIdent = new Map();
+    for (const row of layers.airports ?? []) byIdent.set(row[0], row);
+    for (const altn of alternates) {
+      const row = byIdent.get(altn.icao);
+      let lon = altn.lon, lat = altn.lat;
+      if (!finite(lon) || !finite(lat)) {
+        if (!row) continue;
+        [lon, lat] = row[1];
+      }
+      const [x, y] = screen(wrapNear(lon, view.lon), lat);
+      if (x < -16 || x > width + 16 || y < -16 || y > height + 16) continue;
+      const meta = row?.[2] ?? { ils: true, rwyLenFt: 9000 };
+      drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 9000) }, color, water);
+      addLabel('alternate', `ALTN ${altn.icao}`, [x, y], color, 0.75, 0, {
+        pointAnchor: true, anchorPad: 9, boxed: true,
+      });
+    }
+  }
+  function drawTerminal(side, geometry, color, ilsColor, water, lod) {
     if (!geometry) return;
+    if (side === 'arrival' && lod.showIlsFeather && geometry.ils) {
+      drawIlsFeather(geometry.ils, ilsColor, water);
+    }
     const lines = new Path2D();
     const markers = new Map();
     const runwayIdent = geometry.runway && `RW${geometry.runway.ident}`;
@@ -237,12 +427,16 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         if (!leg.at) { previous = null; continue; }
         const [lon, lat] = leg.at;
         const at = screen(wrapNear(lon, view.lon), lat);
-        if (previous && leg.connect) addLine(lines, [previous, at]);
+        if (previous && leg.connect) {
+          addLine(lines, [previous, at]);
+          routeCorridor.push([previous[0], previous[1], at[0], at[1]]);
+        }
         previous = at;
         if (leg.ident) {
           if (leg.ident === runwayIdent) hasRunwayFix = true;
           const key = leg.ident + ':' + leg.at.map(value => value.toFixed(5)).join(',');
-          const marker = markers.get(key) ?? { ident: leg.ident, at, details: new Set() };
+          const marker = markers.get(key) ?? { ident: leg.ident, at, flyover: Boolean(leg.flyover), details: new Set() };
+          if (leg.flyover) marker.flyover = true;
           for (const limit of procedureLimits(leg)) marker.details.add(limit);
           markers.set(key, marker);
         }
@@ -251,43 +445,42 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = water;
-    ctx.lineWidth = 5.5;
+    ctx.lineWidth = 5.4;
     ctx.stroke(lines);
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.9;
+    ctx.lineWidth = 2.8;
     ctx.stroke(lines);
-    for (const { ident, at: [x, y], details: limits } of markers.values()) {
-      ctx.beginPath();
-      ctx.arc(x, y, 2.7, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
+    for (const { ident, at: [x, y], flyover, details: limits } of markers.values()) {
+      drawIcaoWaypoint(ctx, x, y, { rnav: true, flyover, filled: true, radius: 3.4 }, color, water);
       const details = [...limits];
-      const offset = 13 + 6 * details.length;
-      const anchors = [[x, y + offset], [x, y - offset]];
-      addLabel('terminal-fix', ident, anchors[0], color, details.length ? .65 : 1.25, 70, { anchors, details });
+      addLabel('terminal-fix', ident, [x, y], color, details.length ? .6 : 1.15, 70, {
+        pointAnchor: true, anchorPad: flyover ? 9 : 7, details,
+      });
     }
     if (geometry.runway) {
       const runway = new Path2D(), ends = sequence(geometry.runway.ends);
       addLine(runway, ends);
+      ctx.strokeStyle = color;
       ctx.lineWidth = 4.5;
       ctx.stroke(runway);
       if (geometry.runwayLink) {
         const link = new Path2D();
         addLine(link, sequence([geometry.runway.ends[1], geometry.runwayLink.to]));
         ctx.setLineDash(geometry.runwayLink.approximate ? [6, 5] : []);
-        ctx.lineWidth = 2.9;
+        ctx.lineWidth = 2.8;
         ctx.stroke(link);
         ctx.setLineDash([]);
       }
       if (!hasRunwayFix) {
         const [x, y] = ends[0];
-        addLabel('runway', runwayIdent, [x, y - 12], color, 0, 60);
+        addLabel('runway', runwayIdent, [x, y], color, 0.15, 60, { pointAnchor: true, anchorPad: 8 });
       }
     }
     if (selected?.terminalSide === side) {
       const [x, y] = screen(wrapNear(selected.lon, view.lon), selected.lat);
       ctx.beginPath();
-      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
@@ -329,10 +522,46 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.stroke(trail);
     ctx.restore();
   }
+  function drawRangeRings(color, water, nmPerPixel) {
+    if (!showRings || !aircraft) return;
+    const [ax, ay] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
+    if (ax < -width || ax > width * 2 || ay < -height || ay > height * 2) return;
+    const rings = rangeRingRadii(nmPerPixel, Math.min(width, height));
+    if (!rings.length) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 5]);
+    ctx.font = '600 10px ' + monoFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const nm of rings) {
+      const rPx = nm / nmPerPixel;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.arc(ax, ay, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const labelY = ay - rPx;
+      if (ax > 24 && ax < width - 24 && labelY > 14 && labelY < height - 14) {
+        const txt = `${nm} NM`;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = water;
+        ctx.strokeText(txt, ax, labelY);
+        ctx.fillStyle = color;
+        ctx.fillText(txt, ax, labelY);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
   function drawAircraft(color, water) {
-    if (!aircraft) return;
+    if (!aircraft) return null;
     const [x, y] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
-    if (x < -16 || x > width + 16 || y < -16 || y > height + 16) return;
+    if (x < -16 || x > width + 16 || y < -16 || y > height + 16) return null;
     ctx.save();
     ctx.translate(x, y);
     const heading = aircraft.heading;
@@ -351,6 +580,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.fillStyle = color;
     ctx.fill(path, 'evenodd');
     ctx.restore();
+    return { x0: x - 18, y0: y - 18, x1: x + 18, y1: y + 18 };
   }
   function draw() {
     width = box.clientWidth;
@@ -366,60 +596,111 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.lineCap = 'butt';
     const style = getComputedStyle(panel);
     const color = name => style.getPropertyValue('--chart-' + name).trim();
-    const water = color('water'), ink = color('ink');
+    const water = color('water'), ink = color('ink'), boxBg = color('box-bg') || water;
+    const lod = chartLod(view.zoom, preset);
+    const nmPerPixel = 21600 * Math.cos(view.lat * Math.PI / 180) / (TILE * 2 ** view.zoom);
+
     labelCandidates = [];
+    routeCorridor = [];
     grid(color('grid'));
-    for (const kind of ['fir', 'acc', 'tma', 'ctr']) if (enabled.has(kind)) drawAirspace(kind, color(kind));
+    for (const kind of ['fir', 'acc', 'tma', 'ctr']) if (enabled.has(kind)) drawAirspace(kind, color(kind), lod);
     const seen = new Set();
-    for (const layer of ['high', 'low']) if (enabled.has(layer)) drawAirways(layer, color(layer), seen);
+    for (const layer of ['high', 'low']) if (enabled.has(layer)) drawAirways(layer, color(layer), seen, lod);
     for (const layer of ['airports', 'fixes', 'vor', 'ndb']) {
-      if (enabled.has(layer)) drawPoints(layer, layer === 'fixes' ? ink : color(layer), water);
+      if (enabled.has(layer)) drawPoints(layer, layer === 'fixes' ? ink : color(layer), water, lod);
     }
-    for (const [side, geometry] of Object.entries(terminals)) drawTerminal(side, geometry, color(side), water);
-    drawRoute(color('route'), ink, water);
+    drawAlternates(color('altn'), water);
+    for (const [side, geometry] of Object.entries(terminals)) {
+      drawTerminal(side, geometry, color(side), color('ils'), water, lod);
+    }
+    drawRoute(color('route'), color('route-flown'), ink, water, lod);
     drawTrack(color('track'), water);
+    drawRangeRings(color('rings'), water, nmPerPixel);
+
+    // Reserve aircraft icon box as an obstacle so labels never cover the aircraft.
+    const obstacles = [];
+    if (aircraft) {
+      const [ax, ay] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
+      if (ax > -20 && ax < width + 20 && ay > -20 && ay < height + 20) {
+        obstacles.push({ x0: ax - 18, y0: ay - 18, x1: ax + 18, y1: ay + 18 });
+      }
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
-    const font = label => (label.kind === 'route' ? '600 13px ' : '600 11px ') + chartFont;
-    const detailFont = '500 11px ' + chartFont;
-    for (const label of placeLabels(labelCandidates, label => {
+    const font = label => {
+      if (label.kind === 'route') return '700 13px ' + chartFont;
+      if (label.kind === 'toc-tod' || label.kind === 'alternate') return '700 10.5px ' + chartFont;
+      if (label.kind === 'ils' || label.kind === 'leg-info') return '600 10px ' + monoFont;
+      if (label.kind === 'planned-airway' || label.kind === 'high' || label.kind === 'low') return '700 10.5px ' + chartFont;
+      if (label.kind === 'airports') return '700 11.5px ' + chartFont;
+      if (label.compact) return '600 10px ' + chartFont;
+      return '600 11px ' + chartFont;
+    };
+    const detailFont = '500 10px ' + monoFont;
+    for (const label of placeChartLabels(labelCandidates, label => {
       ctx.font = font(label);
       const mainWidth = ctx.measureText(label.text).width;
       ctx.font = detailFont;
-      return { width: Math.max(mainWidth, ...(label.details ?? []).map(text => ctx.measureText(text).width)) + (label.boxed ? 10 : 0),
-        height: (label.boxed ? 16 : 12) + (label.details?.length ?? 0) * 12 };
-    }, { width, height })) {
+      const detailWidth = Math.max(0, ...(label.details ?? []).map(text => ctx.measureText(text).width));
+      const padX = label.boxed || label.navaidBox ? 10 : 0;
+      const padY = label.boxed || label.navaidBox ? 5 : 0;
+      return {
+        width: Math.max(mainWidth, detailWidth) + padX,
+        height: (label.boxed || label.navaidBox ? 15 : 12) + (label.details?.length ?? 0) * 11.5 + padY,
+      };
+    }, { width, height, corridor: routeCorridor, obstacles, corridorPriority: 2 })) {
       const details = label.details ?? [];
-      const y = label.y - details.length * 6;
+      const lineStep = 11.5;
+      const totalH = (label.boxed || label.navaidBox ? 15 : 12) + details.length * lineStep;
+      const topY = label.y - totalH / 2 + 7;
       ctx.font = font(label);
-      if (label.boxed) {
-        const w = ctx.measureText(label.text).width + 10;
+      const mainW = ctx.measureText(label.text).width;
+      ctx.font = detailFont;
+      const maxW = Math.max(mainW, ...details.map(text => ctx.measureText(text).width));
+
+      if (label.boxed || label.navaidBox) {
+        const bw = maxW + 10;
+        const bh = totalH + 3;
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(label.x - w / 2, y - 8, w, 16, 3);
-        else ctx.rect(label.x - w / 2, y - 8, w, 16);
-        ctx.fillStyle = water;
+        if (ctx.roundRect) ctx.roundRect(label.x - bw / 2, label.y - bh / 2, bw, bh, label.navaidBox ? 2.5 : 3.5);
+        else ctx.rect(label.x - bw / 2, label.y - bh / 2, bw, bh);
+        ctx.fillStyle = boxBg;
+        ctx.globalAlpha = 0.94;
         ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = label.color;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = label.navaidBox ? 0.9 : 1.05;
         ctx.stroke();
       } else {
+        ctx.font = font(label);
         ctx.strokeStyle = water;
-        ctx.lineWidth = 3;
-        ctx.strokeText(label.text, label.x, y);
+        ctx.lineWidth = 3.2;
+        ctx.strokeText(label.text, label.x, topY);
       }
+
+      ctx.font = font(label);
       ctx.fillStyle = label.color;
-      ctx.fillText(label.text, label.x, y);
-      ctx.font = detailFont;
-      for (const [index, detail] of details.entries()) {
-        const below = y + (index + 1) * 12;
-        ctx.strokeText(detail, label.x, below);
-        ctx.fillText(detail, label.x, below);
+      ctx.fillText(label.text, label.x, topY);
+
+      if (details.length) {
+        ctx.font = detailFont;
+        for (const [index, detail] of details.entries()) {
+          const below = topY + (index + 1) * lineStep;
+          if (!label.boxed && !label.navaidBox) {
+            ctx.strokeStyle = water;
+            ctx.lineWidth = 2.8;
+            ctx.strokeText(detail, label.x, below);
+          }
+          ctx.fillStyle = label.color;
+          ctx.fillText(detail, label.x, below);
+        }
       }
     }
+
     drawAircraft(color('aircraft'), water);
-    const nmPerPixel = 21600 * Math.cos(view.lat * Math.PI / 180) / (TILE * 2 ** view.zoom);
     const power = 10 ** Math.floor(Math.log10(nmPerPixel * 70));
     const distance = [5, 2, 1].map(n => n * power).find(n => n <= nmPerPixel * 70) ?? power;
     scale.style.setProperty('--scale', `${distance / nmPerPixel}px`);
@@ -478,6 +759,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
   return {
     draw,
     refresh,
+    setPreset(next) {
+      preset = next || 'high';
+      draw();
+    },
     setAircraft(next) {
       if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading) return;
       aircraft = next;
@@ -502,10 +787,11 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         refresh();
       }
     },
-    setRoute(points, shapes) {
+    setRoute(points, shapes, altnList = []) {
       let previous = points[0]?.lon ?? 0;
       route = points.map(point => ({ ...point, lon: previous = wrapNear(point.lon, previous) }));
       terminals = shapes;
+      alternates = altnList;
       selected = null;
     },
     setLayers(data, active) { layers = data; enabled = active; draw(); },
@@ -523,6 +809,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       const next = Boolean(visible);
       if (next === showTrack) return;
       showTrack = next;
+      draw();
+    },
+    setShowRings(visible) {
+      const next = Boolean(visible);
+      if (next === showRings) return;
+      showRings = next;
       draw();
     },
     fit,

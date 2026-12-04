@@ -116,17 +116,22 @@ export function parseSimBrief(input, brands = {}) {
       totalCount: hasCrewRoster ? flightDeckCount + cabinCount : null,
       countSource: hasCrewRoster ? 'roster' : null,
     },
-    alternates: alternates.map(airport => ({
-      icao: upper(airport.icao_code),
-      iata: upper(airport.iata_code),
-      name: value(airport.name),
-      runway: value(airport.plan_rwy),
-      distanceNm: numeric(airport.distance),
-      burn: numeric(airport.burn),
-      eteSeconds: numeric(airport.ete),
-      cruiseAltitudeFt: numeric(airport.cruise_altitude),
-      timeZone: airportTimeZone(upper(airport.icao_code)),
-    })),
+    alternates: alternates.map(airport => {
+      const latitude = numeric(airport.pos_lat);
+      const longitude = numeric(airport.pos_long);
+      return {
+        icao: upper(airport.icao_code),
+        iata: upper(airport.iata_code),
+        name: value(airport.name),
+        runway: value(airport.plan_rwy),
+        distanceNm: numeric(airport.distance),
+        burn: numeric(airport.burn),
+        eteSeconds: numeric(airport.ete),
+        cruiseAltitudeFt: numeric(airport.cruise_altitude),
+        timeZone: airportTimeZone(upper(airport.icao_code)),
+        ...(latitude != null && longitude != null ? { latitude, longitude } : {}),
+      };
+    }),
     weather: [raw.origin, raw.destination, ...alternates].filter(a => value(a?.icao_code)).map(a => ({
       icao: upper(a.icao_code), metar: value(a.metar), taf: value(a.taf), issued: value(a.metar_time),
       runway: value(a.plan_rwy),

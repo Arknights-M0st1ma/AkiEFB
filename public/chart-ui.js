@@ -1,4 +1,5 @@
 import { aircraftSymbols, createChartMap, procedureLimits } from '/chart-map.js';
+import { CHART_PRESETS, matchChartPreset } from '/chart-symbology.js';
 import { procedureName } from '/clearance-procedures.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
@@ -8,27 +9,39 @@ const panel = $('chart-view');
 const layerPanel = $('chart-layers');
 const routePanel = $('chart-route');
 const layerToggle = $('chart-layers-toggle');
+const layerCount = $('chart-layers-count');
 const routeToggle = $('chart-route-toggle');
-const vfrToggle = $('chart-vfr');
+const presetSelect = $('chart-preset');
+const presetButtons = [...layerPanel.querySelectorAll('[data-preset]')];
 const followToggle = $('chart-follow');
 const trackToggle = $('chart-track');
 const clearTrackButton = $('chart-track-clear');
+const ringsToggle = $('chart-rings');
 const symbolToggle = $('chart-aircraft-style');
 const symbolMenu = $('chart-symbol-menu');
 const state = $('chart-data-state');
 const routeWeather = createChartWeather($('chart-weather'));
 const checkboxes = [...layerPanel.querySelectorAll('input')];
-const defaultLayers = new Set(['airports', 'fir']);
-const vfrLayers = new Set([...defaultLayers, 'fixes', 'vor', 'ndb', 'tma', 'ctr']);
-for (const input of checkboxes) input.checked = defaultLayers.has(input.value);
+let activePreset = 'high';
+try {
+  const savedPreset = localStorage.getItem('akiefb-chart-preset');
+  if (Object.hasOwn(CHART_PRESETS, savedPreset)) activePreset = savedPreset;
+} catch { /* Keep default High Enroute preset. */ }
+let enabled = new Set(CHART_PRESETS[activePreset].layers);
+for (const input of checkboxes) input.checked = enabled.has(input.value);
+if (layerCount) layerCount.textContent = String(enabled.size);
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let terminals = {};
-let enabled = new Set(defaultLayers), data = {}, lastQuery, timer, controller;
+let data = {}, lastQuery, timer, controller;
 const map = createChartMap({
   box: $('chart-map'), base: $('chart-base'), canvas: $('chart-canvas'), panel,
   scale: $('chart-scale'), onView: scheduleLayers,
   onFollow: following => followToggle.setAttribute('aria-pressed', String(following)),
 });
+map.setPreset(activePreset);
+panel.dataset.vfr = String(CHART_PRESETS[activePreset].vfrLand);
+presetSelect.value = activePreset;
+for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
 
 function symbolIcon(name) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -153,6 +166,20 @@ clearTrackButton.onclick = async () => {
     trackClearBusy = false;
     clearTrackButton.disabled = trackCount === 0;
   }
+};
+
+let showRings = true;
+try {
+  const savedRings = localStorage.getItem('akiefb-chart-rings-visible');
+  if (savedRings === 'false') showRings = false;
+} catch { /* Default to showing range rings when live aircraft is present. */ }
+ringsToggle.setAttribute('aria-pressed', String(showRings));
+map.setShowRings(showRings);
+ringsToggle.onclick = () => {
+  showRings = !showRings;
+  ringsToggle.setAttribute('aria-pressed', String(showRings));
+  map.setShowRings(showRings);
+  try { localStorage.setItem('akiefb-chart-rings-visible', String(showRings)); } catch { /* Session-only. */ }
 };
 
 function updateAircraft() {
@@ -314,7 +341,10 @@ function renderRoute() {
   });
   route = route.map((point, index) => ({ ...point, index }));
   const shapes = Object.fromEntries(Object.entries(terminals).map(([side, entry]) => [side, entry.result]));
-  map.setRoute(located, shapes);
+  const alternates = (plan?.alternates ?? [])
+    .filter(a => a?.icao)
+    .map(a => ({ icao: a.icao, lat: a.latitude, lon: a.longitude }));
+  map.setRoute(located, shapes, alternates);
   $('chart-empty').hidden = located.length > 0 || dep.length > 0 || arr.length > 0;
   $('chart-route-title').textContent = flight?.origin && flight.destination
     ? `${flight.origin} → ${flight.destination}` : 'Flight plan';
@@ -470,10 +500,17 @@ export function suspendChart() {
 layerToggle.onclick = () => openLayers(layerPanel.hidden);
 routeToggle.onclick = () => openRoute(!routeOpen);
 $('chart-theme').onclick = event => {
+  const button = event.currentTarget;
   const night = panel.dataset.theme !== 'night';
   panel.dataset.theme = night ? 'night' : 'day';
-  event.currentTarget.textContent = night ? 'Day' : 'Night';
-  event.currentTarget.setAttribute('aria-pressed', String(night));
+  const label = button.querySelector('.chart-theme-label');
+  if (label) label.textContent = night ? 'Day' : 'Night';
+  else button.textContent = night ? 'Day' : 'Night';
+  const moon = button.querySelector('[data-icon="moon"]');
+  const sun = button.querySelector('[data-icon="sun"]');
+  moon?.toggleAttribute('hidden', night);
+  sun?.toggleAttribute('hidden', !night);
+  button.setAttribute('aria-pressed', String(night));
   map.draw();
 };
 $('chart-zoom-in').onclick = () => map.zoom(1);
@@ -494,21 +531,34 @@ $('chart-route-points').onclick = event => {
     routeToggle.focus();
   }
 };
+function applyPreset(id) {
+  if (!Object.hasOwn(CHART_PRESETS, id)) return;
+  activePreset = id;
+  const preset = CHART_PRESETS[id];
+  const set = new Set(preset.layers);
+  for (const checkbox of checkboxes) checkbox.checked = set.has(checkbox.value);
+  try { localStorage.setItem('akiefb-chart-preset', id); } catch { /* Session-only. */ }
+  updateLayers();
+}
 function updateLayers() {
   enabled = new Set(checkboxes.filter(input => input.checked).map(input => input.value));
-  const vfr = enabled.size === vfrLayers.size && [...enabled].every(layer => vfrLayers.has(layer));
+  if (layerCount) layerCount.textContent = String(enabled.size);
+  activePreset = matchChartPreset(enabled);
+  const vfr = activePreset === 'vfr';
   panel.dataset.vfr = String(vfr);
-  vfrToggle.setAttribute('aria-pressed', String(vfr));
+  presetSelect.value = activePreset;
+  for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
+  map.setPreset(activePreset);
   map.setLayers(data, enabled);
   map.refresh();
 }
 layerPanel.onchange = updateLayers;
-vfrToggle.onclick = () => {
-  const activate = vfrToggle.getAttribute('aria-pressed') === 'false';
-  const layers = activate ? vfrLayers : defaultLayers;
-  for (const checkbox of checkboxes) checkbox.checked = layers.has(checkbox.value);
-  updateLayers();
+presetSelect.onchange = () => {
+  if (Object.hasOwn(CHART_PRESETS, presetSelect.value)) applyPreset(presetSelect.value);
 };
+for (const btn of presetButtons) {
+  btn.onclick = () => applyPreset(btn.dataset.preset);
+}
 document.addEventListener('pointerdown', event => {
   if (!layerPanel.hidden && !event.target.closest('.chart-layers')) openLayers(false);
   if (!symbolMenu.hidden && !event.target.closest('.chart-symbol-picker')) openSymbols(false);

@@ -260,6 +260,22 @@
   background: var(--brand-canvas);
   color: var(--brand-text);
 }
+[data-airline-theme] .chart-view {
+  background: var(--chart-water);
+}
+[data-airline-theme] .chart-view :is(.chart-toolbar, .chart-tools) button:hover:not(:disabled),
+[data-airline-theme] .chart-view .chart-route-toggle:hover:not(:disabled) {
+  background-color: var(--chart-control);
+}
+[data-airline-theme] .chart-view .chart-tools .chart-theme-toggle:hover:not(:disabled) {
+  background-color: #213856;
+}
+[data-airline-theme] .chart-view .chart-tools .chart-theme-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: #3d321c;
+}
+[data-airline-theme] .chart-view :is(.chart-toolbar, .chart-tools) button:disabled {
+  color: #f0f5fb;
+}
 [data-airline-theme] .gm-view {
   --gm-panel: var(--brand-surface);
   --gm-border: var(--brand-border);
