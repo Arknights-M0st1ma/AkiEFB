@@ -32,6 +32,32 @@ export class SimulatorService extends EventEmitter {
     if(this.latest && this.connection==='connected')this.accept(this.latest);
     this.publish();
   }
+  restoreSession({ plan, timeSource, live, tracker }) {
+    if (['simulator', 'real'].includes(timeSource)) this.timeSource = timeSource;
+    const key = `${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`;
+    this.plan = plan;
+    this.live = new LiveFlight(plan, this.timeSource, this.simulator);
+    if (live) this.live.restore(live);
+    const storageKey = this.simulator === 'xplane' ? key : `${this.simulator}:${key}`;
+    this.navlog = new NavlogRecorder(plan, this.navlogRecords[storageKey], record => {
+      this.navlogRecords[storageKey] = record;
+      const keys = Object.keys(this.navlogRecords);
+      if (keys.length > 30) delete this.navlogRecords[keys.find(k => k !== storageKey)];
+      this.emit('navlog', this.navlogRecords);
+    });
+    if (tracker && typeof tracker === 'object') {
+      try {
+        this.tracker = new EfficiencyTracker(plan, tracker.references || {});
+      } catch {
+        this.tracker = new EfficiencyTracker(plan);
+      }
+      this.tracker.restore(tracker);
+    } else {
+      this.tracker = null;
+    }
+    if (this.latest && this.connection === 'connected') this.accept(this.latest);
+    this.publish();
+  }
   accept(s) {
     if(s.totalMassKg<=0)throw new Error('Aircraft weight is unavailable. Wait for the flight to load.');
     const first=this.connection!=='connected';

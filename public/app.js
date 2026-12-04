@@ -29,7 +29,7 @@ const hhmm = v => v == null ? '—' : `${String(Math.floor(v / 3600)).padStart(2
 const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const safeWrite = (key,data) => { try {localStorage.setItem(key,JSON.stringify(data));return true;} catch{return false;} };
 // The mark has a dark-background variant, so a tone change re-resolves it.
-document.addEventListener('akiefb-theme', () => brand());
+document.addEventListener('akiefb-theme', () => showAirlineSymbol('brand', plan?.flight.airline.icao));
 const setAirlineTheme = bindAirlineTheme($('airline-theme-mode'), safeRead('akiefb-airline-theme'),
   mode => safeWrite('akiefb-airline-theme', mode));
 const field = (label,value,wide=false,note=null) => `<div class="fmc-field${wide?' wide':''}"${note?` title="${esc(note.title)}"`:''}><small>${esc(label)}${note?` <i class="fmc-tag">${esc(note.tag)}</i>`:''}</small><b>${esc(value)}</b></div>`;
@@ -322,7 +322,7 @@ $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
 $('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('oooi-dialog').open) return;
+  if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open) return;
   if (!$('otp-view').hidden && $('otp-map').classList.contains('is-expanded')) {
     $('otp-fullscreen').click();
   } else if (!$('docs-view').hidden && !event.defaultPrevented) {

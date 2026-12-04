@@ -26,6 +26,9 @@ import { promisify } from 'node:util';
 import * as http from 'node:http';
 import { distanceNm } from '../public/navlog-model.js';
 import { airlineLogoPath } from '../public/airline-logos.js';
+import { restorePlanUnits } from '../public/plan-units.js';
+import { enrichNavlog } from '../src/navlog-metadata.mjs';
+import { buildSessionSnapshot, createFlightSessionStore, recoverySummary } from '../src/flight-session.mjs';
 
 // Use configured proxy variables when available; preserve certificate validation.
 http.setGlobalProxyFromEnv?.();
@@ -92,13 +95,54 @@ const opsState = () => {
   const report = visibleConclusion();
   return { phase: report ? 'complete' : activeFlight ? ops?.phase ?? 'recording' : 'idle', reportId: report?.id ?? null };
 };
-const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, flight: activeFlight, seenEvents });
-const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, flightId: activeFlight?.id ?? null, ops: opsState() });
+const sessionFile = process.env.AKIEFB_SESSION_FILE
+  ? pathToFileURL(process.env.AKIEFB_SESSION_FILE)
+  : new URL('../.local/flight-session.json', import.meta.url);
+const sessionStore = createFlightSessionStore({ file: sessionFile });
+let pendingRecovery = await sessionStore.loadRecoverable();
+let lastSessionSaveAt = 0;
+let lastSavedOooi = '';
+function currentRecoverySummary() {
+  if (!pendingRecovery) return null;
+  const summary = recoverySummary(pendingRecovery);
+  if (!summary) {
+    pendingRecovery = null;
+    void sessionStore.clear().catch(() => {});
+    return null;
+  }
+  return summary;
+}
+function oooiSignature(live) {
+  const e = live?.events;
+  if (!e) return '';
+  return [e.out?.unix ?? '', e.off?.unix ?? '', e.on?.unix ?? '', e.in?.unix ?? ''].join('|');
+}
+function scheduleSessionSave(immediate = false) {
+  if (pendingRecovery) return;
+  if (!activeFlight) return;
+  if (simulator.live?.events?.in || ops?.report) {
+    lastSavedOooi = oooiSignature(simulator.live);
+    void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+    return;
+  }
+  const now = Date.now();
+  const sig = oooiSignature(simulator.live);
+  if (!immediate && sig === lastSavedOooi && now - lastSessionSaveAt < 5000) return;
+  lastSessionSaveAt = now;
+  lastSavedOooi = sig;
+  const snapshot = buildSessionSnapshot({ activeFlight, simulator, ops, cabin, now });
+  void sessionStore.save(snapshot).catch(error => console.warn('Flight session save failed:', error.message));
+}
+const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, flight: activeFlight, seenEvents, recovery: currentRecoverySummary() });
+const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, flightId: activeFlight?.id ?? null, ops: opsState(), recovery: currentRecoverySummary() });
 let xplaneTarget = [process.env.XPLANE_HOST || '127.0.0.1',Number(process.env.XPLANE_PORT || 8086)];
 const cabin = new Cabin();
 const cabinPacks = createGitHubCabinPacks({ cabin, token: () => githubAccess.launcherSession()?.token });
 const events = new EventEmitter();
-events.on('state', state => cabin.update(state));
+events.on('state', state => {
+  cabin.update(state);
+  scheduleSessionSave(false);
+});
 let navlogSave=Promise.resolve();
 function saveNavlog(records) {
   const json=JSON.stringify(records);
@@ -139,6 +183,7 @@ function touchdownLocation(contact, plan) {
 function recordConclusion(report) {
   if (report.landing) report.landing.location = touchdownLocation(report.landing.contacts[0], activeFlight.plan);
   lastConclusion = report;
+  void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
   const json = JSON.stringify(report);
   conclusionSave = conclusionSave.catch(() => {}).then(async () => {
     await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
@@ -307,7 +352,10 @@ const server = createServer(async (req, res) => {
           } else if (body.action === 'musicVolume' && validCabinVolume(body.volume)) {
             await saveSettings({ cabinMusicVolume: body.volume }, () => cabin.setMusicVolume(body.volume));
             result = cabin.state();
-          } else result = cabin.command(body);
+          } else {
+            result = cabin.command(body);
+            scheduleSessionSave(true);
+          }
         }
       } catch (error) { status = 400; result = { error: error.message }; }
       res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
@@ -330,11 +378,13 @@ const server = createServer(async (req, res) => {
             simulator.editNavlog(b);await navlogSave;break;
           case '/api/xplane/settings':
             if(!['simulator','real'].includes(b.timeSource))throw new Error('Invalid time source');
-            await saveSettings({timeSource:b.timeSource},()=>simulator.setTimeSource(b.timeSource));break;
+            await saveSettings({timeSource:b.timeSource},()=>simulator.setTimeSource(b.timeSource));
+            scheduleSessionSave(true);break;
           case '/api/xplane/source':
             if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))throw new Error('Select the simulator in the desktop launcher');
             if(typeof b.simulator!=='string' || !Object.hasOwn(simulators,b.simulator))throw new Error('Unknown simulator');
-            await saveSettings({simulator:b.simulator},()=>selectSimulator(b.simulator));break;
+            await saveSettings({simulator:b.simulator},()=>selectSimulator(b.simulator));
+            scheduleSessionSave(true);break;
           case '/api/xplane/connect':
             if(simulator===simulators.xplane){
               const target=[b.host ?? xplaneTarget[0],b.port ?? xplaneTarget[1]];
@@ -347,9 +397,10 @@ const server = createServer(async (req, res) => {
             if(String(b.pilotId)!==activeFlight.pilotId || b.flightKey!==simulator.live?.key) {
               throw new Error('The plan changed. Refresh and start a new record.');
             }
-            simulator.start(activeFlight.plan,b.references); break;
+            simulator.start(activeFlight.plan,b.references);
+            scheduleSessionSave(true); break;
           }
-          case '/api/xplane/out': simulator.markOut(); break;
+          case '/api/xplane/out': simulator.markOut(); scheduleSessionSave(true); break;
           default: throw new Error('Unknown action');
         }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(telemetryState()));
@@ -405,6 +456,69 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (url.pathname === '/api/flight-recovery' && ['GET', 'POST'].includes(req.method)) {
+      try {
+        if (req.method === 'GET') {
+          const summary = currentRecoverySummary();
+          flightReply(res, 200, summary ? { available: true, ...summary } : { available: false });
+          return;
+        }
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+          flightReply(res, 403, { error: 'Open the EFB from the desktop bridge address to manage flight recovery.' });
+          return;
+        }
+        const { action } = await jsonBody(req);
+        if (action === 'discard') {
+          pendingRecovery = null;
+          await sessionStore.clear();
+          simulator.publish();
+          flightReply(res, 200, { restored: false, available: false });
+          return;
+        }
+        if (action === 'restore') {
+          const summary = currentRecoverySummary();
+          if (!summary || !pendingRecovery) {
+            flightReply(res, 409, { error: 'The saved flight session is no longer available or has expired.', available: false });
+            return;
+          }
+          const saved = pendingRecovery;
+          pendingRecovery = null;
+          if (typeof saved.simulator === 'string' && Object.hasOwn(simulators, saved.simulator) && simulators[saved.simulator] !== simulator) {
+            simulator.disconnect();
+            simulator = simulators[saved.simulator];
+            simulator.connect(...xplaneTarget);
+          }
+          const restoredPlan = enrichNavlog(restorePlanUnits(saved.activeFlight.plan));
+          activeFlight = {
+            id: saved.activeFlight.id,
+            pilotId: saved.activeFlight.pilotId,
+            plan: restoredPlan,
+          };
+          simulator.restoreSession({
+            plan: restoredPlan,
+            timeSource: saved.timeSource,
+            live: saved.live,
+            tracker: saved.tracker,
+          });
+          ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
+          ops.restore(saved.ops);
+          cabin.restore(saved.cabin, telemetryState());
+          scheduleSessionSave(true);
+          await sessionStore.flush();
+          simulator.publish();
+          flightReply(res, 200, {
+            restored: true,
+            available: false,
+            ...flightSession(simulator.live?.events ?? {}),
+          });
+          return;
+        }
+        flightReply(res, 400, { error: 'Unknown recovery action' });
+      } catch (error) {
+        flightReply(res, 400, { error: error.message });
+      }
+      return;
+    }
     if (url.pathname === '/api/simbrief' && ['GET', 'POST'].includes(req.method)) {
       if (req.method === 'GET') {
         flightReply(res, 200, flightSession()); return;
@@ -444,9 +558,11 @@ const server = createServer(async (req, res) => {
             activeFlight = preview;
             try { simulator.setPlan(preview.plan); }
             catch (error) { activeFlight = previous; throw error; }
+            pendingRecovery = null;
             if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
             else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });
             flightPreviews.delete(id);
+            scheduleSessionSave(true);
             simulator.publish();
             result = flightSession(simulator.live === record ? record.events : {});
           }

@@ -716,6 +716,36 @@
     <button type="button" class="primary" id="flight-confirm" aria-describedby="flight-confirm-prompt" hidden>Confirm flight</button>
   </div>
 </dialog>
+<dialog id="flight-recovery-dialog" aria-labelledby="flight-recovery-title">
+  <div class="dialog-heading"><h2 id="flight-recovery-title">Resume flight</h2><span id="recovery-age" class="recovery-age"></span></div>
+  <article class="flight-preview" id="recovery-preview" aria-label="Previous flight">
+    <header class="flight-preview-head">
+      <span class="flight-preview-mark">
+        <img id="recovery-logo" alt="" hidden>
+        <svg id="recovery-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
+      </span>
+      <div><h3 id="recovery-callsign"></h3><p id="recovery-aircraft"></p></div>
+      <div class="flight-preview-block"><span>Phase</span><b id="recovery-phase"></b></div>
+    </header>
+    <div class="flight-preview-route">
+      <div class="flight-preview-airport">
+        <span>Departure</span><b id="recovery-origin"></b><span id="recovery-origin-name"></span>
+      </div>
+      <span class="flight-preview-track" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
+      </span>
+      <div class="flight-preview-airport">
+        <span>Arrival</span><b id="recovery-destination"></b><span id="recovery-destination-name"></span>
+      </div>
+    </div>
+    <dl class="recovery-oooi" id="recovery-oooi" hidden></dl>
+  </article>
+  <p id="recovery-message" role="status" hidden></p>
+  <div class="flight-setup-actions">
+    <button type="button" class="flight-cancel" id="recovery-discard">Discard</button>
+    <button type="button" class="primary" id="recovery-restore">Restore flight</button>
+  </div>
+</dialog>
 <dialog id="oooi-dialog" aria-labelledby="oooi-title" aria-describedby="oooi-actual oooi-delta">
   <div class="oooi-content">
     <h2 id="oooi-title"></h2>

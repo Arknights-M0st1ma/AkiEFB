@@ -132,6 +132,9 @@ namespace AkiEFB.Bridge
         ContextMenuStrip _trayMenu;
         EventWaitHandle _showEvent;
         ManualResetEvent _stopWaitEvent;
+        FlightRecoveryInfo _pendingRecovery;
+        string _promptedRecoveryId;
+        FlightRecoveryForm _recoveryDialog;
         internal const string ShowWindowEventName = "Local\\AkiEFBBridge.ShowWindow";
         string _testResult = "";
         bool _testOk;
@@ -978,6 +981,7 @@ namespace AkiEFB.Bridge
                 if (_message.Length == 0) _message = "bridge exited";
             }
             SyncSimulator();
+            SyncFlightRecovery();
             // The cycle rolls over every 28 days; re-check now and then so the card
             // notices without a restart.
             if (_tick % 600 == 0 && !_navdataBusy) { Task refresh = RefreshNavdata(); }
@@ -1094,13 +1098,44 @@ namespace AkiEFB.Bridge
 
         void Apply(string json)
         {
+            FlightRecoveryInfo recovery = FlightRecoveryInfo.FromSseJson(json);
             lock (_gate)
             {
                 _xpConn = ReadString(json, "connection");
                 _xpTransport = ReadString(json, "transport");
                 _xpError = ReadError(json);
                 _simulator = ReadString(json, "simulator");
+                _pendingRecovery = recovery;
             }
+        }
+
+        void SyncFlightRecovery()
+        {
+            FlightRecoveryInfo pending;
+            lock (_gate) pending = _pendingRecovery;
+            if (pending == null)
+            {
+                _promptedRecoveryId = null;
+                if (_recoveryDialog != null && !_recoveryDialog.IsDisposed)
+                {
+                    _recoveryDialog.Close();
+                    _recoveryDialog = null;
+                }
+                return;
+            }
+            if (_recoveryDialog != null || pending.Id == _promptedRecoveryId) return;
+            _promptedRecoveryId = pending.Id;
+            var dialog = new FlightRecoveryForm(_base, pending, _night, delegate(string msg)
+            {
+                if (!IsDisposed)
+                {
+                    if (!String.IsNullOrEmpty(msg)) _message = msg;
+                    Invalidate();
+                }
+            });
+            dialog.FormClosed += delegate { _recoveryDialog = null; };
+            _recoveryDialog = dialog;
+            dialog.Show(this);
         }
 
         bool SimulatorSelectable()
@@ -3215,6 +3250,11 @@ namespace AkiEFB.Bridge
                 return;
             }
             if (_animTimer != null) _animTimer.Stop();
+            if (_recoveryDialog != null && !_recoveryDialog.IsDisposed)
+            {
+                _recoveryDialog.Close();
+                _recoveryDialog = null;
+            }
             if (_tray != null)
             {
                 _tray.Visible = false;

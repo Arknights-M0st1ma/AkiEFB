@@ -119,6 +119,38 @@ export class OpsRecorder {
     this.resetSamples();
   }
 
+  serialize() {
+    return {
+      id: this.id,
+      simulator: this.simulator,
+      report: this.report,
+      sawTurbineSpeed: this.sawTurbineSpeed,
+      landing: this.landing ? {
+        time: this.landing.time,
+        contacts: this.landing.contacts.map(c => ({ ...c })),
+        series: this.landing.series.slice(-400),
+        interrupted: true,
+      } : null,
+    };
+  }
+
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    this.report = saved.report ?? null;
+    this.sawTurbineSpeed = Boolean(saved.sawTurbineSpeed);
+    if (saved.landing && typeof saved.landing === 'object' && finite(saved.landing.time) && Array.isArray(saved.landing.contacts)) {
+      this.landing = {
+        time: saved.landing.time,
+        contacts: saved.landing.contacts.map(c => ({ ...c })),
+        series: Array.isArray(saved.landing.series) ? saved.landing.series.slice(-400) : [],
+        interrupted: true,
+      };
+    } else {
+      this.landing = null;
+    }
+    this.resetSamples();
+  }
+
   get phase() {
     if (this.report) return 'complete';
     if (this.stopSince != null) return this.enginesOff == null ? 'engine-data' : 'shutdown';

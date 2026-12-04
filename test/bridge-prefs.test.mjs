@@ -87,6 +87,7 @@ test('bridge preferences default minimize-to-tray to OFF, preserve legacy night 
         source('tools/bridge/GitHubLogin.cs'),
         source('tools/bridge/Navdata.cs'),
         source('tools/bridge/Updates.cs'),
+        source('tools/bridge/FlightRecovery.cs'),
         source('tools/bridge/UserAgreement.cs'),
         source('tools/bridge/QrCode.cs'),
         source('tools/bridge/Changelog.cs'),

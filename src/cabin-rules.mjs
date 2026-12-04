@@ -150,6 +150,37 @@ export class CabinRules {
     if (played) this.played.add(id);
   }
   gap() { this.previous = null; this.held.clear(); }
+  serialize() {
+    return {
+      fired: [...this.fired],
+      completed: [...this.completed.entries()],
+      played: [...this.played],
+      elapsed: this.elapsed,
+      airborne: this.airborne,
+      out: this.out,
+      seatbeltAltitude: finite(this.seatbeltAltitude) ? this.seatbeltAltitude : null,
+    };
+  }
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    this.fired = new Set(Array.isArray(saved.fired) ? saved.fired.filter(id => typeof id === 'string') : []);
+    this.completed = new Map();
+    if (Array.isArray(saved.completed)) {
+      for (const pair of saved.completed) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && finite(pair[1])) {
+          this.completed.set(pair[0], pair[1]);
+        }
+      }
+    }
+    this.played = new Set(Array.isArray(saved.played) ? saved.played.filter(id => typeof id === 'string') : []);
+    this.elapsed = finite(saved.elapsed) && saved.elapsed >= 0 ? saved.elapsed : 0;
+    this.airborne = Boolean(saved.airborne);
+    this.out = Boolean(saved.out);
+    this.seatbeltAltitude = finite(saved.seatbeltAltitude) ? saved.seatbeltAltitude : undefined;
+    this.previous = null;
+    this.held.clear();
+    this.due.clear();
+  }
   update(sample, { out = false, boardingClosed = false } = {}) {
     const previous = this.previous;
     // An OOOI action can publish OUT before the next simulator sample arrives.

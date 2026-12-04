@@ -24,6 +24,45 @@ export class EfficiencyTracker {
     this.fuelInvalid = false;
     this.seenOutsideAsma = false;
     this.phase = 'READY';
+    this.initialized = false;
+    this.restoredSimTimeSec = null;
+  }
+  serialize() {
+    return {
+      references: {
+        taxiMinutes: this.references.taxiMinutes,
+        asmaMinutes: this.references.asmaMinutes,
+        source: this.references.source,
+      },
+      elapsed: this.elapsed,
+      out: this.out ? { ...this.out } : null,
+      takeoff: this.takeoff ? { ...this.takeoff } : null,
+      landing: this.landing ? { ...this.landing } : null,
+      asmaEntry: finite(this.asmaEntry) ? this.asmaEntry : null,
+      invalidReason: this.invalidReason,
+      fuelInvalid: this.fuelInvalid,
+      seenOutsideAsma: this.seenOutsideAsma,
+      phase: this.phase,
+      initialized: this.initialized,
+      lastSimTimeSec: finite(this.previous?.simTimeSec) ? this.previous.simTimeSec : this.restoredSimTimeSec,
+    };
+  }
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    this.elapsed = finite(saved.elapsed) && saved.elapsed >= 0 ? saved.elapsed : 0;
+    const validMark = m => m && typeof m === 'object' && finite(m.time) && finite(m.fuelKg) ? { ...m } : null;
+    this.out = validMark(saved.out);
+    this.takeoff = validMark(saved.takeoff);
+    this.landing = validMark(saved.landing);
+    this.asmaEntry = finite(saved.asmaEntry) ? saved.asmaEntry : null;
+    this.invalidReason = typeof saved.invalidReason === 'string' ? saved.invalidReason : null;
+    this.fuelInvalid = Boolean(saved.fuelInvalid);
+    this.seenOutsideAsma = Boolean(saved.seenOutsideAsma);
+    this.phase = typeof saved.phase === 'string' ? saved.phase : 'READY';
+    this.initialized = Boolean(saved.initialized || this.out || this.takeoff || this.landing || this.elapsed > 0);
+    this.restoredSimTimeSec = finite(saved.lastSimTimeSec) ? saved.lastSimTimeSec : null;
+    this.previous = null;
+    this.touchdownCandidate = null;
   }
   invalidate(reason) { this.invalidReason ||= reason; this.phase = 'INCOMPLETE'; }
   markOut(s) {
@@ -41,13 +80,22 @@ export class EfficiencyTracker {
     if (s.replay) this.invalidate('Replay is excluded from the flight record');
     const paused = s.paused || prev?.paused;
     if (prev && !paused && !s.replay) this.elapsed += Math.max(0,s.simTimeSec-prev.simTimeSec);
+    else if (!prev && this.initialized && finite(this.restoredSimTimeSec) && !s.paused && !s.replay) {
+      if (s.simTimeSec >= this.restoredSimTimeSec) this.elapsed += s.simTimeSec - this.restoredSimTimeSec;
+      this.restoredSimTimeSec = null;
+    }
     this.previous = { ...s };
     if (this.invalidReason || s.paused || s.replay) return;
-    if (!prev) {
+    if (!this.initialized) {
+      this.initialized = true;
       if (!s.onGround) this.invalidate('Start recording on the ground before takeoff');
       const f = this.plan.flight;
       if (finite(f.originLatitude) && finite(f.originLongitude) && distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude)>10) this.invalidate('Aircraft position does not match the planned departure airport');
       if (finite(f.destinationLatitude) && finite(f.destinationLongitude)) this.seenOutsideAsma=distanceNm(s.latitude,s.longitude,f.destinationLatitude,f.destinationLongitude)>40;
+      return;
+    }
+    if (!prev) {
+      // First sample after session restoration: establish baseline without spurious ground/air edge transitions.
       return;
     }
     if (!this.out && isOutMovement(s)) {

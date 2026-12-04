@@ -96,7 +96,7 @@
   color-scheme: var(--brand-scheme);
 }
 
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog) {
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
 }
@@ -169,13 +169,13 @@
 [data-airline-theme] .dashboard .actual-fuel-field[data-xp=true] small { color: var(--brand-sim); }
 
 [data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files) { background: var(--brand-canvas); }
-[data-airline-theme] :is(.docs-header, .docs-bookmarks, #settings-dialog, #flight-setup-dialog) {
+[data-airline-theme] :is(.docs-header, .docs-bookmarks, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog)::backdrop { background: var(--brand-overlay); }
-[data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog) :is(.chevron, .otp-back) {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog)::backdrop { background: var(--brand-overlay); }
+[data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(.chevron, .otp-back) {
   color: var(--brand-accent);
 }
 [data-airline-theme] :is(.docs-header button:not(.otp-back):not(:disabled), .docs-bookmarks button, #docs-cloud-signin,
@@ -194,22 +194,24 @@
   color: var(--brand-accent);
 }
 [data-airline-theme] .docs-file[aria-current=true] { box-shadow: inset 3px 0 var(--brand-accent); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .primary {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .primary {
   background: var(--brand-accent);
   color: var(--brand-on-accent);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview {
   background: var(--brand-raised);
   border-color: var(--brand-border);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview h3 { color: var(--brand-text); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview-route { border-color: var(--brand-border); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) :is(#preview-aircraft, .flight-preview-route span, .flight-preview-route time) {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview h3 { color: var(--brand-text); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview-route { border-color: var(--brand-border); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(#preview-aircraft, #recovery-aircraft, .flight-preview-route span, .flight-preview-route time, .recovery-age, .recovery-oooi dt, #flight-message, #flight-confirm-prompt, #recovery-message) {
   color: var(--brand-muted);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview-route > span { color: var(--brand-accent); }
+[data-airline-theme] #flight-recovery-dialog .recovery-oooi { border-color: var(--brand-border); }
+[data-airline-theme] #flight-recovery-dialog :is(.recovery-oooi dd, #recovery-phase) { color: var(--brand-text); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview-route > span { color: var(--brand-accent); }
 [data-airline-theme] #settings-dialog :is(#settings-message, .flight-cancel) { color: var(--brand-warning); }
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog) :focus-visible {
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :focus-visible {
   outline-color: var(--brand-accent);
 }
 
