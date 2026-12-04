@@ -125,6 +125,14 @@ namespace AkiEFB.Bridge
         float _drop;
         float _toggle;
         bool _night;
+        float _trayToggle;
+        bool _minimizeToTray;
+        bool _inTray;
+        NotifyIcon _tray;
+        ContextMenuStrip _trayMenu;
+        EventWaitHandle _showEvent;
+        ManualResetEvent _stopWaitEvent;
+        internal const string ShowWindowEventName = "Local\\AkiEFBBridge.ShowWindow";
         string _testResult = "";
         bool _testOk;
         bool _testing;
@@ -177,6 +185,9 @@ namespace AkiEFB.Bridge
 
             _prefPath = Path.Combine(_root, ".local", "bridge-prefs.txt");
             _night = ReadNightPreference();
+            _toggle = _night ? 1f : 0f;
+            _minimizeToTray = ReadMinimizeToTrayPreference();
+            _trayToggle = _minimizeToTray ? 1f : 0f;
             ApplyTheme(_night);
 
             FormBorderStyle = FormBorderStyle.None;
@@ -192,6 +203,8 @@ namespace AkiEFB.Bridge
 
             LoadFonts();
             BuildCabinPanel();
+            BuildTrayIcon();
+            StartShowSignalListener();
             ApplyScale();
             _lanIp = FindLanIp();
 
@@ -610,19 +623,148 @@ namespace AkiEFB.Bridge
             {
                 string prefPath = Path.Combine(root, ".local", "bridge-prefs.txt");
                 if (!File.Exists(prefPath)) return false;
-                return File.ReadAllText(prefPath).Trim().Equals("night", StringComparison.OrdinalIgnoreCase);
+                bool firstSeen = false;
+                foreach (string raw in File.ReadAllLines(prefPath))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    if (line.Equals("theme=night", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (line.Equals("theme=light", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (!firstSeen)
+                    {
+                        firstSeen = true;
+                        if (line.Equals("night", StringComparison.OrdinalIgnoreCase)) return true;
+                        if (line.Equals("light", StringComparison.OrdinalIgnoreCase)) return false;
+                    }
+                }
+                return false;
+            }
+            catch (Exception) { return false; }
+        }
+
+        bool ReadMinimizeToTrayPreference()
+        {
+            return ReadMinimizeToTrayPreference(_root);
+        }
+
+        internal static bool ReadMinimizeToTrayPreference(string root)
+        {
+            try
+            {
+                string prefPath = Path.Combine(root, ".local", "bridge-prefs.txt");
+                if (!File.Exists(prefPath)) return false;
+                foreach (string raw in File.ReadAllLines(prefPath))
+                {
+                    string line = raw.Trim();
+                    if (line.Equals("minimizeToTray=1", StringComparison.OrdinalIgnoreCase)
+                        || line.Equals("minimizeToTray=true", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                    if (line.Equals("minimizeToTray=0", StringComparison.OrdinalIgnoreCase)
+                        || line.Equals("minimizeToTray=false", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                return false;
             }
             catch (Exception) { return false; }
         }
 
         void SavePreferences()
         {
+            SavePreferences(_root, _night, _minimizeToTray);
+        }
+
+        internal static void SavePreferences(string root, bool night, bool minimizeToTray)
+        {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_prefPath));
-                File.WriteAllText(_prefPath, _night ? "night" : "light");
+                string prefPath = Path.Combine(root, ".local", "bridge-prefs.txt");
+                Directory.CreateDirectory(Path.GetDirectoryName(prefPath));
+                string content = (night ? "night" : "light") + "\n"
+                    + "minimizeToTray=" + (minimizeToTray ? "1" : "0") + "\n";
+                File.WriteAllText(prefPath, content);
             }
             catch (Exception) { /* A read-only install keeps the choice for this session only. */ }
+        }
+
+        void ToggleMinimizeToTray()
+        {
+            _minimizeToTray = !_minimizeToTray;
+            SavePreferences();
+            _message = "";
+            StartAnim();
+            Invalidate();
+        }
+
+        void BuildTrayIcon()
+        {
+            _trayMenu = new ContextMenuStrip();
+            var openItem = new ToolStripMenuItem("Open AkiEFB Bridge");
+            openItem.Font = new Font(openItem.Font, FontStyle.Bold);
+            openItem.Click += delegate { RestoreFromTray(); };
+            var browserItem = new ToolStripMenuItem("Open EFB in Browser");
+            browserItem.Click += delegate
+            {
+                try { Process.Start("http://127.0.0.1:" + _port); }
+                catch (Exception ex) { _message = ex.Message; RestoreFromTray(); Invalidate(); }
+            };
+            var exitItem = new ToolStripMenuItem("Exit");
+            exitItem.Click += delegate { ExitApplication(); };
+            _trayMenu.Items.Add(openItem);
+            _trayMenu.Items.Add(browserItem);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(exitItem);
+
+            _tray = new NotifyIcon
+            {
+                Icon = Icon,
+                Text = "AkiEFB Bridge",
+                ContextMenuStrip = _trayMenu,
+                Visible = false,
+            };
+            _tray.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) RestoreFromTray();
+            };
+            _tray.DoubleClick += delegate { RestoreFromTray(); };
+        }
+
+        void StartShowSignalListener()
+        {
+            try
+            {
+                bool createdNew;
+                _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName, out createdNew);
+                _stopWaitEvent = new ManualResetEvent(false);
+                var listener = new Thread(delegate()
+                {
+                    WaitHandle[] handles = new WaitHandle[] { _showEvent, _stopWaitEvent };
+                    while (true)
+                    {
+                        try
+                        {
+                            int idx = WaitHandle.WaitAny(handles);
+                            if (idx != 0) break;
+                            if (!IsDisposed && IsHandleCreated)
+                            {
+                                BeginInvoke(new Action(BringToFrontFromAnywhere));
+                            }
+                        }
+                        catch (ObjectDisposedException) { break; }
+                        catch (Exception) { break; }
+                    }
+                });
+                listener.IsBackground = true;
+                listener.Start();
+            }
+            catch (Exception) { }
+        }
+
+        void ExitApplication()
+        {
+            _animMode = 0;
+            _allowClose = true;
+            if (_tray != null) _tray.Visible = false;
+            Close();
         }
 
         void SetTab(int index)
@@ -1312,6 +1454,7 @@ namespace AkiEFB.Bridge
             }
             // Switch and dropdown transitions run on the same easing clock.
             busy |= EaseValue(ref _toggle, _night ? 1f : 0f, 0.28f);
+            busy |= EaseValue(ref _trayToggle, _minimizeToTray ? 1f : 0f, 0.28f);
             busy |= EaseValue(ref _drop, _dropOpen ? 1f : 0f, 0.34f);
             busy |= EaseValue(ref _scroll, _scrollTarget, 0.3f);
             if (_animMode != 0)
@@ -1365,6 +1508,13 @@ namespace AkiEFB.Bridge
                     Invalidate();
                 }
             }
+            else if (_animMode == 4)
+            {
+                float e = EaseInOut(ms / MinAnimMs);
+                Opacity = Math.Max(0.04, 1.0 - e);
+                _animScale = 1f - 0.05f * e;
+                if (ms >= MinAnimMs) { _animMode = 0; FinishHideToTray(); }
+            }
         }
 
         void BeginMinimize()
@@ -1379,6 +1529,70 @@ namespace AkiEFB.Bridge
         {
             _fadedOut = true;
             WindowState = FormWindowState.Minimized;
+        }
+
+        void BeginHideToTray()
+        {
+            if (_animMode == 2 || _animMode == 4 || _inTray) return;
+            _animMode = 4;
+            _animStart = DateTime.Now;
+            StartAnim();
+        }
+
+        void FinishHideToTray()
+        {
+            _inTray = true;
+            _fadedOut = true;
+            if (_tray != null) _tray.Visible = true;
+            ShowInTaskbar = false;
+            Hide();
+        }
+
+        void RestoreFromTray()
+        {
+            if (IsDisposed) return;
+            if (!_inTray && Visible)
+            {
+                Activate();
+                BringToFront();
+                SetForegroundWindow(Handle);
+                return;
+            }
+            _inTray = false;
+            if (_tray != null) _tray.Visible = false;
+            ShowInTaskbar = true;
+            _fadedOut = false;
+            _animMode = 0;
+            Opacity = 0.04;
+            _animScale = 0.95f;
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            BringToFront();
+            SetForegroundWindow(Handle);
+            BeginRestore();
+        }
+
+        void BringToFrontFromAnywhere()
+        {
+            if (IsDisposed) return;
+            if (_inTray || !Visible)
+            {
+                RestoreFromTray();
+                return;
+            }
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            if (_fadedOut || Opacity < 0.99)
+            {
+                _animMode = 0;
+                BeginRestore();
+            }
+            Activate();
+            BringToFront();
+            SetForegroundWindow(Handle);
         }
 
         void BeginRestore()
@@ -1821,6 +2035,7 @@ namespace AkiEFB.Bridge
             public Rectangle Navdata;
             public Rectangle Browse;
             public Rectangle Look;
+            public Rectangle Window;
             public Rectangle Link;
             public int Height;
         }
@@ -1833,7 +2048,8 @@ namespace AkiEFB.Bridge
             l.Navdata = new Rectangle(Pad, l.Accounts.Bottom + 12, W - Pad * 2, 128);
             l.Browse = new Rectangle(l.Navdata.X + 20, l.Navdata.Y + 82, 128, 32);
             l.Look = new Rectangle(Pad, l.Navdata.Bottom + 12, W - Pad * 2, 84);
-            l.Link = new Rectangle(Pad, l.Look.Bottom + 12, W - Pad * 2, 96);
+            l.Window = new Rectangle(Pad, l.Look.Bottom + 12, W - Pad * 2, 84);
+            l.Link = new Rectangle(Pad, l.Window.Bottom + 12, W - Pad * 2, 96);
             l.Height = l.Link.Bottom + 42;
             return l;
         }
@@ -1871,6 +2087,12 @@ namespace AkiEFB.Bridge
         Rectangle NightRow()
         {
             Rectangle card = SettingsRects().Look;
+            return new Rectangle(card.X + 20, card.Y + 34, card.Width - 40, 44);
+        }
+
+        Rectangle TrayRow()
+        {
+            Rectangle card = SettingsRects().Window;
             return new Rectangle(card.X + 20, card.Y + 34, card.Width - 40, 44);
         }
 
@@ -1960,7 +2182,14 @@ namespace AkiEFB.Bridge
             Fill(g, lookCard, Ccard, Cline, CardRadius);
             DrawText(g, "APPEARANCE", _fLabel, Cmuted, lookCard.X + 20, lookCard.Y + 14);
             DrawText(g, "Night mode", _fBtn, Ctext, lookCard.X + 20, lookCard.Y + 44);
-            DrawToggle(g, lookCard.X + lookCard.Width - 20 - 52, lookCard.Y + 38, _hot[10]);
+            DrawToggle(g, lookCard.X + lookCard.Width - 20 - 52, lookCard.Y + 38, _hot[10], _toggle);
+
+            // Window card
+            Rectangle winCard = l.Window;
+            Fill(g, winCard, Ccard, Cline, CardRadius);
+            DrawText(g, "WINDOW", _fLabel, Cmuted, winCard.X + 20, winCard.Y + 14);
+            DrawText(g, "Minimize to tray on close", _fBtn, Ctext, winCard.X + 20, winCard.Y + 44);
+            DrawToggle(g, winCard.X + winCard.Width - 20 - 52, winCard.Y + 38, _hot[19], _trayToggle);
 
             // Releases card: a filled accent button so the link stands out.
             Rectangle linkCard = l.Link;
@@ -2617,11 +2846,11 @@ namespace AkiEFB.Bridge
             return "unknown";
         }
 
-        void DrawToggle(Graphics g, int x, int y, float hot)
+        void DrawToggle(Graphics g, int x, int y, float hot, float state)
         {
             Rectangle track = new Rectangle(x, y, 52, 26);
-            Color trackFill = Mix(Mix(Cchip, Cline, 1f), Cgreen, _toggle);
-            Color trackLine = Mix(Mix(Cline, CborderHot, hot), Cgreen, _toggle);
+            Color trackFill = Mix(Mix(Cchip, Cline, 1f), Cgreen, state);
+            Color trackLine = Mix(Mix(Cline, CborderHot, hot), Cgreen, state);
             using (GraphicsPath p = Round(track, 13))
             using (SolidBrush b = new SolidBrush(trackFill))
             {
@@ -2629,8 +2858,8 @@ namespace AkiEFB.Bridge
                 using (Pen pen = new Pen(trackLine, 1f)) g.DrawPath(pen, p);
             }
             float travel = track.Width - 26;
-            int knobX = track.X + (int)Math.Round(3 + travel * _toggle);
-            using (SolidBrush b = new SolidBrush(Mix(Mix(Cmuted, Cstrong, hot), Color.White, _toggle)))
+            int knobX = track.X + (int)Math.Round(3 + travel * state);
+            using (SolidBrush b = new SolidBrush(Mix(Mix(Cmuted, Cstrong, hot), Color.White, state)))
             {
                 g.FillEllipse(b, knobX, track.Y + 3, 20, 20);
             }
@@ -2797,6 +3026,7 @@ namespace AkiEFB.Bridge
                 if (SimulatorField().Contains(p)) return 7;
                 if (TestButton().Contains(p)) return 12;
                 if (NightRow().Contains(p)) return 10;
+                if (TrayRow().Contains(p)) return 19;
                 if (LinkRow().Contains(p)) return 11;
                 return 0;
             }
@@ -2884,7 +3114,8 @@ namespace AkiEFB.Bridge
             switch (target)
             {
                 case 1:
-                    BeginClose();
+                    if (_minimizeToTray) BeginHideToTray();
+                    else BeginClose();
                     break;
                 case 2:
                     BeginMinimize();
@@ -2937,6 +3168,9 @@ namespace AkiEFB.Bridge
                 case 18:
                     Task saveAccounts = SaveAccounts();
                     break;
+                case 19:
+                    ToggleMinimizeToTray();
+                    break;
             }
         }
 
@@ -2976,10 +3210,33 @@ namespace AkiEFB.Bridge
             if (!_allowClose && !quiet)
             {
                 e.Cancel = true;
-                BeginClose();
+                if (_minimizeToTray) BeginHideToTray();
+                else BeginClose();
                 return;
             }
             if (_animTimer != null) _animTimer.Stop();
+            if (_tray != null)
+            {
+                _tray.Visible = false;
+                _tray.Dispose();
+                _tray = null;
+            }
+            if (_trayMenu != null)
+            {
+                _trayMenu.Dispose();
+                _trayMenu = null;
+            }
+            if (_stopWaitEvent != null)
+            {
+                try { _stopWaitEvent.Set(); } catch { }
+                _stopWaitEvent.Dispose();
+                _stopWaitEvent = null;
+            }
+            if (_showEvent != null)
+            {
+                _showEvent.Dispose();
+                _showEvent = null;
+            }
             _exit = true;
             StopEngine();
             base.OnFormClosing(e);
@@ -2990,6 +3247,9 @@ namespace AkiEFB.Bridge
 
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr hWnd);
     }
 
     internal static class Program
@@ -3002,9 +3262,25 @@ namespace AkiEFB.Bridge
 
         static void ShowExistingInstance()
         {
+            // Prefer the named show-window event so instances hidden in the system tray
+            // (whose MainWindowHandle is IntPtr.Zero) restore cleanly to the foreground.
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                try
+                {
+                    using (EventWaitHandle showEvent = EventWaitHandle.OpenExisting(BridgeForm.ShowWindowEventName))
+                    {
+                        showEvent.Set();
+                        return;
+                    }
+                }
+                catch (WaitHandleCannotBeOpenedException) { }
+                catch (UnauthorizedAccessException) { break; }
+                Thread.Sleep(100);
+            }
             using (Process current = Process.GetCurrentProcess())
             {
-                // A second launch can occur while the first window is still being created.
+                // Fallback if the first instance has not created its wait handle yet.
                 for (int attempt = 0; attempt < 10; attempt++)
                 {
                     foreach (Process instance in Process.GetProcessesByName(current.ProcessName))
@@ -3025,7 +3301,7 @@ namespace AkiEFB.Bridge
                     Thread.Sleep(100);
                 }
             }
-            MessageBox.Show("AkiEFB is already running. Select its window on the taskbar.", "AkiEFB");
+            MessageBox.Show("AkiEFB is already running. Check the taskbar or system tray.", "AkiEFB");
         }
 
         [STAThread]

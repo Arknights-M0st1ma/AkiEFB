@@ -2,10 +2,11 @@ const finite = Number.isFinite;
 const above = (now, before, limit) => finite(now) && finite(before) && now >= limit && before < limit;
 const below = (now, before, limit) => finite(now) && finite(before) && now < limit && before >= limit;
 
+const manual = { when: () => false };
 const startBoarding = { when: s => s.ground && s.speed < 2, beforeOut: true };
 const boardingStarted = ['boarding_started', startBoarding];
 const cabinCheck = ['cabin_check', { after: 'boarding_started', delay: 120, beforeOut: true }];
-const doorsClosed = ['doors_closed', { after: 'cabin_check', delay: 60, beforeOut: true }];
+const doorsClosed = ['doors_closed', { ...manual, beforeOut: true }];
 const boarding = [boardingStarted, cabinCheck, doorsClosed];
 const atOut = { when: (s, p, r) => r.out };
 const jalDeparture = [
@@ -39,7 +40,6 @@ const gear = { when: (s, p) => !s.ground && !p?.ground && above(s.gear, p?.gear,
 const landed = ['landed', { when: (s, p, r) => r.airborne && s.ground && s.speed < 40, hold: 10 }];
 const atGate = { when: s => s.ground && s.speed < 1.5 && s.enginesOff, requires: 'landed' };
 const arrivalBriefing = { when: s => !s.ground && s.vvi < -1000, hold: 60 };
-const manual = { when: () => false };
 
 export const cabinRules = {
   'jal-domestic': [
@@ -94,7 +94,7 @@ export const cabinRules = {
   'china-eastern': [
     boardingStarted, cabinCheck,
     ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true }],
-    ['doors_closed', { after: 'cabin_conduct', delay: 5, beforeOut: true }],
+    doorsClosed,
     departureWelcome, safetyDemo,
     ['cruise_cabin', cruise], ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
   ],
@@ -102,7 +102,7 @@ export const cabinRules = {
     ['refuelling', manual],
     ['cabin_check', startBoarding],
     ['captain_welcome', { after: 'cabin_check', delay: 5, beforeOut: true }],
-    ['doors_closed', { after: 'captain_welcome', delay: 45, beforeOut: true }],
+    doorsClosed,
     departureWelcome, safetyDemo,
     ['pre_takeoff', takeoff],
     ['arrival_briefing', arrivalBriefing],
@@ -110,14 +110,14 @@ export const cabinRules = {
     ['final_approach', approach], landed, ['gate_arrival', atGate],
   ],
   // The Lufthansa pack follows the Lufthansa short-haul sequence: the safety briefing runs
-  // while passengers board, so the doors close after it, and the interphone calls are
-  // manual cues because the simulator does not report doors or crew seating.
+  // while passengers board, while door closure and interphone calls remain manual cues
+  // because the simulator does not report doors or crew seating.
   'lufthansa': [
     boardingStarted,
     ['refuelling', manual],
     ['departure_welcome', { after: 'boarding_started', delay: 240, beforeOut: true }],
     safetyDemo,
-    ['doors_closed', { after: 'safety_demo', delay: 30, beforeOut: true }],
+    doorsClosed,
     ['cabin_secured', manual],
     ['cabin_dim', manual],
     ['pushback_started', atOut],
