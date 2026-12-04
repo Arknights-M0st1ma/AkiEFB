@@ -38,6 +38,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
   let width = 0, height = 0, center, labelCandidates;
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
+  let trackSegments = [], showTrack = true;
 
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
@@ -291,6 +292,43 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       ctx.stroke();
     }
   }
+  function drawTrack(color, water) {
+    if (!showTrack || !trackSegments.length) return;
+    const trail = new Path2D();
+    let hasLine = false;
+    for (let s = 0; s < trackSegments.length; s++) {
+      const seg = trackSegments[s];
+      if (!seg?.length) continue;
+      const pts = seg;
+      const isLast = s === trackSegments.length - 1;
+      let extended = pts;
+      if (isLast && aircraft && finite(aircraft.lon) && finite(aircraft.lat)) {
+        const tail = pts.at(-1);
+        const dLat = Math.abs(aircraft.lat - tail[1]);
+        const dLon = Math.abs(wrapNear(aircraft.lon, tail[0]) - tail[0]);
+        if ((dLat > 1e-5 || dLon > 1e-5) && dLat < 0.2 && dLon < 0.2) {
+          extended = [...pts, [aircraft.lon, aircraft.lat]];
+        }
+      }
+      if (extended.length < 2) continue;
+      addLine(trail, sequence(extended));
+      hasLine = true;
+    }
+    if (!hasLine) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = water;
+    ctx.lineWidth = 4.6;
+    ctx.stroke(trail);
+    ctx.globalAlpha = 0.95;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.6;
+    ctx.stroke(trail);
+    ctx.restore();
+  }
   function drawAircraft(color, water) {
     if (!aircraft) return;
     const [x, y] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
@@ -339,6 +377,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     }
     for (const [side, geometry] of Object.entries(terminals)) drawTerminal(side, geometry, color(side), water);
     drawRoute(color('route'), ink, water);
+    drawTrack(color('track'), water);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
@@ -470,6 +509,22 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       selected = null;
     },
     setLayers(data, active) { layers = data; enabled = active; draw(); },
+    setTrack(segments) {
+      trackSegments = Array.isArray(segments) ? segments.map(seg => seg.slice()) : [];
+      draw();
+    },
+    appendTrackPoint(point, segmentBreak = false) {
+      if (!Array.isArray(point) || point.length < 2) return;
+      if (segmentBreak || !trackSegments.length) trackSegments.push([point]);
+      else trackSegments.at(-1).push(point);
+      draw();
+    },
+    setShowTrack(visible) {
+      const next = Boolean(visible);
+      if (next === showTrack) return;
+      showTrack = next;
+      draw();
+    },
     fit,
     refit() { if (fitOnResize) fit(); else draw(); },
     clearSelection() { selected = null; },

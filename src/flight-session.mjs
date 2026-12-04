@@ -92,6 +92,7 @@ export function buildSessionSnapshot({ activeFlight, simulator, ops, cabin, now 
     },
     live,
     tracker: simulator?.tracker?.serialize?.() ?? null,
+    track: simulator?.track?.serialize?.() ?? null,
     ops: opsData,
     cabin: cabin?.serialize?.() ?? null,
   };

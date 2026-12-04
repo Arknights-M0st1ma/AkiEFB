@@ -456,6 +456,31 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (url.pathname === '/api/flight-track' && req.method === 'GET') {
+      flightReply(res, 200, {
+        ...simulator.track.serialize(),
+        version: simulator.track.version,
+        seq: simulator.track.seq,
+        count: simulator.track.pointCount,
+      });
+      return;
+    }
+    if (url.pathname === '/api/flight-track/clear' && req.method === 'POST') {
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+        flightReply(res, 403, { error: 'Open the EFB from the desktop bridge address to clear the track.' });
+        return;
+      }
+      simulator.clearTrack();
+      scheduleSessionSave(true);
+      flightReply(res, 200, {
+        cleared: true,
+        ...simulator.track.serialize(),
+        version: simulator.track.version,
+        seq: simulator.track.seq,
+        count: simulator.track.pointCount,
+      });
+      return;
+    }
     if (url.pathname === '/api/flight-recovery' && ['GET', 'POST'].includes(req.method)) {
       try {
         if (req.method === 'GET') {
@@ -499,6 +524,7 @@ const server = createServer(async (req, res) => {
             timeSource: saved.timeSource,
             live: saved.live,
             tracker: saved.tracker,
+            track: saved.track,
           });
           ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
           ops.restore(saved.ops);

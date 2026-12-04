@@ -74,3 +74,81 @@ test('every EFB page has airline theme rules', () => {
     assert.ok(stylesheet.includes(`.${view}`), `public/airline-theme.css has no rules for .${view}`);
   }
 });
+
+test('every EFB dialog and key Day-mode text selectors have airline theme rules', () => {
+  const dialogs = [...markup.matchAll(/<dialog[^>]*id="([^"]+)"/gu)].map(match => match[1]);
+  assert.ok(dialogs.length >= 8, `expected EFB dialogs, found ${dialogs.length}`);
+  for (const id of dialogs) {
+    assert.ok(
+      stylesheet.includes(`#${id}`) || id === 'metar-dialog',
+      `public/airline-theme.css has no rules for #${id}`,
+    );
+  }
+  for (const selector of [
+    '.arr-diversion-table',
+    '.arr-eta-periods',
+    '.log-actual > button',
+    '.ats-plan',
+    '.enroute-airport footer',
+    '.gm-empty',
+    '.flight-preview',
+    '.dialog-heading .icon-button',
+  ]) {
+    assert.ok(stylesheet.includes(selector), `public/airline-theme.css must theme ${selector}`);
+  }
+});
+
+test('all airline Day and Night palette tokens meet WCAG AA (4.5:1) text contrast', () => {
+  const hexToRgb = hex => {
+    let h = hex.replace('#', '');
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    const n = parseInt(h.slice(0, 6), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const mix = (c1, p1, c2) => {
+    const a = hexToRgb(c1), b = hexToRgb(c2), f = p1 / 100;
+    return a.map((v, i) => Math.round(v * f + b[i] * (1 - f)));
+  };
+  const lum = ([r, g, b]) => {
+    const c = [r, g, b].map(v => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contrast = (c1, c2) => {
+    const l1 = lum(Array.isArray(c1) ? c1 : hexToRgb(c1));
+    const l2 = lum(Array.isArray(c2) ? c2 : hexToRgb(c2));
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const airlines = [...stylesheet.matchAll(/\[data-airline-theme="([A-Z]+)"\]\s*\{([^}]+)\}/gu)]
+    .map(([, code, body]) => ({
+      code,
+      base: body.match(/--brand-base:\s*(#[0-9a-fA-F]+)/u)?.[1],
+      day: body.match(/--brand-day:\s*(#[0-9a-fA-F]+)/u)?.[1],
+      night: body.match(/--brand-night:\s*(#[0-9a-fA-F]+)/u)?.[1],
+    }));
+  assert.equal(airlines.length, 15);
+
+  for (const a of airlines) {
+    const dayRaised = a.code === 'JAL' ? hexToRgb('#f9efef') : a.code === 'ANA' ? hexToRgb('#ecf5fd') : mix('#ffffff', 93, a.base);
+    const dayText = a.code === 'JAL' ? '#272124' : a.code === 'ANA' ? '#162638' : '#202631';
+    const dayMuted = a.code === 'JAL' ? '#64575d' : a.code === 'ANA' ? '#465d76' : '#505d6f';
+    assert.ok(contrast(dayText, dayRaised) >= 4.5, `${a.code} Day text/raised contrast`);
+    assert.ok(contrast(dayMuted, dayRaised) >= 4.5, `${a.code} Day muted/raised contrast`);
+    assert.ok(contrast(a.day, dayRaised) >= 4.5, `${a.code} Day accent/raised contrast`);
+    assert.ok(contrast('#ffffff', a.day) >= 4.5, `${a.code} Day on-accent/accent contrast`);
+    assert.ok(contrast('#24684a', dayRaised) >= 4.5, `${a.code} Day positive/raised contrast`);
+    assert.ok(contrast('#875012', dayRaised) >= 4.5, `${a.code} Day warning/raised contrast`);
+    assert.ok(contrast('#a82532', dayRaised) >= 4.5, `${a.code} Day danger/raised contrast`);
+
+    const nightRaised = a.code === 'JAL' ? hexToRgb('#34262b') : a.code === 'ANA' ? hexToRgb('#233651') : mix('#21212a', 66, a.base);
+    const nightText = a.code === 'JAL' ? '#fff3f5' : a.code === 'ANA' ? '#f0f6ff' : '#f4f5fa';
+    const nightMuted = a.code === 'JAL' ? '#cdbbc1' : a.code === 'ANA' ? '#b1c5dc' : '#bfc6d4';
+    assert.ok(contrast(nightText, nightRaised) >= 4.5, `${a.code} Night text/raised contrast`);
+    assert.ok(contrast(nightMuted, nightRaised) >= 4.5, `${a.code} Night muted/raised contrast`);
+    assert.ok(contrast(a.night, nightRaised) >= 4.5, `${a.code} Night accent/raised contrast`);
+    assert.ok(contrast('#15151d', a.night) >= 4.5, `${a.code} Night on-accent/accent contrast`);
+  }
+});

@@ -11,6 +11,8 @@ const layerToggle = $('chart-layers-toggle');
 const routeToggle = $('chart-route-toggle');
 const vfrToggle = $('chart-vfr');
 const followToggle = $('chart-follow');
+const trackToggle = $('chart-track');
+const clearTrackButton = $('chart-track-clear');
 const symbolToggle = $('chart-aircraft-style');
 const symbolMenu = $('chart-symbol-menu');
 const state = $('chart-data-state');
@@ -77,9 +79,86 @@ symbolMenu.onclick = event => {
 };
 followToggle.onclick = () => map.follow();
 
+let showTrack = true;
+try {
+  const savedTrack = localStorage.getItem('akiefb-chart-track-visible');
+  if (savedTrack === 'false') showTrack = false;
+} catch { /* Default to showing the historical track. */ }
+trackToggle.setAttribute('aria-pressed', String(showTrack));
+map.setShowTrack(showTrack);
+
+let trackVersion = null, trackSeq = 0, trackCount = 0, trackLoading = false, trackClearBusy = false;
+
+async function loadFullTrack() {
+  if (trackLoading) return;
+  trackLoading = true;
+  try {
+    const response = await fetch('/api/flight-track', { cache: 'no-store' });
+    if (!response.ok) return;
+    const result = await response.json();
+    trackVersion = result.version ?? null;
+    trackSeq = result.seq ?? 0;
+    trackCount = result.count ?? 0;
+    clearTrackButton.disabled = trackCount === 0 || trackClearBusy;
+    map.setTrack(result.segments ?? []);
+  } catch { /* Keep current track until next telemetry sync. */ }
+  finally { trackLoading = false; }
+}
+
+function syncTrack(summary) {
+  if (!summary) return;
+  clearTrackButton.disabled = summary.count === 0 || trackClearBusy;
+  if (summary.count === 0) {
+    if (trackCount !== 0 || trackVersion !== summary.version) {
+      trackVersion = summary.version;
+      trackSeq = 0;
+      trackCount = 0;
+      map.setTrack([]);
+    }
+    return;
+  }
+  if (trackVersion !== summary.version || summary.count < trackCount || summary.seq > trackSeq + 1) {
+    void loadFullTrack();
+    return;
+  }
+  if (summary.seq === trackSeq + 1 && summary.last) {
+    trackSeq = summary.seq;
+    trackCount = summary.count;
+    map.appendTrackPoint(summary.last, Boolean(summary.break));
+  }
+}
+
+trackToggle.onclick = () => {
+  showTrack = !showTrack;
+  trackToggle.setAttribute('aria-pressed', String(showTrack));
+  map.setShowTrack(showTrack);
+  try { localStorage.setItem('akiefb-chart-track-visible', String(showTrack)); } catch { /* Session-only. */ }
+};
+
+clearTrackButton.onclick = async () => {
+  if (trackClearBusy || clearTrackButton.disabled) return;
+  trackClearBusy = true;
+  clearTrackButton.disabled = true;
+  try {
+    const response = await fetch('/api/flight-track/clear', { method: 'POST', cache: 'no-store' });
+    if (response.ok) {
+      const result = await response.json();
+      trackVersion = result.version ?? trackVersion;
+      trackSeq = 0;
+      trackCount = 0;
+      map.setTrack([]);
+    }
+  } catch { /* Leave state unchanged if request fails. */ }
+  finally {
+    trackClearBusy = false;
+    clearTrackButton.disabled = trackCount === 0;
+  }
+};
+
 function updateAircraft() {
   if (panel.hidden) return;
   const { snapshot, fresh } = currentLive();
+  syncTrack(snapshot?.track);
   const latest = fresh ? snapshot?.latest : null;
   const lat = latest?.latitude, lon = latest?.longitude;
   const available = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
@@ -366,6 +445,7 @@ export function setChartPlan(next, departure, arrival) {
 
 export function refreshChart() {
   updateAircraft();
+  if (trackVersion === null) void loadFullTrack();
   routeWeather.show(routeOpen);
   for (const entry of Object.values(terminals)) loadTerminal(entry);
   if (fitPending) {
