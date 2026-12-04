@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.9.0", "4 Dec 2026", new string[]
+            {
+                "Aero Chart Pro MAP with ICAO symbology, palettes, and presets",
+                "Grid MORA, SUA, airway arrows/MEA, holdings, and inspect card",
+                "Heavy aircraft runway filter and 5-category EFB Settings",
+                "Dedicated Manuals tab in Bridge with logos and offline cache",
+                "Strict GitHub Sign-In Only access for manuals and voice packs",
+                "Redesigned Light and Night Flight Recovery dialog in Bridge",
+            }),
             new ReleaseNote("0.8.0", "4 Dec 2026", new string[]
             {
                 "Incremental Range updates, China mirrors, and themed update dialog",
@@ -50,14 +59,6 @@ namespace AkiEFB
                 "Portable builds include third-party licenses and API notices",
                 "Update xz to the official Windows release",
                 "VATSIM ATIS is the default; real feeds require authorization",
-            }),
-            new ReleaseNote("0.7.4", "3 Dec 2026", new string[]
-            {
-                "Boarding music keeps playing until pushback",
-                "Cabin PA gains a Music volume slider and a MUSIC key",
-                "A background track that stops by itself is restarted",
-                "OOOI IN records the first engine shutdown at the gate",
-                "Efficiency on DASH is a readout without a detail sheet",
             }),
         };
     }
