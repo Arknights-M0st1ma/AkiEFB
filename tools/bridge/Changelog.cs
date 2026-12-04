@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.8.0", "4 Dec 2026", new string[]
+            {
+                "Incremental Range updates, China mirrors, and themed update dialog",
+                "Manual doors_closed announcement trigger across all 9 cabin packs",
+                "Opt-in Minimize to tray on close with single-instance restore",
+                "Flight session auto-save and 1-hour recovery in launcher and EFB",
+                "Historical flight track on MAP with Track toggle and Clear Track",
+                "WCAG AA text contrast and dialog theming across all 15 airlines",
+            }),
             new ReleaseNote("0.7.7", "3 Dec 2026", new string[]
             {
                 "Replace DASH placeholders with a live Flight Status card",
@@ -49,11 +58,6 @@ namespace AkiEFB
                 "A background track that stops by itself is restarted",
                 "OOOI IN records the first engine shutdown at the gate",
                 "Efficiency on DASH is a readout without a detail sheet",
-            }),
-            new ReleaseNote("0.7.3", "2 Dec 2026", new string[]
-            {
-                "Lufthansa voice pack with boarding and de-boarding music",
-                "JAL Domestic is now JAL Domestic · Inbound HND",
             }),
         };
     }
