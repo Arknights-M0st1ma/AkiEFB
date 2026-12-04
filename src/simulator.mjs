@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { EfficiencyTracker } from './efficiency.mjs';
 import { LiveFlight } from './live-flight.mjs';
 import { NavlogRecorder } from './navlog.mjs';
+import { FlightTrack } from './flight-track.mjs';
 import { navlogSignature } from '../public/navlog-model.js';
 
 export class SimulatorService extends EventEmitter {
@@ -9,9 +10,10 @@ export class SimulatorService extends EventEmitter {
     super();
     this.simulator=simulator;this.navlogRecords=navlogRecords;
     this.connection='idle';this.error=null;this.latest=null;this.tracker=null;
+    this.track=new FlightTrack();
     this.generation=0;this.timeSource='simulator';
   }
-  state() { return { simulator:this.simulator, navlog:this.navlog?.result() ?? null, timeSource:this.timeSource, connection: this.connection, transport:this.transport, error: this.error, latest: this.latest, efficiency: this.tracker?.result() ?? null, live:this.live?.result() ?? null }; }
+  state() { return { simulator:this.simulator, navlog:this.navlog?.result() ?? null, timeSource:this.timeSource, connection: this.connection, transport:this.transport, error: this.error, latest: this.latest, efficiency: this.tracker?.result() ?? null, live:this.live?.result() ?? null, track:this.track.summary() }; }
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
     this.timeSource=source;this.live?.setTimeSource(source);this.publish();
@@ -22,6 +24,7 @@ export class SimulatorService extends EventEmitter {
       this.plan=plan;this.live.plan=plan;this.navlog.plan=plan;this.navlog.fixes=plan.planned.navlog ?? [];return;
     }
     this.plan=plan;this.live=new LiveFlight(plan,this.timeSource,this.simulator);this.tracker=null;
+    this.track.reset(key);
     const storageKey=this.simulator==='xplane'?key:`${this.simulator}:${key}`;
     this.navlog=new NavlogRecorder(plan,this.navlogRecords[storageKey],record=>{
       this.navlogRecords[storageKey]=record;
@@ -32,11 +35,44 @@ export class SimulatorService extends EventEmitter {
     if(this.latest && this.connection==='connected')this.accept(this.latest);
     this.publish();
   }
+  restoreSession({ plan, timeSource, live, tracker, track }) {
+    if (['simulator', 'real'].includes(timeSource)) this.timeSource = timeSource;
+    const key = `${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`;
+    this.plan = plan;
+    this.live = new LiveFlight(plan, this.timeSource, this.simulator);
+    if (live) this.live.restore(live);
+    this.track.reset(key);
+    if (track) this.track.restore(track);
+    const storageKey = this.simulator === 'xplane' ? key : `${this.simulator}:${key}`;
+    this.navlog = new NavlogRecorder(plan, this.navlogRecords[storageKey], record => {
+      this.navlogRecords[storageKey] = record;
+      const keys = Object.keys(this.navlogRecords);
+      if (keys.length > 30) delete this.navlogRecords[keys.find(k => k !== storageKey)];
+      this.emit('navlog', this.navlogRecords);
+    });
+    if (tracker && typeof tracker === 'object') {
+      try {
+        this.tracker = new EfficiencyTracker(plan, tracker.references || {});
+      } catch {
+        this.tracker = new EfficiencyTracker(plan);
+      }
+      this.tracker.restore(tracker);
+    } else {
+      this.tracker = null;
+    }
+    if (this.latest && this.connection === 'connected') this.accept(this.latest);
+    this.publish();
+  }
+  clearTrack() {
+    this.track.clear();
+    this.publish();
+  }
   accept(s) {
     if(s.totalMassKg<=0)throw new Error('Aircraft weight is unavailable. Wait for the flight to load.');
     const first=this.connection!=='connected';
     this.latest=s;this.connection='connected';this.error=null;
     this.live?.update(s);
+    this.track.record(s);
     if(this.live)this.navlog?.update(s,this.live.result());
     if(this.plan && !this.tracker && s.onGround && !s.paused && !s.replay) {
       const tracker=new EfficiencyTracker(this.plan);tracker.update(s);
@@ -49,6 +85,7 @@ export class SimulatorService extends EventEmitter {
     this.tracker?.invalidate(reason);
     this.live?.gap();
     this.navlog?.gap();
+    this.track.breakSegment();
     this.emit('gap');
   }
   interrupt(reason) {

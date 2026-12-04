@@ -46,6 +46,58 @@ export class LiveFlight {
   }
   event(s,source='sensed') {return {unix:this.unix,simulatorUnix:this.simulatorUnix,realUnix:this.realUnix,simTimeSec:s.simTimeSec,fuelKg:s.fuelKg,massKg:s.totalMassKg,source};}
   markOut(s) {if(!s.onGround || this.events.off || this.unix==null)throw new Error('Cannot mark OUT now');this.events.out=this.event(s,'manual');}
+  serialize() {
+    return {
+      timeSource: this.timeSource,
+      events: {
+        out: this.events.out ? { ...this.events.out } : null,
+        off: this.events.off ? { ...this.events.off } : null,
+        on: this.events.on ? { ...this.events.on } : null,
+        in: this.events.in ? { ...this.events.in } : null,
+      },
+      armed: this.armed,
+      warning: this.warning,
+      unix: this.unix ?? null,
+      simulatorUnix: this.simulatorUnix ?? null,
+      realUnix: this.realUnix ?? null,
+      clockPrevious: this.clock.previous ? { ...this.clock.previous } : null,
+    };
+  }
+  restore(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    if (['simulator', 'real'].includes(saved.timeSource)) this.timeSource = saved.timeSource;
+    const validEvent = e => e && typeof e === 'object' && finite(e.unix)
+      ? {
+          unix: e.unix,
+          simulatorUnix: finite(e.simulatorUnix) ? e.simulatorUnix : e.unix,
+          realUnix: finite(e.realUnix) ? e.realUnix : e.unix,
+          simTimeSec: finite(e.simTimeSec) ? e.simTimeSec : null,
+          fuelKg: finite(e.fuelKg) ? e.fuelKg : null,
+          massKg: finite(e.massKg) ? e.massKg : null,
+          source: typeof e.source === 'string' ? e.source : 'sensed',
+        }
+      : null;
+    this.events = {
+      out: validEvent(saved.events?.out),
+      off: validEvent(saved.events?.off),
+      on: validEvent(saved.events?.on),
+      in: validEvent(saved.events?.in),
+    };
+    this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.events.on);
+    this.warning = typeof saved.warning === 'string' ? saved.warning : null;
+    this.unix = finite(saved.unix) ? saved.unix : null;
+    this.simulatorUnix = finite(saved.simulatorUnix) ? saved.simulatorUnix : null;
+    this.realUnix = finite(saved.realUnix) ? saved.realUnix : null;
+    if (saved.clockPrevious && [saved.clockPrevious.zulu, saved.clockPrevious.unix, saved.clockPrevious.simTimeSec].every(finite)) {
+      this.clock.previous = {
+        zulu: saved.clockPrevious.zulu,
+        unix: saved.clockPrevious.unix,
+        simTimeSec: saved.clockPrevious.simTimeSec,
+      };
+    }
+    this.previous = null;
+    this.onCandidate = null;
+  }
   update(s) {
     this.latest=s;
     this.simulatorUnix=this.clock.read(s);

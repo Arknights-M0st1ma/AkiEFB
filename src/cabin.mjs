@@ -212,6 +212,56 @@ export class Cabin {
     this.flight = null;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
   }
+  serialize() {
+    return {
+      pack: this.pack,
+      auto: this.auto,
+      flightKey: this.flightKey ?? null,
+      simulator: this.simulator ?? null,
+      flight: this.flight ? {
+        eventsAtStart: this.flight.eventsAtStart ? { ...this.flight.eventsAtStart } : {},
+        out: Boolean(this.flight.out),
+        doorsClosed: Boolean(this.flight.doorsClosed),
+        boardingClosed: Boolean(this.flight.boardingClosed),
+        airborne: Boolean(this.flight.airborne),
+        finished: Boolean(this.flight.finished),
+        mutedPhase: typeof this.flight.mutedPhase === 'string' ? this.flight.mutedPhase : null,
+        arrivalTrack: typeof this.flight.arrivalTrack === 'string' ? this.flight.arrivalTrack : null,
+        lastSimTime: Number.isFinite(this.flight.lastSimTime) ? this.flight.lastSimTime : null,
+      } : null,
+      rules: this.rules.serialize(),
+    };
+  }
+  restore(saved, snapshot = null) {
+    this.stop();
+    this.stopMusic();
+    if (!saved || typeof saved !== 'object') return;
+    if (typeof saved.pack === 'string' && Object.hasOwn(cabinPackNames, saved.pack)) {
+      this.pack = saved.pack;
+    }
+    this.flightKey = typeof saved.flightKey === 'string' ? saved.flightKey : (snapshot?.live?.flightKey ?? null);
+    this.simulator = typeof saved.simulator === 'string' ? saved.simulator : (snapshot?.simulator ?? null);
+    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    if (saved.rules) this.rules.restore(saved.rules);
+    if (saved.flight && typeof saved.flight === 'object') {
+      this.flight = {
+        eventsAtStart: saved.flight.eventsAtStart && typeof saved.flight.eventsAtStart === 'object' ? { ...saved.flight.eventsAtStart } : {},
+        out: Boolean(saved.flight.out),
+        doorsClosed: Boolean(saved.flight.doorsClosed),
+        boardingClosed: Boolean(saved.flight.boardingClosed),
+        airborne: Boolean(saved.flight.airborne),
+        finished: Boolean(saved.flight.finished),
+        mutedPhase: typeof saved.flight.mutedPhase === 'string' ? saved.flight.mutedPhase : null,
+        arrivalTrack: typeof saved.flight.arrivalTrack === 'string' ? saved.flight.arrivalTrack : null,
+        lastSimTime: null,
+      };
+    } else {
+      this.flight = null;
+    }
+    this.auto = Boolean(saved.auto) && this.events().length > 0;
+    this.rules.gap();
+    if (snapshot) this.snapshot = snapshot;
+  }
   stopMusic() {
     if (!this.music) return;
     this.fadingMusic.add(this.music);

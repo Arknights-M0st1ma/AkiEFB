@@ -5,6 +5,7 @@
   --chart-grid:#75929c38;
   --chart-ink:#263c54;
   --chart-route:#8e2478;
+  --chart-track:#00897b;
   --chart-aircraft:#0877e2;
   --chart-departure:#176784;
   --chart-arrival:#985017;
@@ -42,6 +43,7 @@
   --chart-grid:#738b9a31;
   --chart-ink:#d8e4f1;
   --chart-route:#f1a9eb;
+  --chart-track:#4be3c8;
   --chart-aircraft:#70c8ff;
   --chart-departure:#8bd5ee;
   --chart-arrival:#ffc28e;
@@ -161,8 +163,9 @@
 .chart-tools {display:grid;justify-items:end;gap:4px;place-self:end;margin:10px}
 .chart-view .chart-tools button,.chart-view .chart-north {width:36px;padding:0}
 .chart-view .chart-tools button {font-size:19px}
-.chart-view #chart-follow:disabled {opacity:.5}
+.chart-view #chart-follow:disabled,.chart-view #chart-track-clear:disabled {opacity:.45;cursor:default}
 .chart-view #chart-follow[aria-pressed="true"] {background:#235980;border-color:#9bd6ff}
+.chart-view #chart-track[aria-pressed="true"] {background:#15494a;border-color:#5ed6c4}
 .chart-symbol-picker {position:relative}
 .chart-symbol-menu {
   position:absolute;right:calc(100% + 6px);top:0;display:grid;padding:4px;

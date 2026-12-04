@@ -71,8 +71,49 @@ function errorMessage(error) {
   return error.message;
 }
 
+function formatRecoveryAge(savedAt) {
+  if (!Number.isFinite(savedAt)) return '';
+  const mins = Math.max(0, Math.round((Date.now() - savedAt) / 60000));
+  if (mins < 1) return 'Saved just now';
+  return `Saved ${mins} min ago`;
+}
+
+function formatUtcHm(unix) {
+  if (!Number.isFinite(unix)) return null;
+  const iso = new Date(unix * 1000).toISOString();
+  return iso.slice(11, 16) + 'z';
+}
+
+function recoveryAirport(side, icao, iata, name) {
+  const code = /^[A-Z0-9]{3}$/u.test(iata ?? '') ? iata : (icao || '—');
+  $('recovery-' + side).textContent = code;
+  $('recovery-' + side + '-name').textContent = [code !== icao && icao, name].filter(Boolean).join(' · ');
+}
+
+async function recoveryRequest(action) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), bridgeTimeoutMs);
+  try {
+    const response = await fetch('/api/flight-recovery', {
+      method: action ? 'POST' : 'GET',
+      headers: action ? { Accept: 'application/json', 'Content-Type': 'application/json' } : { Accept: 'application/json' },
+      body: action ? JSON.stringify({ action }) : undefined,
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Recovery request failed (${response.status})`);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function bindFlightSetup({ changeFlight, setStatus }) {
   const dialog = $('flight-setup-dialog'), settings = $('settings-dialog');
+  const recoveryDialog = $('flight-recovery-dialog');
+  const recoveryMessage = $('recovery-message'), recoveryOooi = $('recovery-oooi');
+  const recoveryRestore = $('recovery-restore'), recoveryDiscard = $('recovery-discard');
   const preview = $('flight-preview'), message = $('flight-message'), fetchButton = $('flight-fetch');
   const confirm = $('flight-confirm'), confirmPrompt = $('flight-confirm-prompt');
   const cancel = $('flight-cancel'), settingsButton = $('flight-settings');
@@ -108,6 +149,54 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
     } catch { /* Keep the local copy until the launcher can take it. */ }
   }
   let draft = null, operation = null, active = null, bridgeId = null, restoring = false, showSetup = false;
+  let pendingRecovery = null, recoveryBusy = false;
+
+  function renderRecovery(summary) {
+    const f = summary.flight || {};
+    showAirlineSymbol('recovery', f.airline);
+    $('recovery-callsign').textContent = f.callsign || '—';
+    $('recovery-aircraft').textContent = [f.aircraft, f.registration].filter(Boolean).join(' · ');
+    $('recovery-phase').textContent = summary.phase || 'PREFLIGHT';
+    $('recovery-age').textContent = formatRecoveryAge(summary.savedAt);
+    recoveryAirport('origin', f.origin, f.originIata, f.originName);
+    recoveryAirport('destination', f.destination, f.destinationIata, f.destinationName);
+    const items = [
+      ['OUT', formatUtcHm(summary.events?.out)],
+      ['OFF', formatUtcHm(summary.events?.off)],
+      ['ON', formatUtcHm(summary.events?.on)],
+    ].filter(([, text]) => Boolean(text));
+    recoveryOooi.replaceChildren(...items.map(([label, text]) => {
+      const wrap = document.createElement('div');
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = label;
+      dd.textContent = text;
+      wrap.append(dt, dd);
+      return wrap;
+    }));
+    recoveryOooi.hidden = items.length === 0;
+  }
+
+  function showRecovery(summary) {
+    if (!summary || active) return;
+    pendingRecovery = summary;
+    renderRecovery(summary);
+    recoveryMessage.hidden = true;
+    recoveryMessage.textContent = '';
+    recoveryRestore.disabled = recoveryDiscard.disabled = recoveryBusy;
+    recoveryRestore.textContent = 'Restore flight';
+    if (dialog.open) { showSetup = false; dialog.close(); }
+    if (!settings.open && !recoveryDialog.open) {
+      recoveryDialog.showModal();
+      recoveryRestore.focus();
+    }
+    setStatus('idle', 'Previous flight available');
+  }
+
+  function closeRecovery() {
+    pendingRecovery = null;
+    if (recoveryDialog.open) recoveryDialog.close();
+  }
 
   function updateControls() {
     const confirming = operation?.action === 'confirm';
@@ -216,7 +305,7 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   }
 
   async function restore() {
-    if (restoring || operation || dialog.open || settings.open) return;
+    if (restoring || operation || dialog.open || settings.open || recoveryBusy) return;
     restoring = true;
     const current = active;
     try {
@@ -225,12 +314,45 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
       if (operation || active !== current) return;
       const newBridge = session?.bridgeId !== bridgeId;
       adopt(session);
-      if (newBridge && !active) await fetchPreview(true);
+      if (!active && session?.recovery) {
+        showRecovery(session.recovery);
+      } else {
+        if (pendingRecovery) closeRecovery();
+        if (newBridge && !active) await fetchPreview(true);
+      }
     } catch (error) {
       if (operation || active !== current) return;
       if (active) setStatus('stale', 'Desktop bridge unavailable');
       else importFailed(error);
     } finally { restoring = false; }
+  }
+
+  async function resolveRecovery(action) {
+    if (recoveryBusy || !pendingRecovery) return;
+    recoveryBusy = true;
+    recoveryRestore.disabled = recoveryDiscard.disabled = true;
+    recoveryRestore.textContent = action === 'restore' ? 'Restoring…' : 'Restore flight';
+    recoveryMessage.hidden = true;
+    try {
+      const result = await recoveryRequest(action);
+      closeRecovery();
+      if (action === 'restore' && result.flight) {
+        adopt(result);
+      } else if (!active) {
+        await fetchPreview(true);
+      }
+    } catch (error) {
+      recoveryMessage.textContent = errorMessage(error);
+      recoveryMessage.hidden = false;
+      if (/expired|no longer available/i.test(error.message)) {
+        closeRecovery();
+        if (!active) void fetchPreview(true);
+      }
+    } finally {
+      recoveryBusy = false;
+      recoveryRestore.disabled = recoveryDiscard.disabled = false;
+      recoveryRestore.textContent = 'Restore flight';
+    }
   }
 
 
@@ -253,6 +375,9 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
     dialog.close();
     adopt(session);
   };
+  recoveryRestore.onclick = () => void resolveRecovery('restore');
+  recoveryDiscard.onclick = () => void resolveRecovery('discard');
+  recoveryDialog.oncancel = event => { event.preventDefault(); };
   fetchButton.onclick = () => void fetchPreview();
   settingsButton.onclick = openSettings;
   cancel.onclick = cancelSetup;
@@ -263,7 +388,13 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void restore(); });
   document.addEventListener(TELEMETRY_EVENT, () => {
     const { snapshot } = currentLive();
-    if (snapshot?.bridgeId && (snapshot.bridgeId !== bridgeId || snapshot.flightId !== (active?.id ?? null))) void restore();
+    if (!snapshot) return;
+    if (snapshot.recovery && !active) {
+      if (pendingRecovery?.id !== snapshot.recovery.id || !recoveryDialog.open) showRecovery(snapshot.recovery);
+    } else if (!snapshot.recovery && pendingRecovery) {
+      closeRecovery();
+    }
+    if (snapshot.bridgeId && (snapshot.bridgeId !== bridgeId || snapshot.flightId !== (active?.id ?? null))) void restore();
   });
   return { openSettings, importFlight: () => void fetchPreview(), startup: restore() };
 }

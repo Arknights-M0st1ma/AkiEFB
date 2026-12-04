@@ -190,98 +190,629 @@ namespace AkiEFB.Bridge
         }
     }
 
+    internal sealed class ThemedProgressBar : Control
+    {
+        readonly Color _track, _fill;
+        readonly System.Windows.Forms.Timer _pulseTimer;
+        double _value;
+        bool _indeterminate;
+        float _pulsePos;
+
+        internal ThemedProgressBar(Color track, Color fill)
+        {
+            _track = track;
+            _fill = fill;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Height = 6;
+            _pulseTimer = new System.Windows.Forms.Timer { Interval = 24 };
+            _pulseTimer.Tick += delegate
+            {
+                _pulsePos += 0.032f;
+                if (_pulsePos > 1.35f) _pulsePos = -0.35f;
+                Invalidate();
+            };
+        }
+
+        internal void SetIdle()
+        {
+            _indeterminate = false;
+            _value = 0;
+            _pulseTimer.Stop();
+            Invalidate();
+        }
+
+        internal void SetIndeterminate()
+        {
+            _indeterminate = true;
+            _pulsePos = -0.35f;
+            _pulseTimer.Start();
+            Invalidate();
+        }
+
+        internal void SetProgress(double ratio)
+        {
+            _indeterminate = false;
+            _pulseTimer.Stop();
+            if (ratio < 0) ratio = 0;
+            if (ratio > 1) ratio = 1;
+            _value = ratio;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w <= 0 || h <= 0) return;
+            using (var trackBrush = new SolidBrush(_track)) g.FillRectangle(trackBrush, 0, 0, w, h);
+            using (var fillBrush = new SolidBrush(_fill))
+            {
+                if (_indeterminate)
+                {
+                    int segW = Math.Max(40, (int)(w * 0.28f));
+                    int x = (int)(_pulsePos * w);
+                    g.FillRectangle(fillBrush, x, 0, segW, h);
+                }
+                else if (_value > 0)
+                {
+                    int fillW = Math.Max(4, (int)Math.Round(w * _value));
+                    g.FillRectangle(fillBrush, 0, 0, Math.Min(w, fillW), h);
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _pulseTimer.Stop();
+                _pulseTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal sealed class UpdateForm : Form
     {
-        readonly string root, node;
-        readonly Action<string> install;
-        readonly TextBox token = new TextBox { UseSystemPasswordChar = true, Dock = DockStyle.Fill };
-        readonly CheckBox remember = new CheckBox { Text = "Save token on this PC (encrypted by Windows)", Checked = true, AutoSize = true };
-        readonly Label status = new Label { Text = "Check the installation for updates or files that need repair.", Dock = DockStyle.Fill, AutoSize = false };
-        readonly Button check = new Button { Text = "Check for updates", AutoSize = true };
-        readonly Button apply = new Button { Text = "Download and update", AutoSize = true, Enabled = false };
-        bool busy;
-        string Credential { get { return Path.Combine(root, ".local", "updater", "credential.bin"); } }
-        internal UpdateForm(string root, string node, Action<string> install)
+        readonly string _root, _node, _currentVersion;
+        readonly Action<string> _install;
+        readonly Color _cBg, _cCard, _cLine, _cText, _cStrong, _cMuted, _cAccent, _cAccentDisabled, _cBtnText, _cGreen, _cRed, _cTrack;
+        readonly Label _versionBadge;
+        readonly Label _headline;
+        readonly Label _meta;
+        readonly TextBox _notes;
+        readonly ThemedProgressBar _progress;
+        readonly Label _progressText;
+        readonly Button _check;
+        readonly Button _close;
+        readonly Button _apply;
+        bool _busy;
+        string _lastMirror = "";
+
+        internal UpdateForm(string root, string node, bool night, Action<string> install)
         {
-            this.root = root; this.node = node; this.install = install;
-            Text = "AkiEFB · Software Update"; StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(510, 300); MinimumSize = Size; MaximizeBox = false;
-            Font = new Font("Segoe UI", 10); AutoScaleMode = AutoScaleMode.Dpi;
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 6 };
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30)); grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38)); grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 35)); grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            string version = "";
-            try { version = Convert.ToString(UpdateInstaller.Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(root, "package.json")))["version"]); } catch { }
-            grid.Controls.Add(new Label { Text = "Current version v" + version + "  ·  GitHub Releases", AutoSize = true }, 0, 0);
-            var link = new LinkLabel { Text = "GitHub token (optional for public releases)", AutoSize = true };
-            link.LinkClicked += delegate { Process.Start("https://github.com/settings/personal-access-tokens/new"); };
-            grid.Controls.Add(link, 0, 1); grid.Controls.Add(token, 0, 2); grid.Controls.Add(remember, 0, 3); grid.Controls.Add(status, 0, 4);
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            buttons.Controls.Add(apply); buttons.Controls.Add(check); grid.Controls.Add(buttons, 0, 5); Controls.Add(grid);
-            try { token.Text = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Credential), null, DataProtectionScope.CurrentUser)); }
-            catch { }
-            check.Click += delegate { Run("check"); }; apply.Click += delegate { Run("prepare"); };
-            FormClosing += delegate(object sender, FormClosingEventArgs e) { if (busy) e.Cancel = true; };
+            _root = root;
+            _node = node;
+            _install = install;
+            _currentVersion = ReadLocalVersion(root);
+
+            if (night)
+            {
+                _cBg = Color.FromArgb(16, 18, 23);
+                _cCard = Color.FromArgb(24, 27, 34);
+                _cLine = Color.FromArgb(44, 50, 60);
+                _cText = Color.FromArgb(230, 234, 240);
+                _cStrong = Color.FromArgb(246, 248, 251);
+                _cMuted = Color.FromArgb(150, 159, 172);
+                _cAccent = Color.FromArgb(134, 176, 214);
+                _cAccentDisabled = Color.FromArgb(46, 54, 66);
+                _cBtnText = Color.FromArgb(16, 18, 23);
+                _cGreen = Color.FromArgb(64, 199, 143);
+                _cRed = Color.FromArgb(230, 104, 96);
+                _cTrack = Color.FromArgb(34, 39, 49);
+            }
+            else
+            {
+                _cBg = Color.FromArgb(243, 246, 250);
+                _cCard = Color.FromArgb(255, 255, 255);
+                _cLine = Color.FromArgb(220, 227, 237);
+                _cText = Color.FromArgb(27, 36, 48);
+                _cStrong = Color.FromArgb(15, 23, 32);
+                _cMuted = Color.FromArgb(108, 119, 135);
+                _cAccent = Color.FromArgb(63, 97, 120);
+                _cAccentDisabled = Color.FromArgb(196, 206, 218);
+                _cBtnText = Color.FromArgb(255, 255, 255);
+                _cGreen = Color.FromArgb(5, 150, 105);
+                _cRed = Color.FromArgb(214, 45, 45);
+                _cTrack = Color.FromArgb(224, 231, 240);
+            }
+
+            Text = "AkiEFB · Software Update";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(548, 452);
+            BackColor = _cBg;
+            ForeColor = _cText;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(24, 20, 24, 20),
+                ColumnCount = 1,
+                RowCount = 6,
+                BackColor = _cBg,
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // header
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // headline
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // meta
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // release notes card
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // progress
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f)); // footer buttons
+
+            var header = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                BackColor = _cBg,
+                Margin = new Padding(0, 0, 0, 8),
+            };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var title = new Label
+            {
+                Text = "Software Update",
+                Font = new Font("Segoe UI Semibold", 13.5f),
+                ForeColor = _cStrong,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0),
+            };
+            _versionBadge = new Label
+            {
+                Text = _currentVersion.Length > 0 ? "v" + _currentVersion : "",
+                Font = new Font("Segoe UI", 9f),
+                ForeColor = _cMuted,
+                AutoSize = true,
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(8, 5, 0, 0),
+            };
+            header.Controls.Add(title, 0, 0);
+            header.Controls.Add(_versionBadge, 1, 0);
+
+            _headline = new Label
+            {
+                Text = "Checking for updates…",
+                Font = new Font("Segoe UI Semibold", 10f),
+                ForeColor = _cText,
+                AutoSize = true,
+                MaximumSize = new Size(498, 0),
+                Margin = new Padding(0, 0, 0, 3),
+            };
+
+            _meta = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8.8f),
+                ForeColor = _cMuted,
+                AutoSize = true,
+                MaximumSize = new Size(498, 0),
+                Margin = new Padding(0, 0, 0, 12),
+            };
+
+            var cardBorder = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(1),
+                BackColor = _cLine,
+                Margin = new Padding(0, 0, 0, 14),
+            };
+            var cardInner = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(14, 12, 10, 12),
+                BackColor = _cCard,
+            };
+            _notes = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BorderStyle = BorderStyle.None,
+                BackColor = _cCard,
+                ForeColor = _cText,
+                Font = new Font("Segoe UI", 9.2f),
+                TabStop = false,
+                Text = "Connecting to GitHub Releases…",
+            };
+            cardInner.Controls.Add(_notes);
+            cardBorder.Controls.Add(cardInner);
+
+            var progressWrap = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                AutoSize = true,
+                BackColor = _cBg,
+                Margin = new Padding(0, 0, 0, 12),
+            };
+            progressWrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 6f));
+            progressWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _progress = new ThemedProgressBar(_cTrack, _cAccent)
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+            };
+            _progressText = new Label
+            {
+                Text = " ",
+                Font = new Font("Segoe UI", 8.5f),
+                ForeColor = _cMuted,
+                AutoSize = true,
+                MaximumSize = new Size(498, 0),
+                Margin = new Padding(0, 5, 0, 0),
+            };
+            progressWrap.Controls.Add(_progress, 0, 0);
+            progressWrap.Controls.Add(_progressText, 0, 1);
+
+            var footer = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 4,
+                RowCount = 1,
+                BackColor = _cBg,
+                Margin = new Padding(0),
+            };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _check = MakeSecondaryButton("Check again", 112);
+            _check.Margin = new Padding(0);
+
+            _close = MakeSecondaryButton("Close", 86);
+            _close.Margin = new Padding(0, 0, 10, 0);
+            _close.DialogResult = DialogResult.Cancel;
+
+            _apply = new Button
+            {
+                Text = "Download & Update",
+                Width = 154,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI Semibold", 9.5f),
+                Margin = new Padding(0),
+            };
+            _apply.FlatAppearance.BorderSize = 0;
+            SetApplyEnabled(false);
+
+            footer.Controls.Add(_check, 0, 0);
+            footer.Controls.Add(_close, 2, 0);
+            footer.Controls.Add(_apply, 3, 0);
+
+            layout.Controls.Add(header, 0, 0);
+            layout.Controls.Add(_headline, 0, 1);
+            layout.Controls.Add(_meta, 0, 2);
+            layout.Controls.Add(cardBorder, 0, 3);
+            layout.Controls.Add(progressWrap, 0, 4);
+            layout.Controls.Add(footer, 0, 5);
+            Controls.Add(layout);
+
+            CancelButton = _close;
+            _check.Click += delegate { Run("check"); };
+            _apply.Click += delegate { Run("prepare"); };
+            FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy) e.Cancel = true; };
+            Shown += delegate { Run("check"); };
         }
-        void UI(Action action) { if (!IsDisposed) BeginInvoke(action); }
-        void Run(string mode)
+
+        Button MakeSecondaryButton(string text, int width)
         {
-            if (busy) return;
-            string secret = token.Text.Trim();
+            var btn = new Button
+            {
+                Text = text,
+                Width = width,
+                Height = 36,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _cCard,
+                ForeColor = _cText,
+                Font = new Font("Segoe UI", 9.3f),
+                Cursor = Cursors.Hand,
+            };
+            btn.FlatAppearance.BorderColor = _cLine;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        void SetApplyEnabled(bool enabled)
+        {
+            _apply.Enabled = enabled;
+            _apply.BackColor = enabled ? _cAccent : _cAccentDisabled;
+            _apply.ForeColor = enabled ? _cBtnText : _cMuted;
+            _apply.Cursor = enabled ? Cursors.Hand : Cursors.Default;
+            AcceptButton = enabled ? _apply : null;
+        }
+
+        void SetSecondaryEnabled(Button btn, bool enabled)
+        {
+            btn.Enabled = enabled;
+            btn.ForeColor = enabled ? _cText : _cMuted;
+            btn.Cursor = enabled ? Cursors.Hand : Cursors.Default;
+        }
+
+        static string ReadLocalVersion(string root)
+        {
             try
             {
-                if (remember.Checked && secret.Length > 0)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(Credential));
-                    File.WriteAllBytes(Credential, ProtectedData.Protect(Encoding.UTF8.GetBytes(secret), null, DataProtectionScope.CurrentUser));
-                }
-                else if (File.Exists(Credential)) File.Delete(Credential);
+                var pkg = UpdateInstaller.Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(root, "package.json"), Encoding.UTF8));
+                object v;
+                return pkg != null && pkg.TryGetValue("version", out v) ? Convert.ToString(v) : "";
             }
-            catch (Exception e) { status.Text = "Could not save credentials: " + e.Message; return; }
-            busy = true; check.Enabled = apply.Enabled = token.Enabled = remember.Enabled = false; status.Text = "Connecting to GitHub…";
+            catch { return ""; }
+        }
+
+        static string FormatBytes(double bytes)
+        {
+            if (bytes <= 0) return "0 KB";
+            if (bytes < 1024 * 1024) return Math.Max(1, Math.Round(bytes / 1024.0)).ToString("0") + " KB";
+            return (bytes / 1048576.0).ToString("0.00") + " MB";
+        }
+
+        static string FormatReleaseNotes(string raw, string version)
+        {
+            if (String.IsNullOrWhiteSpace(raw))
+            {
+                return "Release v" + version + " is ready to install.\r\n\r\nSettings, navigation databases, and local data under .local/ are preserved.";
+            }
+            string normalized = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+            var lines = normalized.Split('\n');
+            var sb = new StringBuilder();
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.TrimEnd();
+                if (line.StartsWith("### ", StringComparison.Ordinal)) line = line.Substring(4).Trim();
+                else if (line.StartsWith("## ", StringComparison.Ordinal)) line = line.Substring(3).Trim();
+                else if (line.StartsWith("# ", StringComparison.Ordinal)) line = line.Substring(2).Trim();
+                else if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal)) line = "• " + line.Substring(2);
+                line = line.Replace("**", "").Replace("`", "");
+                if (sb.Length > 0) sb.Append("\r\n");
+                sb.Append(line);
+            }
+            return sb.ToString().Trim();
+        }
+
+        static string GetString(Dictionary<string, object> evt, string key)
+        {
+            object value;
+            return evt != null && evt.TryGetValue(key, out value) && value != null ? Convert.ToString(value) : "";
+        }
+
+        static bool GetBool(Dictionary<string, object> evt, string key)
+        {
+            object value;
+            if (evt == null || !evt.TryGetValue(key, out value) || value == null) return false;
+            try { return Convert.ToBoolean(value); } catch { return false; }
+        }
+
+        static double GetDouble(Dictionary<string, object> evt, string key)
+        {
+            object value;
+            if (evt == null || !evt.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToDouble(value); } catch { return 0; }
+        }
+
+        static int GetInt(Dictionary<string, object> evt, string key)
+        {
+            object value;
+            if (evt == null || !evt.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToInt32(value); } catch { return 0; }
+        }
+
+        void UI(Action action) { if (!IsDisposed) BeginInvoke(action); }
+
+        void SetNotes(string text)
+        {
+            _notes.Text = text;
+            _notes.SelectionStart = 0;
+            _notes.SelectionLength = 0;
+        }
+
+        void Run(string mode)
+        {
+            if (_busy) return;
+            _busy = true;
+            SetSecondaryEnabled(_check, false);
+            SetSecondaryEnabled(_close, false);
+            SetApplyEnabled(false);
+
+            bool preparing = mode == "prepare";
+            _headline.ForeColor = _cText;
+            _headline.Text = preparing ? "Downloading update…" : "Checking for updates…";
+            _progressText.Text = preparing ? "Preparing download…" : "Contacting GitHub Releases…";
+            _progress.SetIndeterminate();
+
+            string stickyMirror = _lastMirror;
             new Thread(delegate()
             {
                 try
                 {
-                    var info = new ProcessStartInfo(node, "\"scripts/update.mjs\"") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 };
+                    var info = new ProcessStartInfo(_node, "\"scripts/update.mjs\"")
+                    {
+                        WorkingDirectory = _root,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        StandardOutputEncoding = Encoding.UTF8,
+                    };
                     using (var p = Process.Start(info))
                     {
-                        p.ErrorDataReceived += delegate { }; p.BeginErrorReadLine();
-                        byte[] request = Encoding.UTF8.GetBytes(UpdateInstaller.Json.Serialize(new { root = root, token = secret, mode = mode }));
-                        p.StandardInput.BaseStream.Write(request, 0, request.Length); p.StandardInput.Close();
-                        string line; bool result = false;
+                        p.ErrorDataReceived += delegate { };
+                        p.BeginErrorReadLine();
+                        byte[] request = Encoding.UTF8.GetBytes(UpdateInstaller.Json.Serialize(new
+                        {
+                            root = _root,
+                            mode = mode,
+                            mirror = stickyMirror,
+                        }));
+                        p.StandardInput.BaseStream.Write(request, 0, request.Length);
+                        p.StandardInput.Close();
+
+                        string line;
+                        bool completed = false;
                         while ((line = p.StandardOutput.ReadLine()) != null)
                         {
+                            if (String.IsNullOrWhiteSpace(line)) continue;
                             var evt = UpdateInstaller.Json.Deserialize<Dictionary<string, object>>(line);
-                            string type = Convert.ToString(evt["type"]);
-                            if (type == "error") throw new IOException(Convert.ToString(evt["message"]));
-                            if (type == "progress") { string message = Convert.ToString(evt["message"]); UI(delegate { status.Text = message; }); }
+                            string type = GetString(evt, "type");
+                            if (type == "error") throw new IOException(GetString(evt, "message"));
+                            if (type == "progress")
+                            {
+                                string msg = GetString(evt, "message");
+                                double received = GetDouble(evt, "received");
+                                double total = GetDouble(evt, "total");
+                                UI(delegate
+                                {
+                                    if (total > 0)
+                                    {
+                                        _progress.SetProgress(received / total);
+                                        _progressText.Text = msg + "  (" + FormatBytes(received) + " / " + FormatBytes(total) + ")";
+                                    }
+                                    else
+                                    {
+                                        _progress.SetIndeterminate();
+                                        _progressText.Text = msg;
+                                    }
+                                });
+                            }
                             if (type == "result")
                             {
-                                result = true;
-                                bool ahead = evt.ContainsKey("ahead") && Convert.ToBoolean(evt["ahead"]);
-                                int count = Convert.ToInt32(evt["count"]), removed = evt.ContainsKey("removed") ? Convert.ToInt32(evt["removed"]) : 0;
-                                bool available = evt.ContainsKey("updateAvailable") ? Convert.ToBoolean(evt["updateAvailable"]) : count + removed > 0;
-                                string message;
-                                if (ahead) message = "This installation is newer than the latest release.";
-                                else if (!available) message = "Up to date. All application files passed verification.";
-                                else if (evt.ContainsKey("packageBytes"))
-                                    message = "Windows portable package v" + evt["version"] + " is available.\nDownload size: " + (Convert.ToDouble(evt["packageBytes"]) / 1048576).ToString("0.00") + " MB";
-                                else message = "v" + evt["version"] + " has " + count + " files to download and " + removed + " obsolete files to remove.\nUncompressed size of changed files: " + (Convert.ToDouble(evt["bytes"]) / 1048576).ToString("0.00") + " MB";
-                                UI(delegate { status.Text = message; apply.Enabled = !ahead && available; });
+                                completed = true;
+                                bool ahead = GetBool(evt, "ahead");
+                                bool available = GetBool(evt, "updateAvailable");
+                                bool incremental = GetBool(evt, "incremental");
+                                string current = GetString(evt, "current");
+                                string version = GetString(evt, "version");
+                                string source = GetString(evt, "source");
+                                string mirror = GetString(evt, "mirror");
+                                string releaseNotes = GetString(evt, "releaseNotes");
+                                int count = GetInt(evt, "count");
+                                int removed = GetInt(evt, "removed");
+                                double downloadBytes = GetDouble(evt, "downloadBytes");
+                                double packageBytes = GetDouble(evt, "packageBytes");
+
+                                UI(delegate
+                                {
+                                    _lastMirror = mirror;
+                                    string badge = "v" + current;
+                                    if (!String.IsNullOrEmpty(version) && version != current) badge = "v" + current + " → v" + version;
+                                    if (!String.IsNullOrEmpty(source)) badge += "  ·  " + source;
+                                    _versionBadge.Text = badge;
+
+                                    _progress.SetIdle();
+                                    _progressText.Text = " ";
+
+                                    if (ahead)
+                                    {
+                                        _headline.ForeColor = _cGreen;
+                                        _headline.Text = "Ahead of latest release (v" + version + ")";
+                                        _meta.Text = "Current installation v" + current + " is newer than the published release.";
+                                        SetNotes(FormatReleaseNotes(releaseNotes, version));
+                                        SetApplyEnabled(false);
+                                    }
+                                    else if (!available)
+                                    {
+                                        _headline.ForeColor = _cGreen;
+                                        _headline.Text = "AkiEFB is up to date";
+                                        _meta.Text = "v" + current + "  ·  All application files verified";
+                                        SetNotes(String.IsNullOrWhiteSpace(releaseNotes)
+                                            ? "You are running the latest version (v" + current + ").\r\n\r\nAll managed application files match the published release manifest."
+                                            : FormatReleaseNotes(releaseNotes, version));
+                                        SetApplyEnabled(false);
+                                    }
+                                    else
+                                    {
+                                        _headline.ForeColor = _cStrong;
+                                        _headline.Text = current == version
+                                            ? "Repair available for v" + version
+                                            : "Update available · v" + version;
+
+                                        if (incremental)
+                                        {
+                                            string filesPart = count + " file" + (count == 1 ? "" : "s");
+                                            if (removed > 0) filesPart += ", " + removed + " removed";
+                                            string sizePart = FormatBytes(downloadBytes);
+                                            if (packageBytes > 0 && downloadBytes < packageBytes)
+                                                sizePart += " incremental (full " + FormatBytes(packageBytes) + ")";
+                                            _meta.Text = filesPart + "  ·  " + sizePart;
+                                        }
+                                        else if (packageBytes > 0)
+                                        {
+                                            _meta.Text = "Full package download  ·  " + FormatBytes(packageBytes);
+                                        }
+                                        else
+                                        {
+                                            _meta.Text = "Ready to download v" + version;
+                                        }
+
+                                        SetNotes(FormatReleaseNotes(releaseNotes, version));
+                                        SetApplyEnabled(true);
+                                    }
+                                });
                             }
                             if (type == "prepared")
                             {
-                                result = true;
-                                string job = Convert.ToString(evt["job"]);
-                                UI(delegate { busy = false; install(job); Close(); });
+                                completed = true;
+                                string job = GetString(evt, "job");
+                                UI(delegate
+                                {
+                                    _progress.SetProgress(1.0);
+                                    _progressText.Text = "Verified. Restarting launcher to apply update…";
+                                    _busy = false;
+                                    _install(job);
+                                    Close();
+                                });
                             }
                         }
                         p.WaitForExit();
-                        if (p.ExitCode != 0 || !result) throw new IOException("The update check did not finish. Try again.");
+                        if (p.ExitCode != 0 || !completed) throw new IOException("The update did not finish. Try again.");
                     }
                 }
-                catch (Exception e) { string message = e.Message; UI(delegate { status.Text = message; apply.Enabled = false; }); }
-                finally { UI(delegate { busy = false; check.Enabled = token.Enabled = remember.Enabled = true; }); }
+                catch (Exception e)
+                {
+                    string message = e.Message;
+                    UI(delegate
+                    {
+                        _progress.SetIdle();
+                        _progressText.Text = " ";
+                        _headline.ForeColor = _cRed;
+                        _headline.Text = preparing ? "Update failed" : "Unable to check for updates";
+                        _meta.Text = "No installed files were modified.";
+                        SetNotes(message);
+                        SetApplyEnabled(false);
+                    });
+                }
+                finally
+                {
+                    UI(delegate
+                    {
+                        _busy = false;
+                        SetSecondaryEnabled(_check, true);
+                        SetSecondaryEnabled(_close, true);
+                    });
+                }
             }) { IsBackground = true }.Start();
         }
     }

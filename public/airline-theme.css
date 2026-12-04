@@ -96,7 +96,16 @@
   color-scheme: var(--brand-scheme);
 }
 
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog) {
+[data-airline-theme] button:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--brand-text) 7%, transparent);
+}
+[data-airline-theme] button:disabled {
+  color: color-mix(in srgb, var(--brand-muted) 65%, transparent);
+}
+
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view,
+  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
 }
@@ -129,9 +138,10 @@
 [data-airline-theme] #refresh { color: var(--brand-accent); }
 
 [data-airline-theme] .dashboard .panel { box-shadow: inset 0 0 0 1px var(--brand-border); }
-[data-airline-theme] .dashboard :is(.chevron, .aircraft-times b, .aircraft-fuel b, .actual-fuel-field b, .flight-status-grid b, .otp-table td, .airport-table td:first-child) {
+[data-airline-theme] .dashboard :is(.chevron, .aircraft-times b, .aircraft-fuel b, .actual-fuel-field b, .flight-status-grid b, .otp-table td, .airport-table td:first-child, .balance-summary > div) {
   color: var(--brand-text);
 }
+[data-airline-theme] .dashboard .weight-table td[data-alert=true] { color: var(--brand-danger) !important; }
 [data-airline-theme] .dashboard :is(.airport-table td, .fuel-table td:first-child, .fuel-table td:nth-child(n+3), .weight-table td:first-child, .weight-table td:nth-child(n+3), .load-table td:last-child, .load-meta, .aircraft-fuel small, .flight-status-link, .flight-status-grid small, .otp-table tbody th, .otp-table thead th, .otp-zones, .balance-summary span) {
   color: var(--brand-muted);
 }
@@ -169,47 +179,75 @@
 [data-airline-theme] .dashboard .actual-fuel-field[data-xp=true] small { color: var(--brand-sim); }
 
 [data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files) { background: var(--brand-canvas); }
-[data-airline-theme] :is(.docs-header, .docs-bookmarks, #settings-dialog, #flight-setup-dialog) {
+[data-airline-theme] :is(.docs-header, .docs-bookmarks,
+  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog) {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog)::backdrop { background: var(--brand-overlay); }
-[data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog) :is(.chevron, .otp-back) {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog)::backdrop {
+  background: var(--brand-overlay);
+}
+[data-airline-theme] dialog .dialog-heading .icon-button { color: var(--brand-text); }
+[data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(.chevron, .otp-back) {
   color: var(--brand-accent);
 }
 [data-airline-theme] :is(.docs-header button:not(.otp-back):not(:disabled), .docs-bookmarks button, #docs-cloud-signin,
-  .docs-reader p, #docs-catalog-status, #docs-bookmark-status, #settings-dialog input, #settings-dialog select) {
+  .docs-reader p, #docs-catalog-status, #docs-bookmark-status,
+  dialog input, dialog select, dialog textarea, dialog .secondary, #flight-settings:not(.primary)) {
   background: var(--brand-raised);
   color: var(--brand-text);
   border-color: var(--brand-border);
   color-scheme: var(--brand-scheme);
 }
-[data-airline-theme] :is(#docs-current, .docs-file small, #settings-dialog .settings-help, #time-source-state) {
+[data-airline-theme] :is(#docs-current, .docs-file small, dialog .settings-help, #time-source-state,
+  #efficiency-details dt, .efficiency-help, #note-state, .oooi-times dt) {
   color: var(--brand-muted);
 }
+[data-airline-theme] :is(#settings-message, #crew-message, #xp-state, #log-direct-message, #log-record-message) {
+  color: var(--brand-warning);
+}
+[data-airline-theme] .oooi-content h2 { color: var(--brand-text); }
+[data-airline-theme] #oooi-delta[data-sign="early"] { color: var(--brand-positive); }
+[data-airline-theme] #oooi-delta[data-sign="late"] { color: var(--brand-danger); }
+[data-airline-theme] .oooi-progress { background: var(--brand-border); }
+[data-airline-theme] .oooi-progress i { background: var(--brand-accent); }
 [data-airline-theme] .docs-files details + details { border-color: var(--brand-border); }
 [data-airline-theme] :is(.docs-file[aria-current=true], .docs-header button[aria-expanded=true]) {
   background: var(--brand-raised);
   color: var(--brand-accent);
 }
 [data-airline-theme] .docs-file[aria-current=true] { box-shadow: inset 3px 0 var(--brand-accent); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .primary {
+[data-airline-theme] dialog .primary {
   background: var(--brand-accent);
   color: var(--brand-on-accent);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview {
+[data-airline-theme] :is(#flight-setup-dialog, #flight-recovery-dialog) .flight-cancel {
+  background: color-mix(in srgb, var(--brand-danger) 12%, var(--brand-surface));
+  border-color: color-mix(in srgb, var(--brand-danger) 42%, var(--brand-border));
+  color: var(--brand-danger);
+}
+[data-airline-theme] :is(#flight-setup-dialog, #flight-recovery-dialog) .flight-cancel:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-danger) 20%, var(--brand-surface));
+}
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview {
   background: var(--brand-raised);
   border-color: var(--brand-border);
+  color: var(--brand-text);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview h3 { color: var(--brand-text); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview-route { border-color: var(--brand-border); }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) :is(#preview-aircraft, .flight-preview-route span, .flight-preview-route time) {
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview h3 { color: var(--brand-text); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview-route { border-color: var(--brand-border); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(#preview-aircraft, #recovery-aircraft, .flight-preview-route span, .flight-preview-route time, .flight-preview-block span, .recovery-age, .recovery-oooi dt, #flight-message, #flight-confirm-prompt, #recovery-message) {
   color: var(--brand-muted);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog) .flight-preview-route > span { color: var(--brand-accent); }
-[data-airline-theme] #settings-dialog :is(#settings-message, .flight-cancel) { color: var(--brand-warning); }
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, #settings-dialog, #flight-setup-dialog) :focus-visible {
+[data-airline-theme] #flight-recovery-dialog .recovery-oooi { border-color: var(--brand-border); }
+[data-airline-theme] #flight-recovery-dialog :is(.recovery-oooi dd, #recovery-phase) { color: var(--brand-text); }
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) .flight-preview-route > span { color: var(--brand-accent); }
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view,
+  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog) :focus-visible {
   outline-color: var(--brand-accent);
 }
 
@@ -228,6 +266,10 @@
 }
 [data-airline-theme] .gm-view button:hover:not(:disabled) { background: var(--brand-raised); }
 [data-airline-theme] :is(.gm-field input, .gm-field button) { color: var(--brand-text); }
+[data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty, .gm-credits small, .gm-credits a) {
+  color: var(--brand-muted);
+}
+[data-airline-theme] #gm-stand-state[data-state="found"] { color: var(--brand-positive); }
 
 /* ------------------------------------------------------------ basemap tiles
    The WX and OTP maps draw the Natural Earth basemap, which picks its colours
@@ -331,31 +373,73 @@
 /* ------------------------------------------------- labels, captions, values
    These views hardcode dark-theme greys, which disappear on the day canvas. */
 [data-airline-theme] :is(.dep-airport-meta, .dep-clearance-grid dt, .dep-airport-brief dt, .dep-weather h3 small,
-  .dep-options-popup > span, .dep-runway small) {
+  .dep-options-popup > span, .dep-runway small, #dep-atis-reports small,
+  .arr-times dt, .arr-fuel-notes dt, .arr-frequencies dt, .arr-wind-source button:not([aria-pressed="true"]), .arr-wind-note,
+  .arr-eta-periods small, .arr-atis-reports small, .arr-diversion-table td:last-child) {
   color: var(--brand-muted);
 }
-[data-airline-theme] :is(.dep-airport-map, .dep-source, .dep-weather h3) { color: var(--brand-accent); }
-[data-airline-theme] :is(.log-toolbar, .log-column-head small, .log-row small, .log-waypoint > span,
-  .log-waypoint > small, .log-frequency, .log-corrected > button > small, .log-summary small, .log-empty,
-  .log-row .log-fl small, .log-row .log-leg-time, .log-row .log-unit-text) {
-  color: var(--brand-muted);
+[data-airline-theme] :is(.dep-airport-map, .dep-source, .dep-weather h3, .dep-option-toggle, #dep-atis-status,
+  .arr-subhead, .arr-atis-status) {
+  color: var(--brand-accent);
 }
-[data-airline-theme] :is(.log-toolbar > strong, .log-row, .log-waypoint strong, .log-summary b, .log-current) {
+[data-airline-theme] :is(.arr-diversion-table td, .arr-diversion-table td:first-child,
+  .arr-eta-periods b, .arr-runway .arr-runway-wind) {
   color: var(--brand-text);
 }
-[data-airline-theme] :is(.otp-table thead th, .otp-table tbody th, .otp-table tbody td, .otp-zones,
+[data-airline-theme] :is(#dep-sid-warning, .arr-warning, .arr-runway .arr-runway-wind[data-tailwind="true"]) {
+  color: var(--brand-warning);
+}
+[data-airline-theme] :is(.arr-diversion-table td[data-sign="negative"], .arr-fuel-notes dd[data-alert="true"]) {
+  color: var(--brand-danger);
+}
+[data-airline-theme] :is(.dep-runway[aria-pressed="true"] small, .arr-approach[aria-pressed="true"] small,
+  .arr-runway[aria-pressed="true"] .arr-runway-wind[data-tailwind="false"]) {
+  color: var(--brand-on-accent);
+}
+[data-airline-theme] .ats-plan { color: var(--brand-text); }
+[data-airline-theme] .tool-ring {
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+[data-airline-theme] .ats-tool small { color: var(--brand-muted); }
+[data-airline-theme] :is(.log-toolbar, #log-route, .log-column-head small, .log-row small, .log-waypoint > span,
+  .log-waypoint > small, .log-frequency, .log-corrected > button > small, .log-summary small, .log-empty,
+  .log-row .log-fl small, .log-row .log-leg-time, .log-row .log-unit-text,
+  .log-row.is-passed .log-waypoint strong, .log-row.is-skipped .log-waypoint > span) {
+  color: var(--brand-muted);
+}
+[data-airline-theme] :is(.log-toolbar > strong, .log-row, .log-waypoint strong, .log-summary b, .log-current,
+  .log-actual > button, .log-corrected > button, .log-row .log-fl b) {
+  color: var(--brand-text);
+}
+[data-airline-theme] #log-state[data-live="true"] { color: var(--brand-sim); }
+[data-airline-theme] :is(#log-direct-open, .log-actual > button em) { color: var(--brand-accent); }
+[data-airline-theme] :is(.log-row .log-delta[data-sign="negative"], .log-summary b[data-sign="negative"]) {
+  color: var(--brand-warning);
+}
+[data-airline-theme] :is(.otp-table thead th, .otp-table tbody th, .otp-zones,
   .otp-zones-line, .otp-comm-date, .otp-pts small) {
   color: var(--brand-muted);
 }
-[data-airline-theme] :is(.otp-pts, .otp-map-credit) { color: var(--brand-text); }
+[data-airline-theme] :is(.otp-pts, .otp-map-credit, .otp-brief-heading, .otp-table tbody td) {
+  color: var(--brand-text);
+}
 [data-airline-theme] :is(.enroute-track > button, .enroute-route-mora b, .enroute-diversions > p,
-  .enroute-branch-head) {
+  .enroute-branch-head, #enroute-steps span) {
   color: var(--brand-muted);
+}
+[data-airline-theme] #enroute-nomination-state { color: var(--brand-accent); }
+[data-airline-theme] .enroute-airport footer {
+  background: var(--brand-raised);
+  color: var(--brand-text);
+  border-color: var(--brand-border);
 }
 [data-airline-theme] :is(#notam-source, #notam-state, .notam-card-heading span, .notam-details dt) {
   color: var(--brand-muted);
 }
 [data-airline-theme] .notam-card-heading h2 { color: var(--brand-text); }
+[data-airline-theme] .notam-raw summary { color: var(--brand-accent); }
 
 @media (max-width: 650px) {
   [data-airline-theme] .topbar { height: auto; min-height: 65px; }

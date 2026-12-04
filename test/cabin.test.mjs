@@ -568,9 +568,56 @@ test('a playback failure does not wedge the announcements chained behind it', as
   cabin.command({ action: 'auto', enabled: true });
   cabin.command({ action: 'start' });
   for (let now = 1; now <= 95; now += 1) { cabin.update(state(now)); await settle(); }
-  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'doors_closed']);
+  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check']);
   cabin.update(state(95, { out: {} }));
   await settle();
-  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'doors_closed', 'departure_welcome']);
+  assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'departure_welcome']);
+});
+
+test('doors_closed is manual across all nine cabin packs and still plays on manual trigger', async t => {
+  const packs = Object.keys(cabinRules);
+  assert.equal(packs.length, 9);
+  for (const pack of packs) {
+    const entry = cabinRules[pack].find(([id]) => id === 'doors_closed');
+    assert.ok(entry, `${pack} must define doors_closed`);
+    const [, rule] = entry;
+    assert.equal(rule.after, undefined, `${pack} doors_closed must not auto-chain`);
+
+    const rules = new CabinRules(cabinRules[pack]);
+    const autoTriggered = [];
+    for (let sec = 0; sec <= 400; sec += 1) {
+      const fired = rules.update(sample(sec), { out: false });
+      for (const id of fired) {
+        autoTriggered.push(id);
+        rules.complete(id);
+      }
+    }
+    const afterOut = rules.update(sample(401), { out: true });
+    autoTriggered.push(...afterOut);
+    assert.equal(autoTriggered.includes('doors_closed'), false, `${pack} must never auto-trigger doors_closed`);
+  }
+
+  // Verify manual playback still works cleanly and marks boarding closed without aborting boarding music.
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-doors-manual-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'cathay-pacific', 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of ['cabin_check', 'captain_welcome', 'doors_closed']) await writeFile(join(audio, id + '.mp3'), '');
+  const played = [];
+  const clock = Date.now();
+  const cabin = new Cabin({ root, play: file => { played.push(basename(file, '.mp3')); return Promise.resolve(); } });
+  cabin.command({ action: 'pack', pack: 'cathay-pacific' });
+  const state = now => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'flight-1', events: {} },
+    latest: sample(now, { receivedAtMs: clock + now * 1000 }),
+  });
+  cabin.update(state(0));
+  cabin.command({ action: 'auto', enabled: true });
+  cabin.command({ action: 'start' });
+  for (let now = 1; now <= 120; now += 1) { cabin.update(state(now)); await settle(); }
+  assert.deepEqual(played, ['cabin_check', 'captain_welcome']);
+  cabin.command({ action: 'play', id: 'doors_closed' });
+  await settle();
+  assert.deepEqual(played, ['cabin_check', 'captain_welcome', 'doors_closed']);
 });
 
