@@ -71,4 +71,4 @@ Search order: `AKIEFB_NODE`, `runtime/node.exe`, `HKLM\SOFTWARE\Node.js` `Instal
 
 ## Updating
 
-Select **Check for updates** to check GitHub Releases without a token. An optional read-only GitHub token can be entered and saved encrypted for the current Windows user when accessing private pre-releases or avoiding rate limits. Application files are verified by SHA-256 and updates preserve `.local/`. [Using and publishing portable updates](../../docs/updates.md)
+Select **Check for updates** to check public GitHub Releases (with automatic mirror fallback for Mainland China connectivity) without requiring a GitHub token. The updater uses HTTP `Range` requests to download only new or changed files from the release ZIP, verifies every file by SHA-256, and preserves `.local/`. [Using and publishing portable updates](../../docs/updates.md)

@@ -2901,7 +2901,7 @@ namespace AkiEFB.Bridge
                     catch (Exception ex) { _message = ex.Message; Invalidate(); }
                     break;
                 case 6:
-                    using (var updates = new UpdateForm(_root, _nodeExe, InstallUpdate)) updates.ShowDialog(this);
+                    using (var updates = new UpdateForm(_root, _nodeExe, _night, InstallUpdate)) updates.ShowDialog(this);
                     break;
                 case 7:
                     if (!SimulatorSelectable()) return;
