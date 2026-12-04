@@ -127,10 +127,10 @@ export function refreshDocs({ localOnly = false } = {}) {
     const status = $('docs-catalog-status');
     try {
       const response = await fetch(localOnly ? '/api/manuals?local=1' : '/api/manuals');
-      if ([401, 403].includes(response.status)) {
-        const { code } = await response.json();
+      if ([401, 403, 503].includes(response.status)) {
+        const payload = await response.json().catch(() => ({}));
+        const code = payload.code;
         manuals = [];
-        cloudSignIn.hidden = true;
         renderCatalog();
         if (activeManual) {
           activeManual = viewer = null;
@@ -142,8 +142,14 @@ export function refreshDocs({ localOnly = false } = {}) {
           showBookmarks(false);
         }
         $('docs-count').textContent = '—';
+        const canSignIn = response.status === 401 && code === 'sign-in' && payload.launcher !== false;
+        cloudSignIn.hidden = !canSignIn;
+        if (canSignIn) cloudSignIn.textContent = 'Sign in with GitHub';
         status.textContent = code === 'windows-only' ? 'DOCS is available on the Windows host.'
-          : 'Sign in using AkiEFBBridge.exe to open manuals.';
+          : code === 'repository-access' ? 'Your GitHub account does not have access to the manuals repository.'
+          : response.status === 503 ? 'Could not verify GitHub access. Check your connection and retry.'
+          : canSignIn ? 'Sign in with GitHub or open the Manuals tab in AkiEFB Bridge to manage manuals.'
+          : 'Start AkiEFBBridge.exe and sign in from the Manuals tab to access manuals.';
         return;
       }
       if (!response.ok) throw new Error();

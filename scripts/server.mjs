@@ -290,6 +290,8 @@ const server = createServer(async (req, res) => {
         if (action !== 'cancel') {
           githubAccess.logout();
           githubAccess = createGitHubAccess({ initialSession: action === 'session' ? session : undefined });
+          githubManuals.clearCatalog();
+          cabinPacks.clearCatalog();
         }
         loginRequestUntil = 0;
       }
@@ -301,16 +303,47 @@ const server = createServer(async (req, res) => {
         res.writeHead(403, accessHeaders).end(JSON.stringify({ code: 'windows-only' }));
         return;
       }
-      const catalog = url.pathname === '/api/manuals' && url.searchParams.get('local') !== '1';
-      const cloudFile = /^\/api\/manuals\/github(?::|%3a)\d+(?:\/cache)?$/iu.test(url.pathname);
-      const access = catalog || cloudFile ? await githubAccess.checkAccess() : null;
-      if (cloudFile && access.status !== 200) {
-        res.writeHead(access.status, accessHeaders).end(JSON.stringify({ code: access.code }));
+      const access = await githubAccess.checkAccess();
+      if (access.status !== 200) {
+        res.writeHead(access.status, accessHeaders).end(JSON.stringify({
+          code: access.code,
+          launcher: Boolean(launcherKey),
+          ...(access.reason ? { reason: access.reason } : {}),
+        }));
         return;
       }
-      const cloudStatus = !catalog || access.status === 200 ? undefined
-        : access.status === 503 ? 'unavailable' : launcherKey ? 'sign-in' : 'launcher-required';
-      await serveManuals(req, res, url.pathname, manualsDirectory, access?.status === 200 ? githubManuals : undefined, cloudStatus);
+      const includeCloud = !(url.pathname === '/api/manuals' && url.searchParams.get('local') === '1');
+      await serveManuals(req, res, url.pathname, manualsDirectory, includeCloud ? githubManuals : undefined);
+      return;
+    }
+    if (url.pathname === '/api/manuals-catalog' && ['GET', 'POST'].includes(req.method)) {
+      if (!isLocalAccessRequest(req) || req.headers['x-akiefb-manuals'] !== '1' || req.headers.origin) {
+        res.writeHead(403, accessHeaders).end(JSON.stringify({ error: 'Use Manuals in the Windows launcher.' }));
+        return;
+      }
+      const access = await githubAccess.checkAccess();
+      if (access.status !== 200) {
+        const error = access.status === 503 ? 'GitHub is temporarily unavailable.'
+          : access.status === 403 ? 'Your GitHub account does not have access to flight manuals.'
+          : 'Sign in with GitHub to view and download flight manuals.';
+        res.writeHead(access.status, accessHeaders).end(JSON.stringify({
+          code: access.code,
+          needsSignIn: Boolean(launcherKey && access.status === 401),
+          error,
+        }));
+        return;
+      }
+      if (req.method === 'GET') {
+        const result = await githubManuals.listDetailed(manualsDirectory);
+        res.writeHead(200, accessHeaders).end(JSON.stringify({ ...result, needsSignIn: false }));
+      } else {
+        try {
+          await githubManuals.startDownload((await jsonBody(req)).id);
+          res.writeHead(202, accessHeaders).end('{}');
+        } catch (error) {
+          res.writeHead(400, accessHeaders).end(JSON.stringify({ error: error.message }));
+        }
+      }
       return;
     }
     if (url.pathname === '/api/cabin-packs' && ['GET', 'POST'].includes(req.method)) {
@@ -319,17 +352,21 @@ const server = createServer(async (req, res) => {
         return;
       }
       const access = await githubAccess.checkAccess();
+      if (access.status !== 200) {
+        const error = access.status === 503 ? 'GitHub is temporarily unavailable.'
+          : access.status === 403 ? 'Your GitHub account does not have access to voice packs.'
+          : 'Sign in with GitHub to view and download voice packs.';
+        res.writeHead(access.status, accessHeaders).end(JSON.stringify({
+          code: access.code,
+          needsSignIn: Boolean(launcherKey && access.status === 401),
+          error,
+        }));
+        return;
+      }
       if (req.method === 'GET') {
-        const result = await cabinPacks.list({ includeCloud: access.status === 200 });
-        const needsSignIn = Boolean(launcherKey && [401, 403].includes(access.status));
-        res.writeHead(200, accessHeaders).end(JSON.stringify({ ...result, needsSignIn }));
+        const result = await cabinPacks.list({ includeCloud: true });
+        res.writeHead(200, accessHeaders).end(JSON.stringify({ ...result, needsSignIn: false }));
       } else {
-        if (access.status !== 200) {
-          res.writeHead(access.status, accessHeaders).end(JSON.stringify({
-            error: access.status === 503 ? 'GitHub is temporarily unavailable.' : 'Sign in to download voice packs.',
-          }));
-          return;
-        }
         try {
           await cabinPacks.start((await jsonBody(req)).id);
           res.writeHead(202, accessHeaders).end('{}');

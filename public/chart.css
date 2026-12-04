@@ -14,8 +14,12 @@
   --chart-rings:#1e4b7a;
   --chart-departure:#0f6880;
   --chart-arrival:#a84d12;
+  --chart-missed:#b8384c;
   --chart-ils:#1b6587;
   --chart-altn:#9c4a1a;
+  --chart-holding:#1c697a;
+  --chart-mora:#4b687c;
+  --chart-mora-high:#a84928;
   --chart-high:#3d5d85;
   --chart-low:#1e646c;
   --chart-airports:#26486b;
@@ -25,6 +29,9 @@
   --chart-acc:#487022;
   --chart-tma:#7c4378;
   --chart-ctr:#856120;
+  --chart-sua-p:#b52333;
+  --chart-sua-r:#b83d2e;
+  --chart-sua-d:#b5651d;
   --basemap-land:#f3efe4;
   --basemap-shore:#98aeb8;
   --basemap-lake:var(--chart-water);
@@ -59,8 +66,12 @@
   --chart-rings:#84b4df;
   --chart-departure:#7ad0eb;
   --chart-arrival:#ffba82;
+  --chart-missed:#ff8aa0;
   --chart-ils:#74c9e8;
   --chart-altn:#ffba82;
+  --chart-holding:#6fd2dc;
+  --chart-mora:#88a8c2;
+  --chart-mora-high:#f2a07b;
   --chart-high:#84a8d1;
   --chart-low:#71b8bc;
   --chart-airports:#a9c9ec;
@@ -70,6 +81,9 @@
   --chart-acc:#a9cf78;
   --chart-tma:#dc9ed8;
   --chart-ctr:#e4c378;
+  --chart-sua-p:#ff7d88;
+  --chart-sua-r:#ff927a;
+  --chart-sua-d:#f5b76b;
   --basemap-land:#212a33;
   --basemap-shore:#485c6b;
   --chart-panel:#152335;
@@ -78,14 +92,14 @@
 }
 .chart-view[data-vfr="true"]:not([data-theme="night"]) {--basemap-land:#dfe6cd}
 .chart-view[data-vfr="true"][data-theme="night"] {--basemap-land:#22302d}
-.chart-map,.chart-toolbar,.chart-tools,.chart-credit,.chart-empty {grid-area:1/1}
+.chart-map,.chart-toolbar,.chart-tools,.chart-inspect,.chart-credit,.chart-empty {grid-area:1/1}
 .chart-map {position:relative;overflow:hidden;touch-action:none;cursor:grab}
 .chart-map:active {cursor:grabbing}
 .chart-map .map-scene>* {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #chart-base {overflow:visible}
 .chart-base-land {fill:var(--basemap-land)}
 .chart-base-lakes {fill:var(--basemap-lake)}
-.chart-toolbar,.chart-route-toggle,.chart-tools,.chart-credit,.chart-empty {z-index:1}
+.chart-toolbar,.chart-route-toggle,.chart-tools,.chart-inspect,.chart-credit,.chart-empty {z-index:1}
 .chart-toolbar {display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;place-self:start;margin:10px;max-width:calc(100% - 110px)}
 .chart-view :is(.chart-toolbar,.chart-tools) button,
 .chart-view .chart-preset-select,
@@ -151,6 +165,19 @@
 .chart-layer-grid input {
   width:13px;height:13px;margin:0;flex:0 0 13px;accent-color:#84c0f7;cursor:pointer;
 }
+.chart-layer-filter-row {padding:7px 8px 8px}
+.chart-rwy-toggle {
+  display:flex;align-items:center;gap:8px;min-height:33px;padding:0 9px;
+  border:1px solid #304258;border-radius:5px;background:#1b2a3e;color:#c3d2e4;
+  font-size:12.5px;font-weight:600;cursor:pointer;user-select:none;
+}
+.chart-rwy-toggle:hover {background:#243752;border-color:#698cb5;color:#f4f8fd}
+.chart-rwy-toggle:has(input:checked) {background:#1d423e;border-color:#63cbb8;color:#ffffff}
+.chart-rwy-toggle input {width:13px;height:13px;margin:0;flex:0 0 13px;accent-color:#63cbb8;cursor:pointer}
+.chart-rwy-badge {
+  margin-left:auto;padding:2px 6px;border-radius:4px;background:#12202d;color:#cdebe4;
+  font-family:var(--chart-font-num);font-size:10.5px;font-weight:600;line-height:1.1;
+}
 .chart-key {width:11px;height:11px;border:1px solid var(--key)}
 .chart-key.high,.chart-key.low {height:0;border-width:1px 0 0;--key:#9ab6d8}
 .chart-key.high {border-style:dashed}
@@ -160,11 +187,14 @@
 .chart-key.fixes {--key:#e9ecf4;transform:scale(.65) rotate(45deg)}
 .chart-key.vor {background:#9eb9e4;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);border:0}
 .chart-key.ndb {--key:#d6a5db;border-style:dotted;border-radius:50%}
-.chart-key:is(.fir,.acc,.tma,.ctr) {border-radius:2px}
+.chart-key.holdings {--key:#6fd2dc;width:13px;height:8px;border-radius:999px}
+.chart-key.mora {--key:#e0a888;border-style:dashed;border-radius:2px}
+.chart-key:is(.fir,.acc,.tma,.ctr,.sua) {border-radius:2px}
 .chart-key.fir {--key:#8fc3fa;border-style:dashed}
 .chart-key.acc {--key:#b3d682;border-style:dotted}
 .chart-key.tma {--key:#e0a6dc}
 .chart-key.ctr {--key:#e4c783}
+.chart-key.sua {--key:#ff8882;border-style:dashed;background:#ff888228}
 .chart-view .chart-route-toggle {position:absolute;top:10px;right:10px;z-index:3}
 .chart-route {
   grid-area:1/2;width:var(--chart-route-width);z-index:2;
@@ -254,6 +284,49 @@
 .chart-north b {font-size:10px}
 .chart-view .chart-scale {min-height:0;display:grid;padding:5px 7px;justify-items:center;font-family:var(--chart-font-num);font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;gap:2px}
 .chart-scale::before {content:"";width:var(--scale,35px);height:4px;border:solid currentColor;border-width:0 1px 1px}
+.chart-inspect {
+  place-self:end start;margin:0 10px 44px;width:min(310px,calc(100% - 115px));
+  border:1px solid var(--chart-panel-edge);border-radius:8px;
+  background:color-mix(in srgb,var(--chart-panel) 95%,transparent);color:var(--chart-ink);
+  backdrop-filter:blur(8px);box-shadow:0 8px 24px #09132245;overflow:hidden;
+}
+.chart-inspect[hidden] {display:none}
+.chart-inspect-head {
+  display:flex;align-items:center;gap:8px;padding:8px 10px;
+  border-bottom:1px solid var(--chart-panel-edge);
+}
+.chart-inspect-badge {
+  flex:none;padding:2px 6px;border-radius:4px;
+  font-family:var(--chart-font-num);font-size:10.5px;font-weight:700;letter-spacing:.04em;
+  background:var(--chart-selected);color:var(--chart-ink);border:1px solid var(--chart-panel-edge);
+}
+.chart-inspect-badge[data-tone="sua"] {background:color-mix(in srgb,var(--chart-sua-p) 16%,transparent);color:var(--chart-sua-p);border-color:color-mix(in srgb,var(--chart-sua-p) 45%,transparent)}
+.chart-inspect-badge[data-tone="vor"] {background:color-mix(in srgb,var(--chart-vor) 16%,transparent);color:var(--chart-vor);border-color:color-mix(in srgb,var(--chart-vor) 45%,transparent)}
+.chart-inspect-badge[data-tone="ndb"] {background:color-mix(in srgb,var(--chart-ndb) 16%,transparent);color:var(--chart-ndb);border-color:color-mix(in srgb,var(--chart-ndb) 45%,transparent)}
+.chart-inspect-badge[data-tone="airway"] {background:color-mix(in srgb,var(--chart-high) 16%,transparent);color:var(--chart-high);border-color:color-mix(in srgb,var(--chart-high) 45%,transparent)}
+.chart-inspect-badge[data-tone="holding"] {background:color-mix(in srgb,var(--chart-holding) 16%,transparent);color:var(--chart-holding);border-color:color-mix(in srgb,var(--chart-holding) 45%,transparent)}
+.chart-inspect-badge[data-tone="ils"] {background:color-mix(in srgb,var(--chart-ils) 16%,transparent);color:var(--chart-ils);border-color:color-mix(in srgb,var(--chart-ils) 45%,transparent)}
+.chart-inspect-titles {min-width:0;flex:1;display:grid;gap:1px}
+.chart-inspect-titles strong {font-size:14.5px;font-weight:700;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chart-inspect-titles small {font-size:11.5px;color:inherit;opacity:.76;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chart-inspect-titles small:empty {display:none}
+.chart-inspect-close {
+  flex:none;width:28px;height:28px;border-radius:5px;display:grid;place-items:center;
+  font-size:18px;line-height:1;color:var(--chart-ink);opacity:.78;
+}
+.chart-inspect-close:hover {opacity:1;background:var(--chart-selected)}
+.chart-inspect-rows {
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;padding:8px 10px;
+  font-size:12px;line-height:1.35;
+}
+.chart-inspect-rows dt {color:inherit;opacity:.7;font-weight:600;white-space:nowrap}
+.chart-inspect-rows dd {margin:0;font-family:var(--chart-font-num);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+.chart-inspect-actions {padding:0 10px 9px;display:flex;gap:6px}
+.chart-inspect-actions[hidden] {display:none}
+.chart-inspect-actions button {
+  min-height:30px;padding:0 10px;border-radius:5px;border:1px solid var(--chart-panel-edge);
+  background:var(--chart-selected);color:var(--chart-ink);font-family:var(--chart-font-sans);font-size:12px;font-weight:700;
+}
 .chart-credit,.chart-empty {
   border-radius:4px;padding:4px 7px;background:var(--chart-chrome);color:#e7eff7;
   font-family:var(--chart-font-sans);font-size:11.5px;font-variant-numeric:tabular-nums;pointer-events:none;

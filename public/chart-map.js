@@ -3,14 +3,24 @@ import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { routeProgress } from '/route-progress.js';
 import {
+  aircraftRunwayProfile,
+  airportVisibleForFilter,
   chartLod,
+  drawAirwayArrow,
+  drawHoldingPattern,
   drawIcaoAirport,
   drawIcaoNdb,
   drawIcaoVor,
   drawIcaoWaypoint,
+  drawMoraCell,
   drawTocTodMarker,
+  formatAirspaceLimits,
+  formatAirwayMea,
   placeChartLabels,
+  pointInPolygon,
+  pointToSegmentDist,
   rangeRingRadii,
+  suaCategory,
 } from '/chart-symbology.js';
 
 const WORLD = { lat: 29, lon: 120, zoom: 3 };
@@ -19,7 +29,7 @@ const finite = Number.isFinite;
 const chartFont = '"Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "EFB Sans", sans-serif';
 const monoFont = '"EFB Mono", "Bahnschrift", ui-monospace, monospace';
 const clampZoom = zoom => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
-const airspaceDashes = { fir: [10, 5], acc: [5, 4], tma: [], ctr: [2, 3] };
+const airspaceDashes = { fir: [10, 5], acc: [5, 4], tma: [], ctr: [2, 3], sua: [5, 3] };
 const procedureContinuations = new Set(['sid:transition', 'transition:star', 'approach-transition:approach']);
 export const aircraftSymbols = {
   jet: { label: 'Jet', path: 'M0-13C2-13 2.2-10 2.2-7V-3L12 3V6L2.2 3V8L6 11V13L0 11-6 13V11L-2.2 8V3L-12 6V3L-2.2-3V-7C-2.2-10-2-13 0-13Z' },
@@ -49,15 +59,16 @@ function tocTodKind(ident) {
   return null;
 }
 
-export function createChartMap({ box, base, canvas, panel, scale, onView, onFollow }) {
+export function createChartMap({ box, base, canvas, panel, scale, onView, onFollow, onInspect }) {
   const ctx = canvas.getContext('2d');
   const drawBase = createChartBasemap(base);
-  let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, layers = {}, enabled = new Set();
+  let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, inspected = null, layers = {}, enabled = new Set();
   let preset = 'high';
-  let width = 0, height = 0, center, labelCandidates, routeCorridor;
+  let width = 0, height = 0, center, labelCandidates, routeCorridor, hitFeatures;
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
   let trackSegments = [], showTrack = true, showRings = true;
+  let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
 
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
@@ -88,9 +99,13 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     const w = width * (1 + padding) / 2, h = height * (1 + padding) / 2;
     const nw = unproject(projection.x - w, projection.y - h, view.zoom);
     const se = unproject(projection.x + w, projection.y + h, view.zoom);
-    const span = Math.min(360, se.lon - nw.lon);
-    const west = span === 360 ? -180 : ((nw.lon + 180) % 360 + 360) % 360 - 180;
-    return { west, east: west + span, south: se.lat, north: nw.lat };
+    const span = Math.max(0.001, Math.min(360, se.lon - nw.lon));
+    let west = span >= 360 ? -180 : ((nw.lon + 180) % 360 + 360) % 360 - 180;
+    if (west >= 180) west = -180;
+    const east = span >= 360 ? 180 : Math.min(west + 360, west + span);
+    const south = Math.max(-90, Math.min(89.99, se.lat));
+    const north = Math.min(90, Math.max(south + 0.001, nw.lat));
+    return { west, east, south, north };
   }
   function grid(color) {
     const { west, east, south, north } = bounds();
@@ -107,25 +122,69 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.lineWidth = 0.65;
     ctx.stroke(gridPath);
   }
-  function drawAirspace(kind, color, lod) {
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = kind === 'fir' || kind === 'acc' ? 1.45 : 1.1;
-    ctx.setLineDash(airspaceDashes[kind]);
-    for (const [name, , points] of layers[kind] ?? []) {
+  function drawMora(normalColor, highColor, water, lod) {
+    if (!lod.showMora) return;
+    const cells = layers.mora ?? [];
+    for (const [lon, lat, val] of cells) {
+      const [x, y] = screen(wrapNear(lon + 0.5, view.lon), lat + 0.5);
+      if (x < -16 || x > width + 16 || y < -16 || y > height + 16) continue;
+      drawMoraCell(ctx, x, y, val, normalColor, highColor, water, chartFont);
+    }
+  }
+  function drawAirspace(kind, colorFn, lod) {
+    if (kind === 'sua' && !lod.showSua) return;
+    for (const row of layers[kind] ?? []) {
+      const [name, type, points, meta] = row;
+      const sua = kind === 'sua' ? suaCategory(type) : null;
+      const color = sua ? colorFn(`sua-${sua.style}`) : colorFn(kind);
       const at = sequence(points);
       const outline = new Path2D();
       addLine(outline, at);
       outline.closePath();
-      if ((kind === 'tma' || kind === 'ctr') && lod.showAirspaceFill) {
-        ctx.globalAlpha = .05;
+
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = kind === 'fir' || kind === 'acc' ? 1.45 : sua?.style === 'p' ? 1.4 : 1.1;
+      ctx.setLineDash(sua?.style === 'p' ? [] : airspaceDashes[kind]);
+
+      if ((kind === 'tma' || kind === 'ctr' || kind === 'sua') && lod.showAirspaceFill) {
+        ctx.globalAlpha = kind === 'sua' ? (sua?.style === 'p' ? 0.12 : 0.08) : 0.05;
         ctx.fill(outline, 'evenodd');
       }
-      ctx.globalAlpha = kind === 'fir' ? .75 : .82;
+      ctx.globalAlpha = kind === 'fir' ? .75 : kind === 'sua' ? .88 : .82;
       ctx.stroke(outline);
+
+      // Track polygon for Tap-to-Inspect (with bounding-box area so smaller specific airspaces win over FIRs).
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const [px, py] of at) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+      if (maxX >= 0 && minX <= width && maxY >= 0 && minY <= height) {
+        hitFeatures.polygons.push({
+          ring: at,
+          bounds: [minX, minY, maxX, maxY],
+          area: Math.max(1, (maxX - minX) * (maxY - minY)),
+          feature: { kind: 'airspace', layer: kind, name, type, meta },
+        });
+      }
+
       if (lod.showAirspaceLabels) {
         const anchor = at.find(([x, y]) => x > 28 && x < width - 28 && y > 54 && y < height - 14);
-        if (anchor) addLabel(kind, name, [anchor[0], anchor[1] - 8], color, 2.8, 190);
+        if (anchor) {
+          const displayTitle = sua?.code && meta?.desig
+            ? `${sua.code}-${meta.desig}`
+            : sua ? `${sua.code} ${name}` : name;
+          const details = [];
+          if (lod.showAirspaceDetails && meta) {
+            const limits = formatAirspaceLimits(meta);
+            if (limits) details.push(limits);
+            if (meta.comFreq) details.push(meta.comType ? `${meta.comFreq} ${meta.comType}` : meta.comFreq);
+          }
+          addLabel(kind, displayTitle, [anchor[0], anchor[1] - 8], color, kind === 'sua' ? 2.5 : 2.8, 175, { details });
+        }
       }
     }
     ctx.globalAlpha = 1;
@@ -135,18 +194,38 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     if (kind === 'high' && !lod.showHighAirways) return;
     if (kind === 'low' && !lod.showLowAirways) return;
     const paths = new Path2D();
-    for (const [ident, a, b] of layers[kind] ?? []) {
+    const arrows = [];
+    for (const row of layers[kind] ?? []) {
+      const [ident, a, b, meta] = row;
       if (![...a, ...b].every(finite)) continue;
       const key = [ident, a, b].join(':');
       if (seen.has(key)) continue;
       seen.add(key);
       const at = sequence([a, b]);
+      const [[x, y], [nextX, nextY]] = at;
       addLine(paths, at);
-      if (lod.showAirwayLabels) {
-        const [[x, y], [nextX, nextY]] = at;
-        if (Math.hypot(nextX - x, nextY - y) >= 26) {
-          addLabel(kind, ident, [(x + nextX) / 2, (y + nextY) / 2], color, 4.2, 130, { boxed: true, compact: true });
+
+      if ((Math.max(x, nextX) >= 0 && Math.min(x, nextX) <= width)
+          && (Math.max(y, nextY) >= 0 && Math.min(y, nextY) <= height)) {
+        hitFeatures.segments.push({
+          x0: x, y0: y, x1: nextX, y1: nextY,
+          feature: { kind: 'airway', layer: kind, ident, meta },
+        });
+      }
+
+      const segLen = Math.hypot(nextX - x, nextY - y);
+      if (lod.showAirwayArrows && meta && (meta.dir === 'F' || meta.dir === 'B') && segLen >= 36) {
+        arrows.push([x, y, nextX, nextY, meta.dir]);
+      }
+      if (lod.showAirwayLabels && segLen >= 26) {
+        const details = [];
+        if (lod.showAirwayMea && meta?.minAlt) {
+          const mea = formatAirwayMea(meta.minAlt);
+          if (mea) details.push(mea);
         }
+        addLabel(kind, ident, [(x + nextX) / 2, (y + nextY) / 2], color, 4.2, 130, {
+          boxed: true, compact: true, details,
+        });
       }
     }
     ctx.strokeStyle = color;
@@ -155,7 +234,37 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.setLineDash(kind === 'high' ? [6, 3] : []);
     ctx.stroke(paths);
     ctx.setLineDash([]);
+    for (const [x0, y0, x1, y1, dir] of arrows) {
+      drawAirwayArrow(ctx, x0, y0, x1, y1, dir, color);
+    }
     ctx.globalAlpha = 1;
+  }
+  function drawHoldings(color, water, lod, nmPerPixel) {
+    if (!lod.showHoldings) return;
+    for (const [ident, [lon, lat], meta] of layers.holdings ?? []) {
+      const [x, y] = screen(wrapNear(lon, view.lon), lat);
+      if (x < -48 || x > width + 48 || y < -48 || y > height + 48) continue;
+      const legNm = meta?.legNm || (meta?.legMin ? meta.legMin * 3.5 : 4.5);
+      const legPx = legNm / nmPerPixel;
+      drawHoldingPattern(ctx, x, y, {
+        course: meta?.course,
+        magVar: meta?.magVar ?? 0,
+        turn: meta?.turn ?? 'R',
+        legPx,
+      }, color, water);
+      hitFeatures.points.push({
+        x, y, priority: 2.2,
+        feature: { kind: 'holding', ident, lon, lat, meta },
+      });
+      const details = [];
+      if (Number.isFinite(meta?.course)) {
+        const crs = `${String(meta.course % 360 || 360).padStart(3, '0')}° ${meta.turn || 'R'}`;
+        details.push(meta.minAlt ? `${crs} · ${meta.minAlt}+` : crs);
+      }
+      addLabel('holding', ident, [x, y], color, 3.1, 70, {
+        pointAnchor: true, anchorPad: 9, details, compact: true,
+      });
+    }
   }
   function drawPoints(kind, color, water, lod) {
     if (kind === 'vor' && !lod.showVor) return;
@@ -164,11 +273,21 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     if (kind === 'airports' && !lod.showMajorAirports) return;
 
     const routeAirports = new Set(route.filter(p => p.airport).map(p => p.ident));
+    const alternateAirports = new Set(alternates.map(a => a.icao));
+    const rwyProfile = kind === 'airports' && airportFilter.enabled
+      ? aircraftRunwayProfile(airportFilter.aircraft, airportFilter.mode)
+      : null;
     for (const row of layers[kind] ?? []) {
       const [ident, [lon, lat], meta] = row;
       if (kind === 'airports') {
-        const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 6000) || routeAirports.has(ident));
-        if (!major && !lod.showMinorAirports) continue;
+        if (!airportVisibleForFilter(ident, meta, {
+          zoom: view.zoom,
+          preset,
+          filterEnabled: airportFilter.enabled,
+          profile: rwyProfile,
+          routeAirports,
+          alternateAirports,
+        })) continue;
       }
       if (kind === 'fixes' && !lod.showAllFixes && meta && !meta.high) continue;
 
@@ -177,6 +296,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
 
       if (kind === 'vor') {
         drawIcaoVor(ctx, x, y, meta?.kind || 'vor', color, water);
+        hitFeatures.points.push({ x, y, priority: 1.4, feature: { kind: 'vor', ident, lon, lat, meta } });
         const details = [];
         if (lod.showVorFreq && meta?.freq) details.push(meta.ch ? `${meta.freq} ${meta.ch}` : meta.freq);
         addLabel(kind, ident, [x, y], color, 3.0, 52, {
@@ -184,6 +304,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         });
       } else if (kind === 'ndb') {
         drawIcaoNdb(ctx, x, y, color, water);
+        hitFeatures.points.push({ x, y, priority: 1.6, feature: { kind: 'ndb', ident, lon, lat, meta } });
         const details = [];
         if (lod.showNdbFreq && meta?.freq) details.push(meta.freq);
         addLabel(kind, ident, [x, y], color, 3.4, 52, {
@@ -192,9 +313,11 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       } else if (kind === 'airports') {
         drawIcaoAirport(ctx, x, y, meta, color, water);
         const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 7000));
+        hitFeatures.points.push({ x, y, priority: major ? 1.0 : 1.8, feature: { kind: 'airport', ident, lon, lat, meta } });
         addLabel(kind, ident, [x, y], color, major ? 2.4 : 3.2, 46, { pointAnchor: true, anchorPad: 7 });
       } else {
         drawIcaoWaypoint(ctx, x, y, { rnav: meta?.rnav ?? true, radius: 3.3 }, color, water);
+        hitFeatures.points.push({ x, y, priority: 2.6, feature: { kind: 'fix', ident, lon, lat, meta } });
         if (lod.showFixLabels) {
           addLabel(kind, ident, [x, y], color, 4.8, 48, { pointAnchor: true, anchorPad: 6 });
         }
@@ -232,6 +355,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.restore();
 
     const tag = [ils.ident, ils.freqMHz].filter(Boolean).join(' ');
+    hitFeatures.points.push({
+      x: em[0], y: em[1], priority: 1.5,
+      feature: { kind: 'ils', ident: ils.ident || 'ILS', lon: ils.endMid[0], lat: ils.endMid[1], meta: ils },
+    });
     if (tag) {
       addLabel('ils', tag, [em[0], em[1]], color, 1.3, 60, {
         pointAnchor: true, anchorPad: 8, navaidBox: true,
@@ -387,6 +514,14 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       addLabel('route', point.ident, [x, y], isFlown ? flownColor : ink, active || point.airport || junction ? 0.1 : 0.9, 0, {
         pointAnchor: true, anchorPad: point.airport ? 9 : 7,
       });
+      if (point.ident) {
+        hitFeatures.points.push({
+          x, y, priority: point.airport ? 0.8 : 1.9,
+          feature: point.airport
+            ? { kind: 'airport', ident: point.ident, lon: point.lon, lat: point.lat, meta: airportMeta.get(point.ident) ?? null }
+            : { kind: 'route-fix', ident: point.ident, lon: point.lon, lat: point.lat, meta: point },
+        });
+      }
     }
   }
   function drawAlternates(color, water) {
@@ -410,7 +545,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       });
     }
   }
-  function drawTerminal(side, geometry, color, ilsColor, water, lod) {
+  function drawTerminal(side, geometry, color, ilsColor, missedColor, water, lod, nmPerPixel) {
     if (!geometry) return;
     if (side === 'arrival' && lod.showIlsFeather && geometry.ils) {
       drawIlsFeather(geometry.ils, ilsColor, water);
@@ -419,7 +554,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     const markers = new Map();
     const runwayIdent = geometry.runway && `RW${geometry.runway.ident}`;
     let hasRunwayFix = false;
-    let previous = null, previousKind;
+    let previous = null, previousKind, lastApproachAt = null;
     for (const path of geometry.paths) {
       if (!procedureContinuations.has(`${previousKind}:${path.kind}`)) previous = null;
       previousKind = path.kind;
@@ -432,10 +567,11 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
           routeCorridor.push([previous[0], previous[1], at[0], at[1]]);
         }
         previous = at;
+        if (path.kind === 'approach') lastApproachAt = at;
         if (leg.ident) {
           if (leg.ident === runwayIdent) hasRunwayFix = true;
           const key = leg.ident + ':' + leg.at.map(value => value.toFixed(5)).join(',');
-          const marker = markers.get(key) ?? { ident: leg.ident, at, flyover: Boolean(leg.flyover), details: new Set() };
+          const marker = markers.get(key) ?? { ident: leg.ident, at, lon, lat, flyover: Boolean(leg.flyover), details: new Set() };
           if (leg.flyover) marker.flyover = true;
           for (const limit of procedureLimits(leg)) marker.details.add(limit);
           markers.set(key, marker);
@@ -450,12 +586,71 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.8;
     ctx.stroke(lines);
-    for (const { ident, at: [x, y], flyover, details: limits } of markers.values()) {
+    for (const { ident, at: [x, y], lon, lat, flyover, details: limits } of markers.values()) {
       drawIcaoWaypoint(ctx, x, y, { rnav: true, flyover, filled: true, radius: 3.4 }, color, water);
       const details = [...limits];
       addLabel('terminal-fix', ident, [x, y], color, details.length ? .6 : 1.15, 70, {
         pointAnchor: true, anchorPad: flyover ? 9 : 7, details,
       });
+      hitFeatures.points.push({
+        x, y, priority: 1.7,
+        feature: { kind: 'fix', ident, lon, lat, meta: { rnav: true, flyover, limits: details } },
+      });
+    }
+    // Missed approach dashed track & published missed holding pattern.
+    if (side === 'arrival' && lod.showMissed && geometry.missed?.length) {
+      const missedPath = new Path2D();
+      const missedMarkers = new Map();
+      let prevMissed = geometry.runway ? sequence(geometry.runway.ends)[0] : lastApproachAt;
+      let hasMissedLine = false;
+      for (const leg of geometry.missed) {
+        if (!leg.at) continue;
+        const [lon, lat] = leg.at;
+        const at = screen(wrapNear(lon, view.lon), lat);
+        if (prevMissed) {
+          addLine(missedPath, [prevMissed, at]);
+          hasMissedLine = true;
+        }
+        prevMissed = at;
+        if (leg.type === 'HM' && Number.isFinite(leg.course)) {
+          drawHoldingPattern(ctx, at[0], at[1], {
+            course: leg.course,
+            turn: leg.turn || 'R',
+            legPx: 4 / nmPerPixel,
+          }, missedColor, water);
+        }
+        if (leg.ident) {
+          const key = leg.ident + ':' + leg.at.map(v => v.toFixed(4)).join(',');
+          const entry = missedMarkers.get(key) ?? { ident: leg.ident, at, lon, lat, flyover: Boolean(leg.flyover), details: new Set() };
+          for (const limit of procedureLimits(leg)) entry.details.add(limit);
+          missedMarkers.set(key, entry);
+        }
+      }
+      if (hasMissedLine) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = water;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(missedPath);
+        ctx.strokeStyle = missedColor;
+        ctx.lineWidth = 2.0;
+        ctx.stroke(missedPath);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      for (const { ident, at: [x, y], lon, lat, flyover, details: limits } of missedMarkers.values()) {
+        drawIcaoWaypoint(ctx, x, y, { rnav: true, flyover, filled: false, radius: 3.3 }, missedColor, water);
+        const details = ['MAP', ...limits];
+        addLabel('terminal-fix', ident, [x, y], missedColor, 1.35, 70, {
+          pointAnchor: true, anchorPad: 8, details,
+        });
+        hitFeatures.points.push({
+          x, y, priority: 1.75,
+          feature: { kind: 'fix', ident, lon, lat, meta: { rnav: true, flyover, missed: true, limits: [...limits] } },
+        });
+      }
     }
     if (geometry.runway) {
       const runway = new Path2D(), ends = sequence(geometry.runway.ends);
@@ -602,20 +797,40 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
 
     labelCandidates = [];
     routeCorridor = [];
+    hitFeatures = { points: [], segments: [], polygons: [] };
     grid(color('grid'));
-    for (const kind of ['fir', 'acc', 'tma', 'ctr']) if (enabled.has(kind)) drawAirspace(kind, color(kind), lod);
+    if (enabled.has('mora')) drawMora(color('mora'), color('mora-high'), water, lod);
+    for (const kind of ['fir', 'acc', 'tma', 'ctr', 'sua']) if (enabled.has(kind)) drawAirspace(kind, color, lod);
     const seen = new Set();
     for (const layer of ['high', 'low']) if (enabled.has(layer)) drawAirways(layer, color(layer), seen, lod);
+    if (enabled.has('holdings')) drawHoldings(color('holding'), water, lod, nmPerPixel);
     for (const layer of ['airports', 'fixes', 'vor', 'ndb']) {
       if (enabled.has(layer)) drawPoints(layer, layer === 'fixes' ? ink : color(layer), water, lod);
     }
     drawAlternates(color('altn'), water);
     for (const [side, geometry] of Object.entries(terminals)) {
-      drawTerminal(side, geometry, color(side), color('ils'), water, lod);
+      drawTerminal(side, geometry, color(side), color('ils'), color('missed'), water, lod, nmPerPixel);
     }
     drawRoute(color('route'), color('route-flown'), ink, water, lod);
     drawTrack(color('track'), water);
     drawRangeRings(color('rings'), water, nmPerPixel);
+
+    // Highlight inspected point feature with a crisp selection ring.
+    if (inspected && finite(inspected.lon) && finite(inspected.lat)) {
+      const [ix, iy] = screen(wrapNear(inspected.lon, view.lon), inspected.lat);
+      if (ix > -20 && ix < width + 20 && iy > -20 && iy < height + 20) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(ix, iy, 11, 0, Math.PI * 2);
+        ctx.strokeStyle = water;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = color('aircraft');
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
 
     // Reserve aircraft icon box as an obstacle so labels never cover the aircraft.
     const obstacles = [];
@@ -745,9 +960,48 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     }
     refresh();
   }
+  function inspectAt(x, y) {
+    if (!hitFeatures) return null;
+    // 1. Point features (airports, VOR, NDB, ILS, holdings, waypoints) within 18px
+    let bestPoint = null, bestScore = Infinity;
+    for (const pt of hitFeatures.points) {
+      const dist = Math.hypot(pt.x - x, pt.y - y);
+      if (dist > 18) continue;
+      const score = dist + pt.priority * 3;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPoint = pt.feature;
+      }
+    }
+    if (bestPoint) return bestPoint;
+
+    // 2. Airway segments within 9px
+    let bestSeg = null, bestSegDist = 9;
+    for (const seg of hitFeatures.segments) {
+      const dist = pointToSegmentDist(x, y, seg.x0, seg.y0, seg.x1, seg.y1);
+      if (dist < bestSegDist) {
+        bestSegDist = dist;
+        bestSeg = seg.feature;
+      }
+    }
+    if (bestSeg) return bestSeg;
+
+    // 3. Airspace polygons (prefer smallest/most specific airspace first)
+    const containing = hitFeatures.polygons
+      .filter(({ bounds: [minX, minY, maxX, maxY], ring }) =>
+        x >= minX && x <= maxX && y >= minY && y <= maxY && pointInPolygon(x, y, ring))
+      .sort((a, b) => a.area - b.area);
+    return containing[0]?.feature ?? null;
+  }
   const gestures = bindMapGestures(box, {
     getView: () => view, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
     onStart: () => setFollowing(false),
+    onTap(x, y) {
+      const feature = inspectAt(x, y);
+      inspected = feature;
+      draw();
+      onInspect?.(feature);
+    },
     drawView(next) { fitOnResize = false; view = next; draw(); },
     settled: refresh,
   });
@@ -817,9 +1071,18 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       showRings = next;
       draw();
     },
+    setAirportFilter(next) {
+      airportFilter = {
+        enabled: next?.enabled !== false,
+        mode: next?.mode || 'auto',
+        aircraft: next?.aircraft || null,
+      };
+      draw();
+    },
     fit,
     refit() { if (fitOnResize) fit(); else draw(); },
-    clearSelection() { selected = null; },
+    clearSelection() { selected = null; inspected = null; draw(); },
+    clearInspection() { inspected = null; draw(); },
     zoom(delta) {
       gestures.finish();
       fitOnResize = false;

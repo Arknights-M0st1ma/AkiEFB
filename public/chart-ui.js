@@ -1,5 +1,13 @@
 import { aircraftSymbols, createChartMap, procedureLimits } from '/chart-map.js';
-import { CHART_PRESETS, matchChartPreset } from '/chart-symbology.js';
+import {
+  CHART_PRESETS,
+  aircraftRunwayProfile,
+  formatAirspaceLimits,
+  formatAirwayMea,
+  formatCoord,
+  matchChartPreset,
+  suaCategory,
+} from '/chart-symbology.js';
 import { procedureName } from '/clearance-procedures.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
@@ -20,9 +28,27 @@ const ringsToggle = $('chart-rings');
 const symbolToggle = $('chart-aircraft-style');
 const symbolMenu = $('chart-symbol-menu');
 const state = $('chart-data-state');
+const inspectCard = $('chart-inspect');
+const inspectBadge = $('chart-inspect-badge');
+const inspectTitle = $('chart-inspect-title');
+const inspectSub = $('chart-inspect-sub');
+const inspectRows = $('chart-inspect-rows');
+const inspectActions = $('chart-inspect-actions');
+const inspectClose = $('chart-inspect-close');
 const routeWeather = createChartWeather($('chart-weather'));
-const checkboxes = [...layerPanel.querySelectorAll('input')];
-let activePreset = 'high';
+const checkboxes = [...layerPanel.querySelectorAll('.chart-layer-grid input')];
+const rwyFilterInput = $('chart-rwy-filter');
+const rwyFilterBadge = $('chart-rwy-badge');
+const settingsPresetSelect = $('settings-chart-preset');
+const settingsRwyFilter = $('settings-runway-filter');
+const settingsRwyMode = $('settings-runway-mode');
+const settingsRwyBadge = $('settings-runway-badge');
+const settingsMapSua = $('settings-map-sua');
+const settingsMapTrack = $('settings-map-track');
+const settingsMapRings = $('settings-map-rings');
+const settingsResetMap = $('settings-reset-map');
+const settingsSysState = $('settings-sys-state');
+let activePreset = 'high', latestAirac = null;
 try {
   const savedPreset = localStorage.getItem('akiefb-chart-preset');
   if (Object.hasOwn(CHART_PRESETS, savedPreset)) activePreset = savedPreset;
@@ -37,6 +63,7 @@ const map = createChartMap({
   box: $('chart-map'), base: $('chart-base'), canvas: $('chart-canvas'), panel,
   scale: $('chart-scale'), onView: scheduleLayers,
   onFollow: following => followToggle.setAttribute('aria-pressed', String(following)),
+  onInspect: showInspectCard,
 });
 map.setPreset(activePreset);
 panel.dataset.vfr = String(CHART_PRESETS[activePreset].vfrLand);
@@ -142,11 +169,16 @@ function syncTrack(summary) {
 }
 
 trackToggle.onclick = () => {
-  showTrack = !showTrack;
+  setTrackVisible(!showTrack);
+};
+
+function setTrackVisible(visible) {
+  showTrack = Boolean(visible);
   trackToggle.setAttribute('aria-pressed', String(showTrack));
+  if (settingsMapTrack) settingsMapTrack.checked = showTrack;
   map.setShowTrack(showTrack);
   try { localStorage.setItem('akiefb-chart-track-visible', String(showTrack)); } catch { /* Session-only. */ }
-};
+}
 
 clearTrackButton.onclick = async () => {
   if (trackClearBusy || clearTrackButton.disabled) return;
@@ -174,13 +206,85 @@ try {
   if (savedRings === 'false') showRings = false;
 } catch { /* Default to showing range rings when live aircraft is present. */ }
 ringsToggle.setAttribute('aria-pressed', String(showRings));
+if (settingsMapRings) settingsMapRings.checked = showRings;
+if (settingsMapTrack) settingsMapTrack.checked = showTrack;
 map.setShowRings(showRings);
-ringsToggle.onclick = () => {
-  showRings = !showRings;
+function setRingsVisible(visible) {
+  showRings = Boolean(visible);
   ringsToggle.setAttribute('aria-pressed', String(showRings));
+  if (settingsMapRings) settingsMapRings.checked = showRings;
   map.setShowRings(showRings);
   try { localStorage.setItem('akiefb-chart-rings-visible', String(showRings)); } catch { /* Session-only. */ }
-};
+}
+ringsToggle.onclick = () => setRingsVisible(!showRings);
+
+let runwayFilterEnabled = true;
+let runwayFilterMode = 'auto';
+try {
+  if (localStorage.getItem('akiefb-chart-runway-filter') === 'false') runwayFilterEnabled = false;
+  const savedMode = localStorage.getItem('akiefb-chart-runway-mode');
+  if (['auto', 'heavy', 'medium'].includes(savedMode)) runwayFilterMode = savedMode;
+} catch { /* Keep default Auto runway filter enabled. */ }
+
+function syncAirportFilter() {
+  const aircraft = plan?.flight?.aircraft ?? null;
+  const profile = aircraftRunwayProfile(aircraft, runwayFilterMode);
+  const shortLen = `${(profile.minLengthFt / 1000).toFixed(profile.minLengthFt % 1000 ? 1 : 0)}k`;
+  const compactLabel = runwayFilterEnabled ? `${profile.label} ≥${shortLen} ft` : 'Off';
+  const fullLabel = runwayFilterEnabled
+    ? `${profile.label} · ≥ ${profile.minLengthFt.toLocaleString('en-US')} × ${profile.minWidthFt} ft`
+    : 'Off (All airports)';
+  if (rwyFilterInput) rwyFilterInput.checked = runwayFilterEnabled;
+  if (rwyFilterBadge) rwyFilterBadge.textContent = compactLabel;
+  if (settingsRwyFilter) settingsRwyFilter.checked = runwayFilterEnabled;
+  if (settingsRwyMode) {
+    settingsRwyMode.value = runwayFilterMode;
+    settingsRwyMode.disabled = !runwayFilterEnabled;
+  }
+  if (settingsRwyBadge) settingsRwyBadge.textContent = fullLabel;
+  map.setAirportFilter({ enabled: runwayFilterEnabled, mode: runwayFilterMode, aircraft });
+}
+syncAirportFilter();
+
+function setRunwayFilter(enabledFlag, mode = runwayFilterMode) {
+  runwayFilterEnabled = Boolean(enabledFlag);
+  if (['auto', 'heavy', 'medium'].includes(mode)) runwayFilterMode = mode;
+  try {
+    localStorage.setItem('akiefb-chart-runway-filter', String(runwayFilterEnabled));
+    localStorage.setItem('akiefb-chart-runway-mode', runwayFilterMode);
+  } catch { /* Session-only. */ }
+  syncAirportFilter();
+}
+if (rwyFilterInput) rwyFilterInput.onchange = () => setRunwayFilter(rwyFilterInput.checked);
+if (settingsRwyFilter) settingsRwyFilter.onchange = () => setRunwayFilter(settingsRwyFilter.checked);
+if (settingsRwyMode) settingsRwyMode.onchange = () => setRunwayFilter(runwayFilterEnabled, settingsRwyMode.value);
+if (settingsMapTrack) settingsMapTrack.onchange = () => setTrackVisible(settingsMapTrack.checked);
+if (settingsMapRings) settingsMapRings.onchange = () => setRingsVisible(settingsMapRings.checked);
+if (settingsPresetSelect) {
+  settingsPresetSelect.value = activePreset;
+  settingsPresetSelect.onchange = () => {
+    if (Object.hasOwn(CHART_PRESETS, settingsPresetSelect.value)) applyPreset(settingsPresetSelect.value);
+  };
+}
+if (settingsMapSua) {
+  settingsMapSua.checked = enabled.has('sua');
+  settingsMapSua.onchange = () => {
+    const suaBox = checkboxes.find(input => input.value === 'sua');
+    if (suaBox) {
+      suaBox.checked = settingsMapSua.checked;
+      updateLayers();
+    }
+  };
+}
+if (settingsResetMap) {
+  settingsResetMap.onclick = () => {
+    applyPreset('high');
+    setTrackVisible(true);
+    setRingsVisible(true);
+    setRunwayFilter(true, 'auto');
+    if (settingsSysState) settingsSysState.textContent = 'Map defaults restored.';
+  };
+}
 
 function updateAircraft() {
   if (panel.hidden) return;
@@ -194,6 +298,135 @@ function updateAircraft() {
   map.setAircraft(available ? { lat, lon, heading: Number.isFinite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null } : null);
 }
 document.addEventListener(TELEMETRY_EVENT, updateAircraft);
+
+function closeInspectCard(clearMap = true) {
+  if (!inspectCard) return;
+  inspectCard.hidden = true;
+  if (clearMap) map.clearInspection();
+}
+
+function showInspectCard(feature) {
+  if (!inspectCard) return;
+  if (!feature) {
+    inspectCard.hidden = true;
+    return;
+  }
+  const rows = [];
+  let badge = '', tone = '', title = '', sub = '', actionIcao = null;
+  const meta = feature.meta ?? {};
+
+  if (feature.kind === 'airport') {
+    badge = meta.mil ? 'MIL' : 'APT';
+    title = feature.ident;
+    sub = meta.name || '';
+    if (Number.isFinite(meta.elevFt)) rows.push(['Elevation', `${meta.elevFt.toLocaleString('en-US')} ft`]);
+    if (Number.isFinite(meta.rwyLenFt)) {
+      const wid = Number.isFinite(meta.rwyWidFt) && meta.rwyWidFt > 0 ? ` × ${meta.rwyWidFt}` : '';
+      const hdg = Number.isFinite(meta.rwyHdg) ? ` · ${String(meta.rwyHdg % 360 || 360).padStart(3, '0')}°` : '';
+      rows.push(['Longest RWY', `${meta.rwyLenFt.toLocaleString('en-US')}${wid} ft${hdg}`]);
+    }
+    if (meta.ils) rows.push(['Approaches', 'ILS equipped']);
+    const coord = formatCoord(feature.lat, feature.lon);
+    if (coord) rows.push(['Position', coord]);
+    if (/^[A-Z0-9]{4}$/u.test(feature.ident)) actionIcao = feature.ident;
+  } else if (feature.kind === 'vor') {
+    const labels = { vor: 'VOR', vordme: 'VOR/DME', vortac: 'VORTAC', tacan: 'TACAN' };
+    badge = labels[meta.kind] || 'VOR';
+    tone = 'vor';
+    title = feature.ident;
+    sub = meta.name || '';
+    if (meta.freq) rows.push(['Frequency', `${meta.freq} MHz`]);
+    if (meta.ch) rows.push(['Channel', meta.ch]);
+    const coord = formatCoord(feature.lat, feature.lon);
+    if (coord) rows.push(['Position', coord]);
+  } else if (feature.kind === 'ndb') {
+    badge = 'NDB';
+    tone = 'ndb';
+    title = feature.ident;
+    sub = meta.name || '';
+    if (meta.freq) rows.push(['Frequency', `${meta.freq} kHz`]);
+    const coord = formatCoord(feature.lat, feature.lon);
+    if (coord) rows.push(['Position', coord]);
+  } else if (feature.kind === 'ils') {
+    badge = 'ILS';
+    tone = 'ils';
+    title = feature.ident || 'ILS';
+    sub = 'Localizer';
+    if (meta.freqMHz) rows.push(['Frequency', `${meta.freqMHz} MHz`]);
+    if (Number.isFinite(meta.locHeading)) rows.push(['Course', `${String(meta.locHeading % 360 || 360).padStart(3, '0')}°`]);
+  } else if (feature.kind === 'holding') {
+    badge = 'HOLD';
+    tone = 'holding';
+    title = feature.ident;
+    sub = meta.airport ? `${meta.airport} published holding` : 'Published holding';
+    if (Number.isFinite(meta.course)) {
+      rows.push(['Inbound', `${String(meta.course % 360 || 360).padStart(3, '0')}° · ${meta.turn === 'L' ? 'Left' : 'Right'} turns`]);
+    }
+    if (meta.legNm) rows.push(['Leg', `${meta.legNm} NM`]);
+    else if (meta.legMin) rows.push(['Leg', `${meta.legMin} min`]);
+    if (meta.minAlt || meta.maxAlt) {
+      const band = meta.minAlt && meta.maxAlt
+        ? `${meta.minAlt.toLocaleString('en-US')}–${meta.maxAlt.toLocaleString('en-US')} ft`
+        : meta.minAlt ? `${meta.minAlt.toLocaleString('en-US')} ft+` : `≤ ${meta.maxAlt.toLocaleString('en-US')} ft`;
+      rows.push(['Altitude', band]);
+    }
+    if (meta.speed) rows.push(['Max speed', `${meta.speed} kt`]);
+  } else if (feature.kind === 'airway') {
+    badge = feature.layer === 'high' ? 'HI AWY' : 'LO AWY';
+    tone = 'airway';
+    title = feature.ident;
+    sub = feature.layer === 'high' ? 'Upper / High Enroute' : 'Lower / Low Enroute';
+    rows.push(['Flow', meta.dir === 'F' || meta.dir === 'B' ? 'One-way' : 'Bidirectional']);
+    const band = formatAirwayMea(meta.minAlt, meta.maxAlt);
+    if (band) rows.push(['MEA / Band', band]);
+  } else if (feature.kind === 'airspace') {
+    const sua = feature.layer === 'sua' ? suaCategory(feature.type) : null;
+    badge = sua ? sua.code : feature.layer.toUpperCase();
+    tone = sua ? 'sua' : '';
+    title = sua?.code && meta.desig ? `${sua.code}-${meta.desig}` : feature.name || badge;
+    sub = sua ? (feature.name || sua.label) : (feature.type ? `Class / Type ${feature.type}` : '');
+    const limits = formatAirspaceLimits(meta);
+    if (limits) rows.push(['Vertical', limits]);
+    if (meta.comFreq) rows.push(['COM', meta.comType ? `${meta.comFreq} MHz (${meta.comType})` : `${meta.comFreq} MHz`]);
+  } else {
+    badge = feature.kind === 'route-fix' ? 'ROUTE' : meta.missed ? 'MAP' : 'FIX';
+    title = feature.ident || 'Waypoint';
+    sub = meta.viaAirway ? `Via ${meta.viaAirway}` : meta.rnav === false ? 'VHF waypoint' : 'RNAV waypoint';
+    if (meta.flyover) rows.push(['Type', 'Fly-over']);
+    if (Number.isFinite(meta.altitudeFt) && meta.altitudeFt > 0) rows.push(['Planned', `${meta.altitudeFt.toLocaleString('en-US')} ft`]);
+    if (Number.isFinite(meta.trackMagDeg)) rows.push(['Track', `${String(Math.round(meta.trackMagDeg) % 360 || 360).padStart(3, '0')}° M`]);
+    if (Number.isFinite(meta.distanceNm) && meta.distanceNm > 0) rows.push(['Leg dist', `${Math.round(meta.distanceNm)} NM`]);
+    if (meta.limits?.length) rows.push(['Limits', meta.limits.join(' · ')]);
+    const coord = formatCoord(feature.lat, feature.lon);
+    if (coord) rows.push(['Position', coord]);
+  }
+
+  inspectBadge.textContent = badge;
+  if (tone) inspectBadge.dataset.tone = tone;
+  else delete inspectBadge.dataset.tone;
+  inspectTitle.textContent = title;
+  inspectSub.textContent = sub;
+  inspectRows.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+  inspectActions.replaceChildren();
+  if (actionIcao) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = `Open ${actionIcao} airport map`;
+    btn.onclick = () => document.dispatchEvent(new CustomEvent('akiefb:open-ground', { detail: actionIcao }));
+    inspectActions.append(btn);
+    inspectActions.hidden = false;
+  } else {
+    inspectActions.hidden = true;
+  }
+  inspectCard.hidden = false;
+}
+if (inspectClose) inspectClose.onclick = () => closeInspectCard(true);
 
 function openLayers(open) {
   layerPanel.hidden = !open;
@@ -420,6 +653,8 @@ async function loadTerminal(entry) {
   map.refit();
 }
 
+const CORE_CHART_LAYERS = new Set(['high', 'low', 'airports', 'fixes', 'vor', 'ndb', 'fir', 'acc', 'tma', 'ctr']);
+
 function scheduleLayers(bounds) {
   if (panel.hidden) return;
   clearTimeout(timer);
@@ -430,17 +665,29 @@ function scheduleLayers(bounds) {
     data = {};
     return;
   }
-  const query = new URLSearchParams({ ...bounds, layers: [...enabled].join(',') }).toString();
+  const layers = [...enabled];
+  const query = new URLSearchParams({ ...bounds, layers: layers.join(',') }).toString();
   if (query === lastQuery) return;
-  timer = setTimeout(() => loadLayers(query), 170);
+  timer = setTimeout(() => loadLayers(bounds, layers, query), 170);
 }
 
-async function loadLayers(query) {
+async function loadLayers(bounds, layers, query) {
   const request = new AbortController();
   controller = request;
   state.textContent = 'Loading layers…';
   try {
-    const response = await fetch('/api/chart?' + query, { signal: request.signal });
+    let response = await fetch('/api/chart?' + query, { signal: request.signal });
+    let degraded = false;
+    if (response.status === 400 && layers.some(layer => !CORE_CHART_LAYERS.has(layer))) {
+      const core = layers.filter(layer => CORE_CHART_LAYERS.has(layer));
+      if (!core.length) throw new Error('Restart AkiEFB Bridge for MORA / SUA / Holdings');
+      const fallbackQuery = new URLSearchParams({ ...bounds, layers: core.join(',') }).toString();
+      const fallbackResponse = await fetch('/api/chart?' + fallbackQuery, { signal: request.signal });
+      if (fallbackResponse.ok) {
+        response = fallbackResponse;
+        degraded = true;
+      }
+    }
     if (!response.ok) throw new Error(chartError(response));
     const result = await response.json();
     if (request.signal.aborted) return;
@@ -450,7 +697,12 @@ async function loadLayers(query) {
     } else {
       lastQuery = query;
       data = result.layers;
-      state.textContent = result.incomplete.length ? `AIRAC ${result.airac} · Zoom in for full detail` : `AIRAC ${result.airac}`;
+      if (result.airac) latestAirac = result.airac;
+      if (degraded) {
+        state.textContent = `AIRAC ${result.airac} · Restart AkiEFB Bridge for MORA / SUA / Holdings`;
+      } else {
+        state.textContent = result.incomplete.length ? `AIRAC ${result.airac} · Zoom in for full detail` : `AIRAC ${result.airac}`;
+      }
     }
     map.setLayers(data, enabled);
   } catch (error) {
@@ -461,9 +713,12 @@ async function loadLayers(query) {
   }
 }
 
+export function getChartAirac() { return latestAirac; }
+
 export function setChartPlan(next, departure, arrival) {
   if (next === plan) return;
   plan = next;
+  syncAirportFilter();
   baseRoute = routePoints(plan);
   $('chart-empty').textContent = plan ? 'No route coordinates in this flight plan' : 'No active flight plan';
   fitPending = true;
@@ -495,6 +750,7 @@ export function suspendChart() {
   }
   openLayers(false);
   openSymbols(false);
+  closeInspectCard(true);
 }
 
 layerToggle.onclick = () => openLayers(layerPanel.hidden);
@@ -547,12 +803,17 @@ function updateLayers() {
   const vfr = activePreset === 'vfr';
   panel.dataset.vfr = String(vfr);
   presetSelect.value = activePreset;
+  if (settingsPresetSelect) settingsPresetSelect.value = activePreset;
+  if (settingsMapSua) settingsMapSua.checked = enabled.has('sua');
   for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
   map.setPreset(activePreset);
   map.setLayers(data, enabled);
   map.refresh();
 }
-layerPanel.onchange = updateLayers;
+layerPanel.onchange = event => {
+  if (event.target === rwyFilterInput) return;
+  updateLayers();
+};
 presetSelect.onchange = () => {
   if (Object.hasOwn(CHART_PRESETS, presetSelect.value)) applyPreset(presetSelect.value);
 };
@@ -571,6 +832,8 @@ document.addEventListener('keydown', event => {
   } else if (!layerPanel.hidden) {
     openLayers(false);
     layerToggle.focus();
+  } else if (inspectCard && !inspectCard.hidden) {
+    closeInspectCard(true);
   } else if (routeOpen) {
     openRoute(false);
     routeToggle.focus();

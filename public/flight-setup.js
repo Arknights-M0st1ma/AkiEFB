@@ -245,6 +245,7 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   function openSettings() {
     if (settings.open || operation?.action === 'confirm') return;
     if (dialog.open) dialog.close();
+    document.dispatchEvent(new Event('akiefb:settings-open'));
     settings.showModal();
   }
 

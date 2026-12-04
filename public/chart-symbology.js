@@ -3,22 +3,22 @@
 export const CHART_PRESETS = Object.freeze({
   high: {
     label: 'High Enroute',
-    layers: ['high', 'airports', 'vor', 'fir', 'acc'],
+    layers: ['high', 'airports', 'vor', 'fir', 'acc', 'mora'],
     vfrLand: false,
   },
   low: {
     label: 'Low Enroute',
-    layers: ['low', 'airports', 'vor', 'ndb', 'fixes', 'fir', 'tma', 'ctr'],
+    layers: ['low', 'airports', 'vor', 'ndb', 'fixes', 'holdings', 'fir', 'tma', 'ctr', 'mora'],
     vfrLand: false,
   },
   terminal: {
     label: 'Terminal',
-    layers: ['airports', 'vor', 'ndb', 'fixes', 'tma', 'ctr'],
+    layers: ['airports', 'vor', 'ndb', 'fixes', 'holdings', 'tma', 'ctr'],
     vfrLand: false,
   },
   vfr: {
     label: 'VFR',
-    layers: ['airports', 'fixes', 'vor', 'ndb', 'fir', 'tma', 'ctr'],
+    layers: ['airports', 'fixes', 'vor', 'ndb', 'fir', 'tma', 'ctr', 'mora'],
     vfrLand: true,
   },
 });
@@ -38,8 +38,15 @@ export function chartLod(zoom, preset = 'high') {
     showHighAirways: zoom >= 4.0,
     showLowAirways: zoom >= 5.0 + terminalBias,
     showAirwayLabels: zoom >= 4.8 + terminalBias,
+    showAirwayArrows: zoom >= 5.2 + terminalBias,
+    showAirwayMea: zoom >= 6.4 + terminalBias,
     showAirspaceFill: zoom >= 5.5,
     showAirspaceLabels: zoom >= 4.5,
+    showAirspaceDetails: zoom >= 6.2 + terminalBias,
+    showSua: zoom >= 4.6 + terminalBias,
+    showMora: zoom >= 4.8 && zoom <= 9.2,
+    showHoldings: zoom >= 6.4 + terminalBias,
+    showMissed: zoom >= 6.0,
     showMajorAirports: zoom >= 3.2,
     showMinorAirports: zoom >= 5.8 + terminalBias,
     showVor: zoom >= 4.0,
@@ -385,4 +392,281 @@ export function drawTocTodMarker(ctx, x, y, kind, color, halo) {
   ctx.lineWidth = 1.4;
   ctx.stroke();
   ctx.restore();
+}
+
+// -------------------------------------------------- Phase 2: MORA, Airspace, Airways, Holdings & Hit-Testing
+
+/** Split a Grid MORA value (in hundreds of feet, e.g. 147 -> 14,700 ft) into major/minor display parts. */
+export function formatMoraParts(hundredsFt) {
+  if (!Number.isFinite(hundredsFt) || hundredsFt <= 0 || hundredsFt >= 1000) return null;
+  const rounded = Math.round(hundredsFt);
+  const major = Math.floor(rounded / 10);
+  const minor = rounded % 10;
+  return { major: String(major), minor: String(minor), feet: rounded * 100, high: rounded >= 100 };
+}
+
+export function formatAltitudeLimit(alt, type) {
+  const t = String(type ?? '').toUpperCase();
+  if (t === 'UL' || t === 'UNL' || (Number.isFinite(alt) && alt >= 99000)) return 'UNL';
+  if (!Number.isFinite(alt)) return null;
+  const rounded = Math.round(alt);
+  if (rounded <= 0) return t === 'AGL' || t === 'SFC' ? 'GND' : 'MSL';
+  if (t === 'FL' || (rounded >= 10000 && rounded % 500 === 0 && t !== 'AGL')) {
+    return `FL${String(Math.round(rounded / 100)).padStart(3, '0')}`;
+  }
+  return t === 'AGL' ? `${rounded} AGL` : `${rounded}`;
+}
+
+export function formatAirspaceLimits(meta) {
+  if (!meta) return null;
+  const top = formatAltitudeLimit(meta.maxAlt, meta.maxType);
+  const bot = formatAltitudeLimit(meta.minAlt, meta.minType);
+  if (!top && !bot) return null;
+  if (top && bot) return `${top} / ${bot}`;
+  return top || bot;
+}
+
+export function formatAirwayMea(minAlt, maxAlt = null) {
+  if (!Number.isFinite(minAlt) || minAlt <= 0) return null;
+  const lo = minAlt >= 10000 && minAlt % 500 === 0
+    ? `FL${String(Math.round(minAlt / 100)).padStart(3, '0')}`
+    : `${Math.round(minAlt)}`;
+  if (!Number.isFinite(maxAlt) || maxAlt <= 0 || maxAlt >= 99000) return lo;
+  const hi = maxAlt >= 10000 && maxAlt % 500 === 0
+    ? `FL${String(Math.round(maxAlt / 100)).padStart(3, '0')}`
+    : `${Math.round(maxAlt)}`;
+  return `${lo}–${hi}`;
+}
+
+export function suaCategory(type) {
+  const t = String(type ?? '').toUpperCase();
+  if (t === 'P') return { code: 'P', label: 'Prohibited', style: 'p' };
+  if (t === 'R') return { code: 'R', label: 'Restricted', style: 'r' };
+  if (t === 'DA' || t === 'D') return { code: 'D', label: 'Danger', style: 'd' };
+  if (t === 'W') return { code: 'W', label: 'Warning', style: 'd' };
+  if (t === 'M') return { code: 'MOA', label: 'MOA', style: 'd' };
+  if (t === 'AL') return { code: 'A', label: 'Alert', style: 'd' };
+  return { code: t || 'SUA', label: 'Special Use', style: 'd' };
+}
+
+export function formatCoord(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return '';
+  const fmt = (val, pos, neg, padDeg) => {
+    const hemi = val >= 0 ? pos : neg;
+    const abs = Math.abs(val);
+    const deg = Math.floor(abs);
+    const min = (abs - deg) * 60;
+    return `${String(deg).padStart(padDeg, '0')}°${min.toFixed(1).padStart(4, '0')}'${hemi}`;
+  };
+  return `${fmt(lat, 'N', 'S', 2)}  ${fmt(lon, 'E', 'W', 3)}`;
+}
+
+/** Draw a 1°×1° Grid MORA numeral using large thousands + superscript hundreds typography. */
+export function drawMoraCell(ctx, x, y, hundredsFt, normalColor, highColor, halo, fontFamily) {
+  const parts = formatMoraParts(hundredsFt);
+  if (!parts) return;
+  const color = parts.high ? highColor : normalColor;
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const majorFont = `700 14px ${fontFamily}`;
+  const minorFont = `700 9.5px ${fontFamily}`;
+  ctx.font = majorFont;
+  const majorW = ctx.measureText(parts.major).width;
+  ctx.font = minorFont;
+  const minorW = ctx.measureText(parts.minor).width;
+  const startX = x - (majorW + minorW + 1) / 2;
+
+  ctx.textAlign = 'left';
+  ctx.globalAlpha = parts.high ? 0.62 : 0.48;
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = 2.6;
+  ctx.font = majorFont;
+  ctx.strokeText(parts.major, startX, y);
+  ctx.fillStyle = color;
+  ctx.fillText(parts.major, startX, y);
+
+  ctx.font = minorFont;
+  ctx.strokeText(parts.minor, startX + majorW + 0.8, y - 3.5);
+  ctx.fillText(parts.minor, startX + majorW + 0.8, y - 3.5);
+  ctx.restore();
+}
+
+/** Draw a crisp one-way directional arrowhead along an airway segment ('F': from->to, 'B': to->from). */
+export function drawAirwayArrow(ctx, x0, y0, x1, y1, dir, color) {
+  if (dir !== 'F' && dir !== 'B') return;
+  const dx = dir === 'F' ? x1 - x0 : x0 - x1;
+  const dy = dir === 'F' ? y1 - y0 : y0 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 36) return;
+  const angle = Math.atan2(dy, dx);
+  // Place arrowhead at 30% along the segment so it stays clear of centered airway designator boxes.
+  const t = 0.3;
+  const ax = x0 + (x1 - x0) * t;
+  const ay = y0 + (y1 - y0) * t;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(angle);
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(4.5, 0);
+  ctx.lineTo(-3.5, -2.8);
+  ctx.lineTo(-2.2, 0);
+  ctx.lineTo(-3.5, 2.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Draw an ICAO racetrack holding pattern anchored at the holding fix (x, y). */
+export function drawHoldingPattern(ctx, x, y, { course, magVar = 0, turn = 'R', legPx = 22 }, color, halo) {
+  if (!Number.isFinite(course)) return;
+  const trueInbound = (course + (Number.isFinite(magVar) ? magVar : 0)) * Math.PI / 180;
+  // Canvas angle for inbound track vector (0° = North = -Y, 90° = East = +X)
+  const inboundRad = trueInbound - Math.PI / 2;
+  const clampedLeg = Math.max(14, Math.min(44, legPx));
+  const radius = Math.max(5.5, clampedLeg * 0.32);
+  // Standard right-hand holding turns to the right of the inbound track (+Y in local coords where +X is inbound).
+  const side = turn === 'L' ? -1 : 1;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(inboundRad);
+
+  // Racetrack geometry: fix sits at (0, 0), inbound leg runs from (-L, 0) -> (0, 0).
+  // After passing fix (0,0), aircraft turns `side` through 180° around (0, side*R) to outbound (0, 2*side*R),
+  // flies outbound to (-L, 2*side*R), then turns 180° around (-L, side*R) back to (-L, 0).
+  ctx.beginPath();
+  ctx.moveTo(-clampedLeg, 0);
+  ctx.lineTo(0, 0);
+  ctx.arc(0, side * radius, radius, -side * Math.PI / 2, side * Math.PI / 2, side < 0);
+  ctx.lineTo(-clampedLeg, 2 * side * radius);
+  ctx.arc(-clampedLeg, side * radius, radius, side * Math.PI / 2, -side * Math.PI / 2, side < 0);
+  ctx.closePath();
+
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.35;
+  ctx.stroke();
+
+  // Inbound direction arrowhead on the inbound leg pointing into the fix.
+  const arrowX = -clampedLeg * 0.42;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(arrowX + 4, 0);
+  ctx.lineTo(arrowX - 3, -2.8);
+  ctx.lineTo(arrowX - 3, 2.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+export function pointToSegmentDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+export function pointInPolygon(px, py, ring) {
+  if (!ring || ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    const intersects = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+// -------------------------------------------------- Airport Runway Compatibility & Enroute Density Filter
+
+const SUPER_AIRCRAFT = new Set(['A388', 'A380', '388', 'B748', '748', 'B74F', 'A225']);
+const HEAVY_AIRCRAFT = new Set([
+  'B77W', 'B77L', 'B772', 'B773', 'B778', 'B779', '77W', '77L', '772', '773',
+  'B744', 'B742', 'B743', 'B74S', '744',
+  'A359', 'A35K', '359', '35K', 'A346', 'A345', 'A343', 'A342', '346', '343',
+  'A332', 'A333', 'A338', 'A339', '332', '333', '339',
+  'B788', 'B789', 'B78X', '788', '789', '78X',
+  'B763', 'B764', 'B762', '763', '764',
+  'MD11', 'DC10', 'A306', 'A310', 'IL96', 'C17',
+]);
+const MEDIUM_AIRCRAFT = new Set([
+  'A320', 'A20N', 'A321', 'A21N', 'A319', 'A19N', 'A318', '320', '321', '319',
+  'B738', 'B739', 'B737', 'B736', 'B38M', 'B39M', 'B37M', '738', '739', '73H',
+  'B752', 'B753', '752', '753',
+  'BCS1', 'BCS3', 'A221', 'A223', 'E190', 'E195', 'E290', 'E295', 'CRJ9', 'CRJX', 'C919', 'MD82', 'MD83', 'MD88', 'B712',
+]);
+
+/** Resolve minimum runway compatibility thresholds from active aircraft ICAO or manual filter mode. */
+export function aircraftRunwayProfile(aircraftCode, mode = 'auto') {
+  const m = String(mode || 'auto').toLowerCase();
+  if (m === 'heavy') {
+    return { category: 'heavy', label: 'Heavy', minLengthFt: 8000, minWidthFt: 145, requireHard: true, aircraft: null };
+  }
+  if (m === 'medium') {
+    return { category: 'medium', label: 'Medium', minLengthFt: 5500, minWidthFt: 95, requireHard: true, aircraft: null };
+  }
+  const code = String(aircraftCode ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/gu, '');
+  if (SUPER_AIRCRAFT.has(code) || /^(?:A38|B748)/u.test(code)) {
+    return { category: 'super', label: code || 'Super', minLengthFt: 9000, minWidthFt: 145, requireHard: true, aircraft: code || null };
+  }
+  if (HEAVY_AIRCRAFT.has(code) || /^(?:B77|B78|B74|B76|A35|A34|A33|MD11)/u.test(code)) {
+    return { category: 'heavy', label: code || 'Heavy', minLengthFt: 8000, minWidthFt: 145, requireHard: true, aircraft: code || null };
+  }
+  if (MEDIUM_AIRCRAFT.has(code) || /^(?:A31[89]|A32|A20N|A21N|B73|B3[789]M|B75|BCS|E19|C919)/u.test(code)) {
+    return { category: 'medium', label: code || 'Medium', minLengthFt: 5500, minWidthFt: 95, requireHard: true, aircraft: code || null };
+  }
+  // When no OFP aircraft is loaded yet in 'auto' mode, apply sensible airliner default (5,500 ft).
+  if (!code) {
+    return { category: 'default', label: 'Auto', minLengthFt: 5500, minWidthFt: 95, requireHard: true, aircraft: null };
+  }
+  return { category: 'regional', label: code, minLengthFt: 3500, minWidthFt: 75, requireHard: false, aircraft: code };
+}
+
+/** Decide whether an airport should render at the current zoom, preset, and runway compatibility filter. */
+export function airportVisibleForFilter(ident, meta, {
+  zoom = 5,
+  preset = 'high',
+  filterEnabled = true,
+  profile = null,
+  routeAirports = null,
+  alternateAirports = null,
+} = {}) {
+  if (routeAirports?.has(ident) || alternateAirports?.has(ident)) return true;
+
+  const len = Number.isFinite(meta?.rwyLenFt) ? meta.rwyLenFt : null;
+  const wid = Number.isFinite(meta?.rwyWidFt) ? meta.rwyWidFt : null;
+  const ils = Boolean(meta?.ils);
+
+  // 1. Aircraft runway compatibility filter (when enabled)
+  if (filterEnabled && profile) {
+    if (len !== null && len < profile.minLengthFt) return false;
+    if (wid !== null && wid > 0 && wid < profile.minWidthFt) return false;
+    if (profile.requireHard && meta?.hard === false) return false;
+    if (len === 0) return false;
+  }
+
+  // 2. Enroute zoom density thinning (keeps enroute maps uncluttered without hiding hubs)
+  const isTerminal = preset === 'terminal' || preset === 'vfr';
+  if (!isTerminal && zoom < 5.0) {
+    // Broad enroute view: major international hubs only
+    if (len !== null) return (len >= 9000 && ils) || len >= 10000;
+    return ils;
+  }
+  if (!isTerminal && zoom < 6.4) {
+    // Mid-enroute view: primary IFR airports
+    if (len !== null) return len >= 7000 || (ils && len >= 5500);
+    return ils;
+  }
+  if (zoom < 5.8) {
+    if (len !== null) return len >= 5000 || ils;
+  }
+  return true;
 }

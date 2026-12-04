@@ -190,7 +190,16 @@
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog)::backdrop {
   background: var(--brand-overlay);
 }
-[data-airline-theme] dialog .dialog-heading .icon-button { color: var(--brand-text); }
+[data-airline-theme] dialog .dialog-heading .icon-button,
+[data-airline-theme] #settings-dialog .settings-header .icon-button { color: var(--brand-text); }
+[data-airline-theme] #settings-dialog .settings-nav { background: var(--brand-canvas); border-color: var(--brand-border); }
+[data-airline-theme] #settings-dialog .settings-nav button { color: var(--brand-muted); }
+[data-airline-theme] #settings-dialog .settings-nav button:hover:not([aria-selected="true"]) { color: var(--brand-text); background: var(--brand-raised); }
+[data-airline-theme] #settings-dialog .settings-nav button[aria-selected="true"] { background: var(--brand-accent); color: var(--brand-on-accent); }
+[data-airline-theme] #settings-dialog :is(.settings-header, .settings-section + .settings-section, .settings-kv, .settings-switch, .settings-pill) { border-color: var(--brand-border); }
+[data-airline-theme] #settings-dialog :is(.settings-kv, .settings-switch, .settings-pill) { background: var(--brand-raised); color: var(--brand-text); }
+[data-airline-theme] #settings-dialog :is(.settings-section h3, .settings-kv dt) { color: var(--brand-muted); }
+[data-airline-theme] #settings-dialog .settings-kv dd { color: var(--brand-text); }
 [data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(.chevron, .otp-back) {
   color: var(--brand-accent);
 }
@@ -275,6 +284,9 @@
 }
 [data-airline-theme] .chart-view :is(.chart-toolbar, .chart-tools) button:disabled {
   color: #f0f5fb;
+}
+[data-airline-theme] .chart-view .chart-inspect button:hover:not(:disabled) {
+  background-color: var(--chart-selected);
 }
 [data-airline-theme] .gm-view {
   --gm-panel: var(--brand-surface);

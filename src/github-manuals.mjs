@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { lstat, mkdir, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -16,6 +16,7 @@ export function createGitHubManuals({ token, tag, cacheDirectory, fetcher = fetc
   let catalog, expires = 0, pending;
   let downloadTail = Promise.resolve();
   const downloads = new Map();
+  const jobs = new Map();
 
   async function readCatalog() {
     if (catalog && now() < expires) return catalog;
@@ -76,11 +77,14 @@ export function createGitHubManuals({ token, tag, cacheDirectory, fetcher = fetc
     return cacheDirectory && asset.digest ? join(cacheDirectory, `${asset.digest}.pdf`) : null;
   }
 
-  async function download(asset, path) {
+  async function download(asset, path, job) {
     const existing = await lstat(path).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     });
-    if (existing?.isFile() && existing.size === asset.size) return;
+    if (existing?.isFile() && existing.size === asset.size) {
+      if (job) job.received = asset.size;
+      return;
+    }
     await mkdir(cacheDirectory, { recursive: true });
     const temporary = `${path}.${randomUUID()}.part`;
     const controller = new AbortController();
@@ -98,6 +102,7 @@ export function createGitHubManuals({ token, tag, cacheDirectory, fetcher = fetc
             callback(new Error('PDF download exceeds the expected size.'));
             return;
           }
+          if (job) job.received = bytes;
           hash.update(chunk);
           callback(null, chunk);
         },
@@ -126,6 +131,98 @@ export function createGitHubManuals({ token, tag, cacheDirectory, fetcher = fetc
       downloadTail = job.catch(() => {});
     }
     await downloads.get(path);
+  }
+
+  async function isCached(asset) {
+    const path = cachePath(asset);
+    if (!path) return false;
+    const info = await lstat(path).catch(() => null);
+    return Boolean(info?.isFile() && info.size === asset.size);
+  }
+
+  async function startDownload(id) {
+    if (!cacheDirectory) throw new Error('Manual cache folder is unavailable.');
+    const asset = (await readCatalog()).get(id);
+    if (!asset) throw new Error('Unknown manual.');
+    const path = cachePath(asset);
+    if (!path) throw new Error('This manual does not publish a checksum for offline caching.');
+    if (jobs.get(id)?.phase) return;
+    if (await isCached(asset)) return;
+    const job = { phase: 'downloading', received: 0, total: asset.size, error: '' };
+    jobs.set(id, job);
+    const promise = downloadTail
+      .then(() => download(asset, path, job))
+      .then(() => { jobs.delete(id); }, error => {
+        job.error = error.code ? 'Manual download failed. Try again.' : error.message;
+        job.phase = '';
+      })
+      .finally(() => downloads.delete(path));
+    downloads.set(path, promise);
+    downloadTail = promise.catch(() => {});
+  }
+
+  async function listDetailed(localDirectory) {
+    const entries = new Map();
+    if (localDirectory) {
+      let files = [];
+      try { files = await readdir(localDirectory, { withFileTypes: true }); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      for (const file of files) {
+        const manual = file.isFile() && manualFromFilename(file.name);
+        if (!manual) continue;
+        const stat = await lstat(join(localDirectory, file.name)).catch(() => null);
+        entries.set(manual.id, {
+          id: manual.id,
+          airline: manual.airline || '',
+          aircraft: manual.aircraft || '',
+          type: manual.type || '',
+          title: manual.title || '',
+          size: stat?.size ?? 0,
+          source: 'local',
+          cached: true,
+          action: '',
+          phase: '',
+          received: 0,
+          total: 0,
+          error: '',
+        });
+      }
+    }
+    let assets, catalogAvailable = false;
+    try {
+      assets = await readCatalog();
+      catalogAvailable = true;
+    } catch { /* Local manuals remain visible if GitHub is temporarily unreachable. */ }
+    if (assets) {
+      for (const [id, asset] of assets.entries()) {
+        const manual = asset.manual;
+        const cached = await isCached(asset);
+        const canCache = Boolean(cachePath(asset));
+        const job = jobs.get(id);
+        const key = manual.bookmarkId ?? id;
+        entries.set(key, {
+          id,
+          airline: manual.airline || '',
+          aircraft: manual.aircraft || '',
+          type: manual.type || '',
+          title: manual.title || '',
+          size: asset.size,
+          source: 'cloud',
+          cached,
+          action: !cached && canCache ? 'Download' : '',
+          phase: job?.phase ?? '',
+          received: job?.received ?? 0,
+          total: job?.total ?? 0,
+          error: job?.error ?? '',
+        });
+      }
+    }
+    const manuals = [...entries.values()];
+    manuals.sort((a, b) => a.aircraft.localeCompare(b.aircraft)
+      || a.airline.localeCompare(b.airline)
+      || a.type.localeCompare(b.type)
+      || a.title.localeCompare(b.title));
+    return { manuals, catalogAvailable };
   }
 
   async function serve(req, res, id, headers) {
@@ -172,5 +269,10 @@ export function createGitHubManuals({ token, tag, cacheDirectory, fetcher = fetc
     }
   }
 
-  return { list, serve, cache };
+  function clearCatalog() {
+    catalog = null;
+    expires = 0;
+  }
+
+  return { list, listDetailed, serve, cache, startDownload, clearCatalog };
 }

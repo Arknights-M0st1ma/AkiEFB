@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -121,4 +121,69 @@ test('a downloaded PDF is reused from disk only after its full length and SHA-25
   assert.equal(await cached.text(), 'data!');
   assert.equal((await fetch(root + '/cache', { method: 'POST' })).status, 403);
   assert.equal(downloads, 2);
+});
+
+test('listDetailed and startDownload manage Bridge manuals catalog and verified caching', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'akiefb-manuals-bridge-'));
+  const localDir = join(root, 'local');
+  const cacheDir = join(root, 'cache');
+  const bytes = '%PDF-1.7 bridge manual test';
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  await mkdir(localDir, { recursive: true });
+  await writeFile(join(localDir, 'ANA B777 QRH.pdf'), '%PDF-local-qrh');
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const cloud = createGitHubManuals({
+    token: () => 'mock-reader',
+    cacheDirectory: cacheDir,
+    fetcher: async url => {
+      if (url.endsWith('/tags/manuals')) {
+        return Response.json({
+          assets: [
+            { id: 42, name: 'JAL B787 FCOM.pdf', state: 'uploaded', size: bytes.length, digest: `sha256:${digest}` },
+            { id: 43, name: 'CES A350 SOP.pdf', state: 'uploaded', size: 12 },
+          ],
+        });
+      }
+      if (url.endsWith('/assets/42')) return new Response(bytes);
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const before = await cloud.listDetailed(localDir);
+  assert.equal(before.catalogAvailable, true);
+  assert.equal(before.manuals.length, 3);
+  const localItem = before.manuals.find(m => m.id === 'ANA B777 QRH.pdf');
+  assert.equal(localItem.airline, 'ANA');
+  assert.equal(localItem.source, 'local');
+  assert.equal(localItem.cached, true);
+  assert.equal(localItem.action, '');
+
+  const cloudItem = before.manuals.find(m => m.id === 'github:42');
+  assert.equal(cloudItem.airline, 'JAL');
+  assert.equal(cloudItem.source, 'cloud');
+  assert.equal(cloudItem.cached, false);
+  assert.equal(cloudItem.action, 'Download');
+
+  const noDigestItem = before.manuals.find(m => m.id === 'github:43');
+  assert.equal(noDigestItem.airline, 'CES');
+  assert.equal(noDigestItem.action, '');
+
+  await assert.rejects(cloud.startDownload('github:999'), /Unknown manual/);
+  await assert.rejects(cloud.startDownload('github:43'), /checksum/);
+
+  await cloud.startDownload('github:42');
+  // Wait briefly for the background download job to finish writing & verifying.
+  let after;
+  for (let i = 0; i < 40; i++) {
+    after = await cloud.listDetailed(localDir);
+    const entry = after.manuals.find(m => m.id === 'github:42');
+    if (entry.cached) break;
+    await new Promise(r => setTimeout(r, 25));
+  }
+  const doneEntry = after.manuals.find(m => m.id === 'github:42');
+  assert.equal(doneEntry.cached, true);
+  assert.equal(doneEntry.action, '');
+  assert.equal(doneEntry.error, '');
+  assert.deepEqual(await readdir(cacheDir), [`${digest}.pdf`]);
 });

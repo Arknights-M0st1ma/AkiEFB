@@ -368,6 +368,8 @@
             <label><input type="checkbox" value="fixes"><i class="chart-key fixes"></i><span>Waypoints</span></label>
             <label><input type="checkbox" value="vor"><i class="chart-key vor"></i><span>VOR / DME</span></label>
             <label><input type="checkbox" value="ndb"><i class="chart-key ndb"></i><span>NDB</span></label>
+            <label><input type="checkbox" value="holdings"><i class="chart-key holdings"></i><span>Holdings</span></label>
+            <label><input type="checkbox" value="mora"><i class="chart-key mora"></i><span>Grid MORA</span></label>
           </div>
         </div>
         <div class="chart-layer-group">
@@ -377,7 +379,15 @@
             <label><input type="checkbox" value="acc"><i class="chart-key acc"></i><span>ACC / CTA</span></label>
             <label><input type="checkbox" value="tma"><i class="chart-key tma"></i><span>TMA</span></label>
             <label><input type="checkbox" value="ctr"><i class="chart-key ctr"></i><span>CTR</span></label>
+            <label><input type="checkbox" value="sua"><i class="chart-key sua"></i><span>P / R / D</span></label>
           </div>
+        </div>
+        <div class="chart-layer-group chart-layer-filter-row">
+          <label class="chart-rwy-toggle">
+            <input id="chart-rwy-filter" type="checkbox" checked>
+            <span>RWY Filter</span>
+            <small id="chart-rwy-badge" class="chart-rwy-badge">Auto</small>
+          </label>
         </div>
       </div>
     </div>
@@ -426,6 +436,18 @@
       <div id="chart-scale" class="chart-scale" aria-label="Map scale"></div>
     </div>
   </div>
+  <aside id="chart-inspect" class="chart-inspect" role="region" aria-label="Feature details" hidden>
+    <header class="chart-inspect-head">
+      <span id="chart-inspect-badge" class="chart-inspect-badge"></span>
+      <div class="chart-inspect-titles">
+        <strong id="chart-inspect-title"></strong>
+        <small id="chart-inspect-sub"></small>
+      </div>
+      <button id="chart-inspect-close" class="chart-inspect-close" type="button" aria-label="Close feature details">×</button>
+    </header>
+    <dl id="chart-inspect-rows" class="chart-inspect-rows"></dl>
+    <div id="chart-inspect-actions" class="chart-inspect-actions" hidden></div>
+  </aside>
   <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
 </section>
@@ -696,23 +718,160 @@
   </div>
 </section>
 <nav class="bottom-nav" aria-label="EFB pages"><button class="active" data-view="overview">DASH</button><button data-view="departure">DEP</button><button data-view="plan">LOG</button><button data-view="weather">WX</button><button data-view="notam">NOTAM</button><button data-view="enroute">ENROUTE</button><button data-view="arrival">ARR</button><button data-view="chart">MAP</button><button data-view="ops">OPS</button><button id="notepad-nav" aria-label="Open Notepad">╱</button></nav>
-<dialog id="settings-dialog" aria-labelledby="settings-title">
-  <form id="settings-form">
-    <div class="dialog-heading"><h2 id="settings-title">Settings</h2><button type="button" class="icon-button" id="close-settings" aria-label="Close Settings">×</button></div>
-    <p class="settings-help">The SimBrief Pilot ID and the Hoppie ACARS logon code are set in the AkiEFB launcher: Settings, Accounts.</p>
-    <p id="settings-message" role="status"></p>
-    <hr class="settings-divider">
-    <label>Airline theme
-      <select id="airline-theme-mode">
-        <option value="system">Follow device</option>
-        <option value="day">Day</option>
-        <option value="night">Night</option>
-        <option value="original">Original</option>
-      </select>
-    </label>
-    <label>Record time<select id="time-source"><option value="simulator">Simulator time</option><option value="real">Real time · Computer clock</option></select></label>
-    <p class="settings-help">Applies to OOOI, waypoint records and ETA. OFP times stay fixed. Pause detection and confirmation timers use elapsed simulator time.</p>
-    <p id="time-source-state" role="status"></p>
+<dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+  <form id="settings-form" class="settings-shell">
+    <div class="settings-header">
+      <h2 id="settings-title">Settings</h2>
+      <button type="button" class="icon-button" id="close-settings" aria-label="Close Settings">×</button>
+    </div>
+    <div class="settings-body">
+      <nav class="settings-nav" role="tablist" aria-label="Settings categories">
+        <button type="button" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-pane-general" aria-selected="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
+          <span>General</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-simulator" data-settings-tab="simulator" aria-controls="settings-pane-simulator" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M7 13l5-9 5 9H7Z"/></svg>
+          <span>Simulator</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-map" data-settings-tab="map" aria-controls="settings-pane-map" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14"/></svg>
+          <span>Map &amp; Layers</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-cabin" data-settings-tab="cabin" aria-controls="settings-pane-cabin" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/></svg>
+          <span>Cabin &amp; Audio</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-system" data-settings-tab="system" aria-controls="settings-pane-system" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/></svg>
+          <span>System</span>
+        </button>
+      </nav>
+      <div class="settings-content">
+        <section id="settings-pane-general" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-general">
+          <div class="settings-section">
+            <h3>Appearance</h3>
+            <label class="settings-field">
+              <span>Airline theme</span>
+              <select id="airline-theme-mode">
+                <option value="system">Follow device</option>
+                <option value="day">Day</option>
+                <option value="night">Night</option>
+                <option value="original">Original</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-section">
+            <h3>Accounts</h3>
+            <dl class="settings-kv">
+              <div><dt>SimBrief Pilot ID</dt><dd id="settings-simbrief-id">—</dd></div>
+              <div><dt>Hoppie ACARS</dt><dd id="settings-hoppie-state">—</dd></div>
+            </dl>
+            <p class="settings-help">Managed in AkiEFB Launcher → Settings → Accounts.</p>
+            <p id="settings-message" role="status"></p>
+          </div>
+        </section>
+
+        <section id="settings-pane-simulator" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-simulator" hidden>
+          <div class="settings-section">
+            <h3>Telemetry &amp; Time</h3>
+            <label class="settings-field">
+              <span>Record time</span>
+              <select id="time-source">
+                <option value="simulator">Simulator time</option>
+                <option value="real">Real time · Computer clock</option>
+              </select>
+            </label>
+            <p id="time-source-state" role="status"></p>
+          </div>
+          <div class="settings-section">
+            <h3>Bridge Status</h3>
+            <dl class="settings-kv">
+              <div><dt>Simulator</dt><dd id="settings-sim-name">—</dd></div>
+              <div><dt>Connection</dt><dd id="settings-sim-state">—</dd></div>
+            </dl>
+            <button type="button" class="secondary settings-action" id="settings-open-efficiency">Connection &amp; Efficiency…</button>
+          </div>
+        </section>
+
+        <section id="settings-pane-map" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-map" hidden>
+          <div class="settings-section">
+            <h3>Chart Style</h3>
+            <label class="settings-field">
+              <span>Chart preset</span>
+              <select id="settings-chart-preset">
+                <option value="high">High Enroute</option>
+                <option value="low">Low Enroute</option>
+                <option value="terminal">Terminal</option>
+                <option value="vfr">VFR</option>
+                <option value="custom" hidden>Custom</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <h3>Airport Runway Filter</h3>
+              <span id="settings-runway-badge" class="settings-pill">Auto</span>
+            </div>
+            <label class="settings-switch">
+              <span>Filter incompatible short runways</span>
+              <input id="settings-runway-filter" type="checkbox" checked>
+            </label>
+            <label class="settings-field">
+              <span>Aircraft class</span>
+              <select id="settings-runway-mode">
+                <option value="auto">Auto (Active OFP aircraft)</option>
+                <option value="heavy">Heavy widebody (≥ 8,000 × 145 ft)</option>
+                <option value="medium">Medium jet (≥ 5,500 × 95 ft)</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-section">
+            <h3>Map Overlays</h3>
+            <label class="settings-switch">
+              <span>Special-use airspace (P / R / D)</span>
+              <input id="settings-map-sua" type="checkbox">
+            </label>
+            <label class="settings-switch">
+              <span>Historical flight track</span>
+              <input id="settings-map-track" type="checkbox" checked>
+            </label>
+            <label class="settings-switch">
+              <span>Aircraft range rings</span>
+              <input id="settings-map-rings" type="checkbox" checked>
+            </label>
+          </div>
+        </section>
+
+        <section id="settings-pane-cabin" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-cabin" hidden>
+          <div class="settings-section">
+            <h3>Cabin Announcements</h3>
+            <dl class="settings-kv">
+              <div><dt>Active pack</dt><dd id="settings-cabin-pack">—</dd></div>
+              <div><dt>Mode</dt><dd id="settings-cabin-mode">—</dd></div>
+              <div><dt>Status</dt><dd id="settings-cabin-status">—</dd></div>
+            </dl>
+            <button type="button" class="secondary settings-action" id="settings-open-cabin">Open Cabin PA</button>
+          </div>
+        </section>
+
+        <section id="settings-pane-system" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-system" hidden>
+          <div class="settings-section">
+            <h3>Environment</h3>
+            <dl class="settings-kv">
+              <div><dt>Active flight</dt><dd id="settings-sys-flight">—</dd></div>
+              <div><dt>Aircraft</dt><dd id="settings-sys-aircraft">—</dd></div>
+              <div><dt>Navdata AIRAC</dt><dd id="settings-sys-airac">—</dd></div>
+            </dl>
+          </div>
+          <div class="settings-section">
+            <h3>Maintenance</h3>
+            <button type="button" class="secondary settings-action" id="settings-reset-map">Reset Map Defaults</button>
+            <p id="settings-sys-state" class="settings-help" role="status"></p>
+          </div>
+        </section>
+      </div>
+    </div>
   </form>
 </dialog>
 <dialog id="flight-setup-dialog" aria-labelledby="flight-setup-title">

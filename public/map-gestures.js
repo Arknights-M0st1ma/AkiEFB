@@ -1,9 +1,9 @@
 import { project, unproject } from '/map-projection.js';
 
-export function bindMapGestures(box, { getView, drawView, settled, onStart, minZoom, maxZoom }) {
+export function bindMapGestures(box, { getView, drawView, settled, onStart, onTap, minZoom, maxZoom }) {
   const scene = box.querySelector('.map-scene');
   const pointers = new Map();
-  let preview, rect, frame, wheelTimer, lastDraw;
+  let preview, rect, frame, wheelTimer, lastDraw, tapCandidate;
 
   function draw() {
     scene.style.transform = '';
@@ -75,6 +75,9 @@ export function bindMapGestures(box, { getView, drawView, settled, onStart, minZ
     if (!pointers.size) {
       finish();
       rect = box.getBoundingClientRect();
+      tapCandidate = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() };
+    } else {
+      tapCandidate = null;
     }
     pointers.set(event.pointerId, point(event));
   });
@@ -83,6 +86,7 @@ export function bindMapGestures(box, { getView, drawView, settled, onStart, minZ
     const before = anchor();
     const next = point(event);
     if (!preview && pointers.size === 1 && Math.hypot(next.x - before.x, next.y - before.y) < 4) return;
+    tapCandidate = null;
     pointers.set(event.pointerId, next);
     for (const id of pointers.keys()) {
       if (!box.hasPointerCapture(id)) box.setPointerCapture(id);
@@ -91,7 +95,12 @@ export function bindMapGestures(box, { getView, drawView, settled, onStart, minZ
     move(before, after, Math.log2(after.span / before.span));
   });
   function release(event) {
+    const isTap = event.type === 'pointerup' && tapCandidate && tapCandidate.id === event.pointerId && !preview
+      && Math.hypot(event.clientX - tapCandidate.x, event.clientY - tapCandidate.y) < 6
+      && performance.now() - tapCandidate.time < 500;
+    if (tapCandidate?.id === event.pointerId) tapCandidate = null;
     if (pointers.delete(event.pointerId) && !pointers.size) finish();
+    if (isTap && onTap && rect) onTap(event.clientX - rect.left, event.clientY - rect.top);
   }
   for (const type of ['pointerup', 'pointercancel']) box.addEventListener(type, release);
   box.addEventListener('lostpointercapture', event => {

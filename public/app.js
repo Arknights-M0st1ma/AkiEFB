@@ -8,10 +8,11 @@ import { setDeparturePlan, refreshDeparture, departureClearance } from '/departu
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
 import { setArrivalPlan, refreshArrival, arrivalClearance } from '/arrival-ui.js';
 import { setGroundPlan, refreshGround } from '/ground-ui.js';
-import { setChartPlan, setChartClearances, refreshChart, suspendChart } from '/chart-ui.js';
+import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
-import { setEfficiencyPlan } from '/efficiency-ui.js';
+import { currentLive, setEfficiencyPlan } from '/efficiency-ui.js';
+import { simulatorLabel } from '/data-source.js';
 import { setOtpPlan, refreshOtp } from '/otp-ui.js';
 import { opsTouchdown, refreshOps } from '/ops-ui.js';
 import { restorePlanUnits } from '/plan-units.js';
@@ -254,6 +255,71 @@ const flightSetup = bindFlightSetup({
 });
 void flightSetup.startup.finally(finishLoading);
 $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
+// Categorized Settings sub-pages and live status hydration.
+{
+  const tabs = [...document.querySelectorAll('[data-settings-tab]')];
+  const panes = [...document.querySelectorAll('.settings-pane')];
+  const selectSettingsTab = name => {
+    for (const tab of tabs) {
+      const active = tab.dataset.settingsTab === name;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
+    for (const pane of panes) pane.hidden = pane.id !== `settings-pane-${name}`;
+  };
+  for (const tab of tabs) {
+    tab.onclick = () => selectSettingsTab(tab.dataset.settingsTab);
+    tab.onkeydown = event => {
+      const idx = tabs.indexOf(tab);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const next = tabs[(idx + 1) % tabs.length];
+        selectSettingsTab(next.dataset.settingsTab);
+        next.focus();
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+        selectSettingsTab(prev.dataset.settingsTab);
+        prev.focus();
+      }
+    };
+  }
+  const hydrateSettings = async () => {
+    const sysState = $('settings-sys-state');
+    if (sysState) sysState.textContent = '';
+    const { snapshot, fresh } = currentLive();
+    text('settings-sim-name', simulatorLabel(snapshot));
+    text('settings-sim-state', fresh ? 'Connected' : snapshot?.connection === 'connecting' ? 'Connecting' : 'Offline');
+    const f = plan?.flight;
+    text('settings-sys-flight', f ? `${f.airline?.callsign || f.number} · ${f.origin} → ${f.destination}` : 'None');
+    text('settings-sys-aircraft', f ? [f.aircraft, f.registration].filter(Boolean).join(' · ') : '—');
+    text('settings-sys-airac', getChartAirac() || plan?.airac || '—');
+    try {
+      const r = await fetch('/api/bridge-settings', { cache: 'no-store' });
+      if (r.ok) {
+        const b = await r.json();
+        text('settings-simbrief-id', b.simbriefPilotId || 'Not set');
+        text('settings-hoppie-state', b.hoppieAcarsId ? 'Configured' : 'Not set');
+      }
+    } catch { /* Keep previous readout. */ }
+    try {
+      const r = await fetch('/api/cabin', { cache: 'no-store' });
+      if (r.ok) {
+        const c = await r.json();
+        text('settings-cabin-pack', c.pack || 'None');
+        text('settings-cabin-mode', c.automatic === false ? 'Manual' : 'Automatic');
+        text('settings-cabin-status', c.current ? `Playing · ${c.current}` : c.flight === 'active' ? 'Ready' : 'Idle');
+      }
+    } catch { /* Keep previous readout. */ }
+  };
+  document.addEventListener('akiefb:settings-open', () => {
+    void hydrateSettings();
+  });
+  const openEff = $('settings-open-efficiency');
+  if (openEff) openEff.onclick = () => { $('settings-dialog').close(); $('efficiency-dialog').showModal(); };
+  const openCabin = $('settings-open-cabin');
+  if (openCabin) openCabin.onclick = () => { $('settings-dialog').close(); showView('aircraft'); };
+}
 $('refresh').onclick = flightSetup.importFlight;
 $('data-state').onclick = () => { if ($('data-state').dataset.state !== 'ready') flightSetup.importFlight(); };
 // DASH detail pages keep the DASH tab active.
@@ -317,6 +383,7 @@ function openGround(airportRole) {
   $('gm-chart').focus();
 }
 $('chart-airport').onclick=()=>openGround();
+document.addEventListener('akiefb:open-ground',event=>openGround(event.detail));
 $('dep-airport-map').onclick=()=>openGround('DEP');
 $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};

@@ -2,17 +2,30 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import {
   CHART_PRESETS,
+  aircraftRunwayProfile,
+  airportVisibleForFilter,
   boxIntersectsSegment,
   chartLod,
+  drawAirwayArrow,
+  drawHoldingPattern,
   drawIcaoAirport,
   drawIcaoNdb,
   drawIcaoVor,
   drawIcaoWaypoint,
+  drawMoraCell,
   drawTocTodMarker,
   eightDirectionAnchors,
+  formatAirspaceLimits,
+  formatAirwayMea,
+  formatAltitudeLimit,
+  formatCoord,
+  formatMoraParts,
   matchChartPreset,
   placeChartLabels,
+  pointInPolygon,
+  pointToSegmentDist,
   rangeRingRadii,
+  suaCategory,
 } from '../public/chart-symbology.js';
 
 test('CHART_PRESETS and matchChartPreset round-trip every built-in preset and custom sets', () => {
@@ -123,4 +136,115 @@ test('ICAO Annex 4 vector drawers execute cleanly across all symbol variants', (
 
   assert.ok(ops.filter(o => o === 'save').length === ops.filter(o => o === 'restore').length, 'save/restore calls must be balanced');
   assert.ok(ops.includes('stroke') && ops.includes('fill'), 'drawers should emit fill and stroke operations');
+});
+
+test('Phase 2 formatters handle Grid MORA, vertical limits, airway MEA, SUA classes, and coordinates', () => {
+  assert.deepEqual(formatMoraParts(147), { major: '14', minor: '7', feet: 14700, high: true });
+  assert.deepEqual(formatMoraParts(62), { major: '6', minor: '2', feet: 6200, high: false });
+  assert.equal(formatMoraParts(0), null);
+  assert.equal(formatMoraParts(65535), null);
+
+  assert.equal(formatAltitudeLimit(0, 'AGL'), 'GND');
+  assert.equal(formatAltitudeLimit(100000, 'UL'), 'UNL');
+  assert.equal(formatAltitudeLimit(24500, 'MSL'), 'FL245');
+  assert.equal(formatAltitudeLimit(6500, 'MSL'), '6500');
+  assert.equal(formatAirspaceLimits({ minAlt: 0, minType: 'AGL', maxAlt: 24500, maxType: 'MSL' }), 'FL245 / GND');
+
+  assert.equal(formatAirwayMea(29000), 'FL290');
+  assert.equal(formatAirwayMea(8000, 18000), '8000–FL180');
+  assert.equal(formatAirwayMea(0), null);
+
+  assert.equal(suaCategory('P').label, 'Prohibited');
+  assert.equal(suaCategory('R').style, 'r');
+  assert.equal(suaCategory('DA').code, 'D');
+  assert.equal(suaCategory('M').code, 'MOA');
+
+  assert.equal(formatCoord(35.55, 139.78), "35°33.0'N  139°46.8'E");
+  assert.equal(formatCoord(-33.95, -118.4), "33°57.0'S  118°24.0'W");
+});
+
+test('Phase 2 geometry hit-testing and canvas drawers execute cleanly', () => {
+  assert.equal(pointToSegmentDist(50, 15, 0, 10, 100, 10), 5);
+  assert.equal(pointToSegmentDist(120, 10, 0, 10, 100, 10), 20);
+  const square = [[0, 0], [100, 0], [100, 100], [0, 100]];
+  assert.equal(pointInPolygon(50, 50, square), true);
+  assert.equal(pointInPolygon(150, 50, square), false);
+
+  const ops = [];
+  const ctx = {
+    save: () => ops.push('save'),
+    restore: () => ops.push('restore'),
+    translate: () => ops.push('translate'),
+    rotate: () => ops.push('rotate'),
+    beginPath: () => ops.push('beginPath'),
+    closePath: () => ops.push('closePath'),
+    moveTo: () => ops.push('moveTo'),
+    lineTo: () => ops.push('lineTo'),
+    arc: () => ops.push('arc'),
+    fill: () => ops.push('fill'),
+    stroke: () => ops.push('stroke'),
+    strokeText: () => ops.push('strokeText'),
+    fillText: () => ops.push('fillText'),
+    measureText: text => ({ width: text.length * 7 }),
+  };
+
+  drawMoraCell(ctx, 100, 100, 147, '#4b687c', '#a84928', '#d7e6ee', 'sans-serif');
+  drawAirwayArrow(ctx, 0, 0, 100, 0, 'F', '#3d5d85');
+  drawAirwayArrow(ctx, 0, 0, 100, 0, 'B', '#3d5d85');
+  drawHoldingPattern(ctx, 200, 200, { course: 314, magVar: -7, turn: 'R', legPx: 24 }, '#1c697a', '#d7e6ee');
+  drawHoldingPattern(ctx, 240, 200, { course: 120, magVar: 0, turn: 'L', legPx: 18 }, '#1c697a', '#d7e6ee');
+
+  assert.equal(ops.filter(o => o === 'save').length, ops.filter(o => o === 'restore').length);
+  assert.ok(ops.includes('fillText') && ops.includes('arc'));
+});
+
+test('SUA (P/R/D) defaults to unchecked in every built-in preset', () => {
+  for (const [id, preset] of Object.entries(CHART_PRESETS)) {
+    assert.equal(preset.layers.includes('sua'), false, `${id} preset must keep SUA unchecked by default`);
+  }
+});
+
+test('aircraftRunwayProfile and airportVisibleForFilter filter short/narrow runways for heavy aircraft like B77W', () => {
+  const b77w = aircraftRunwayProfile('B77W', 'auto');
+  assert.equal(b77w.category, 'heavy');
+  assert.equal(b77w.minLengthFt, 8000);
+  assert.equal(b77w.minWidthFt, 145);
+  assert.equal(b77w.requireHard, true);
+
+  const a388 = aircraftRunwayProfile('A388', 'auto');
+  assert.equal(a388.minLengthFt, 9000);
+
+  const a320 = aircraftRunwayProfile('A320', 'auto');
+  assert.equal(a320.category, 'medium');
+  assert.equal(a320.minLengthFt, 5500);
+
+  const manualHeavy = aircraftRunwayProfile('C172', 'heavy');
+  assert.equal(manualHeavy.minLengthFt, 8000);
+
+  const rjtt = { rwyLenFt: 11024, rwyWidFt: 197, ils: true, hard: true };
+  const eglc = { rwyLenFt: 4948, rwyWidFt: 98, ils: true, hard: true };
+  const rjtf = { rwyLenFt: 2625, rwyWidFt: 98, ils: false, hard: true };
+  const grass = { rwyLenFt: 8500, rwyWidFt: 150, ils: false, hard: false };
+  const heli = { rwyLenFt: 0, rwyWidFt: 0, ils: false, hard: false };
+
+  // Heavy B77W at terminal zoom: keeps RJTT, filters EGLC, RJTF, unpaved grass, and heliport.
+  assert.equal(airportVisibleForFilter('RJTT', rjtt, { zoom: 8, preset: 'terminal', filterEnabled: true, profile: b77w }), true);
+  assert.equal(airportVisibleForFilter('EGLC', eglc, { zoom: 8, preset: 'terminal', filterEnabled: true, profile: b77w }), false);
+  assert.equal(airportVisibleForFilter('RJTF', rjtf, { zoom: 8, preset: 'terminal', filterEnabled: true, profile: b77w }), false);
+  assert.equal(airportVisibleForFilter('GRSS', grass, { zoom: 8, preset: 'terminal', filterEnabled: true, profile: b77w }), false);
+  assert.equal(airportVisibleForFilter('RJTI', heli, { zoom: 8, preset: 'terminal', filterEnabled: true, profile: b77w }), false);
+
+  // Turning filter off reveals short-runway airports at close zoom.
+  assert.equal(airportVisibleForFilter('EGLC', eglc, { zoom: 8, preset: 'terminal', filterEnabled: false, profile: b77w }), true);
+  assert.equal(airportVisibleForFilter('RJTF', rjtf, { zoom: 8, preset: 'terminal', filterEnabled: false, profile: b77w }), true);
+
+  // Route & alternate airports are ALWAYS visible even if below threshold.
+  assert.equal(airportVisibleForFilter('EGLC', eglc, {
+    zoom: 4, preset: 'high', filterEnabled: true, profile: b77w, routeAirports: new Set(['EGLC']),
+  }), true);
+
+  // Enroute density thinning at zoom 4.5 hides 7,500 ft non-hub even when filter is off.
+  const mid = { rwyLenFt: 7500, rwyWidFt: 150, ils: true, hard: true };
+  assert.equal(airportVisibleForFilter('MID1', mid, { zoom: 4.5, preset: 'high', filterEnabled: false, profile: null }), false);
+  assert.equal(airportVisibleForFilter('RJTT', rjtt, { zoom: 4.5, preset: 'high', filterEnabled: false, profile: null }), true);
 });

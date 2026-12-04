@@ -253,3 +253,106 @@ test('chart enriches navaids, airports, fixes, flyover flags, and ILS localizer 
     end2: [113.76, 22.3],
   });
 });
+
+test('Phase 2 reads Grid MORA, SUA P/R/D with limits & comms, airway direction/MEA, holdings, and missed approach legs', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-chart-p2-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, 'navdata.sqlite');
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      CREATE TABLE metadata (airac_cycle, data_source);
+      INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+      CREATE TABLE mora_grid (lonx_columns, laty_rows, geometry);
+      CREATE TABLE airway (airway_name, airway_type, direction, minimum_altitude, maximum_altitude,
+        left_lonx, right_lonx, bottom_laty, top_laty, from_lonx, from_laty, to_lonx, to_laty);
+      INSERT INTO airway VALUES
+        ('M750', 'J', 'F', 29000, 99999, 138, 140, 34, 36, 138.5, 34.5, 139.5, 35.5);
+      CREATE TABLE boundary (name, type, restrictive_designation, com_type, com_frequency,
+        min_altitude_type, max_altitude_type, min_altitude, max_altitude,
+        min_lonx, max_lonx, min_laty, max_laty, geometry);
+      CREATE TABLE holding (nav_ident, airport_ident, course, mag_var, turn_direction,
+        leg_length, leg_time, minimum_altitude, maximum_altitude, speed_limit, lonx, laty);
+      INSERT INTO holding VALUES
+        ('AVEEY', 'RJTT', 314, -7.2, 'R', NULL, 1.0, 5000, 14000, 230, 140.36, 34.70),
+        ('AVEEY', 'RJTT', 314, -7.2, 'R', NULL, 1.5, 14000, 24000, 240, 140.36, 34.70);
+      CREATE TABLE airport (airport_id, ident, icao, altitude, transition_altitude, transition_level, mag_var);
+      INSERT INTO airport VALUES (1, 'RJTT', 'RJTT', 35, 14000, 140, -7);
+      CREATE TABLE runway_end (runway_end_id, name, heading);
+      INSERT INTO runway_end VALUES (1, '34L', 337), (2, '16R', 157);
+      CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, primary_lonx, primary_laty, secondary_lonx, secondary_laty);
+      INSERT INTO runway VALUES (1, 1, 2, 139.78, 35.53, 139.77, 35.56);
+      CREATE TABLE approach (approach_id, airport_id, runway_end_id, type, suffix, fix_ident, arinc_name, runway_name);
+      INSERT INTO approach VALUES (1, 1, 1, 'ILS', '', 'AZURE', 'I34L', '34L');
+      CREATE TABLE approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover, course, turn_direction);
+      INSERT INTO approach_leg VALUES
+        (1, 1, 0, 'IF', 'AZURE', 139.83, 35.47, '+', 1500, 0, NULL, NULL, 0, NULL, NULL),
+        (2, 1, 0, 'CF', 'RW34L', 139.78, 35.53, 'A', 72, 0, NULL, NULL, 0, NULL, NULL),
+        (3, 1, 1, 'CF', 'KASGA', 139.82, 35.91, 'A', 4000, 0, NULL, NULL, 0, 340, NULL),
+        (4, 1, 1, 'HM', 'KASGA', 139.82, 35.91, '+', 4000, 0, NULL, NULL, 0, 180, 'R');
+      CREATE TABLE transition (transition_id, approach_id, fix_ident);
+      CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+    `);
+
+    // Build 8-byte header + 360x180 uint16BE Grid MORA with cell (35N, 138E) = 147 (14,700 ft).
+    const grid = Buffer.alloc(8 + 360 * 180 * 2);
+    grid.writeUInt32BE(0xa5b44cdb, 0);
+    grid.writeUInt32BE(1, 4);
+    const row = 89 - 35;
+    const col = 138 + 180;
+    grid.writeUInt16BE(147, 8 + (row * 360 + col) * 2);
+    db.prepare('INSERT INTO mora_grid VALUES (360, 180, ?)').run(grid);
+
+    const ring = [[139.0, 35.0], [139.5, 35.0], [139.5, 35.5], [139.0, 35.5]];
+    const geom = Buffer.alloc(4 + ring.length * 8);
+    geom.writeUInt32BE(ring.length, 0);
+    ring.flat().forEach((val, idx) => geom.writeFloatBE(val, 4 + idx * 4));
+    db.prepare('INSERT INTO boundary VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 139.0, 139.5, 35.0, 35.5, ?)').run(
+      'TOKYO RESTRICTED', 'R', 'R116', 'APP', 119100, 'AGL', 'MSL', 0, 14500, geom,
+    );
+  } finally {
+    db.close();
+  }
+
+  const query = chartQuery(new URLSearchParams({
+    west: '138', east: '141', south: '34', north: '36', layers: 'mora,sua,high,holdings',
+  }));
+  const chart = readChartNavdata(query, path);
+  assert.equal(chart.status, 'ready');
+  assert.deepEqual(chart.layers.mora, [[138, 35, 147]]);
+  assert.deepEqual(chart.layers.high, [
+    ['M750', [138.5, 34.5], [139.5, 35.5], { dir: 'F', minAlt: 29000, maxAlt: null }],
+  ]);
+  assert.equal(chart.layers.sua.length, 1);
+  assert.deepEqual(chart.layers.sua[0][3], {
+    desig: 'R116',
+    minAlt: 0,
+    minType: 'AGL',
+    maxAlt: 14500,
+    maxType: 'MSL',
+    comFreq: '119.100',
+    comType: 'APP',
+  });
+  // Two stacked holdings at AVEEY merge into one entry spanning 5000..24000 ft.
+  assert.equal(chart.layers.holdings.length, 1);
+  assert.deepEqual(chart.layers.holdings[0][2], {
+    course: 314,
+    magVar: -7.2,
+    turn: 'R',
+    legNm: null,
+    legMin: 1,
+    minAlt: 5000,
+    maxAlt: 24000,
+    speed: 230,
+    airport: 'RJTT',
+  });
+
+  const proc = readChartProcedures({ icao: 'RJTT', side: 'arrival', runway: '34L', approach: 'ILS 34L' }, path);
+  assert.equal(proc.missed.length, 2);
+  assert.equal(proc.missed[0].ident, 'KASGA');
+  assert.equal(proc.missed[1].type, 'HM');
+  assert.equal(proc.missed[1].course, 180);
+  assert.equal(proc.missed[1].turn, 'R');
+});

@@ -17,6 +17,9 @@ test('local EFB starts signed out and one launcher session unlocks both private 
     globalThis.fetch = async (url, options) => {
       const { hostname, pathname } = new URL(url);
       if (hostname !== 'api.github.com') return realFetch(url, options);
+      if (options.headers.Authorization === 'Bearer ghu_outsider') {
+        return new Response(null, { status: 404 });
+      }
       if (options.headers.Authorization !== 'Bearer ghu_reader') return new Response(null, { status: 401 });
       const repo = 'JapanCoastGuard114514/AkiEFB-manuals';
       if (pathname === '/repos/' + repo) {
@@ -54,10 +57,12 @@ test('local EFB starts signed out and one launcher session unlocks both private 
   const request = (path, options) => fetch(base + path, options);
   const launcherHeaders = { 'X-AkiEFB-Launcher': key, 'Content-Type': 'application/json' };
   const voiceHeaders = { 'X-AkiEFB-Voice-Packs': '1', 'Content-Type': 'application/json' };
+  const manualsHeaders = { 'X-AkiEFB-Manuals': '1', 'Content-Type': 'application/json' };
   const launcher = (body) => request('/api/github/launcher', body ? {
     method: 'POST', headers: launcherHeaders, body: JSON.stringify(body),
   } : { headers: launcherHeaders });
   const voicePacks = () => request('/api/cabin-packs', { headers: voiceHeaders });
+  const manualsCatalog = () => request('/api/manuals-catalog', { headers: manualsHeaders });
 
   assert.equal((await request('/')).status, 200);
   assert.equal((await request('/api/cabin')).status, 200);
@@ -67,15 +72,32 @@ test('local EFB starts signed out and one launcher session unlocks both private 
   });
   assert.equal(flightImport.status, 400);
   assert.equal((await flightImport.json()).error, 'Set the SimBrief Pilot ID in the AkiEFB launcher');
+  // Strict Sign-In Only: unauthenticated requests to manuals & voice packs are rejected with 401 and no listings.
   const unsigned = await request('/api/manuals');
-  assert.equal(unsigned.headers.get('X-AkiEFB-Cloud-Manuals'), 'sign-in');
-  assert.deepEqual((await unsigned.json()).map(item => item.id), [manual]);
-  assert.equal(await (await request('/api/manuals/' + encodeURIComponent(manual))).text(), '%PDF-local');
+  assert.equal(unsigned.status, 401);
+  assert.deepEqual(await unsigned.json(), { code: 'sign-in', launcher: true });
+  assert.equal((await request('/api/manuals?local=1')).status, 401);
+  assert.equal((await request('/api/manuals/' + encodeURIComponent(manual))).status, 401);
   assert.equal((await request('/api/manuals/github%3A42')).status, 401);
+  const unsignedPacksRes = await voicePacks();
+  assert.equal(unsignedPacksRes.status, 401);
+  const unsignedPacks = await unsignedPacksRes.json();
+  assert.equal(unsignedPacks.code, 'sign-in');
+  assert.equal(unsignedPacks.needsSignIn, true);
+  assert.equal(unsignedPacks.packs, undefined);
   assert.equal((await request('/api/cabin-packs', {
     method: 'POST', headers: voiceHeaders, body: JSON.stringify({ id: 'jal-domestic' }),
   })).status, 401);
-  assert.equal((await (await voicePacks()).json()).needsSignIn, true);
+  assert.equal((await request('/api/manuals-catalog')).status, 403);
+  const unsignedCatalogRes = await manualsCatalog();
+  assert.equal(unsignedCatalogRes.status, 401);
+  const unsignedCatalog = await unsignedCatalogRes.json();
+  assert.equal(unsignedCatalog.code, 'sign-in');
+  assert.equal(unsignedCatalog.needsSignIn, true);
+  assert.equal(unsignedCatalog.manuals, undefined);
+  assert.equal((await request('/api/manuals-catalog', {
+    method: 'POST', headers: manualsHeaders, body: JSON.stringify({ id: 'github:42' }),
+  })).status, 401);
   assert.equal((await request('/api/github/launcher')).status, 403);
   assert.equal((await request('/api/github/login', { method: 'POST', headers: { Origin: 'https://other.example' } })).status, 403);
   const signIn = () => request('/api/github/login', { method: 'POST', headers: { Origin: base } });
@@ -83,16 +105,54 @@ test('local EFB starts signed out and one launcher session unlocks both private 
   assert.equal((await (await launcher()).json()).requested, true);
   assert.equal((await (await launcher({ action: 'cancel' })).json()).requested, false);
   assert.equal((await (await signIn()).json()).requested, true);
+
+  // Authenticated user WITHOUT repository access is rejected with 403 and receives no listings.
+  const outsider = { login: 'outsider', token: 'ghu_outsider', expiresAt: Date.now() + 60_000 };
+  assert.equal((await launcher({ action: 'session', session: outsider })).status, 200);
+  const forbiddenManuals = await request('/api/manuals');
+  assert.equal(forbiddenManuals.status, 403);
+  assert.equal((await forbiddenManuals.json()).code, 'repository-access');
+  assert.equal((await request('/api/manuals/' + encodeURIComponent(manual))).status, 403);
+  const forbiddenPacks = await voicePacks();
+  assert.equal(forbiddenPacks.status, 403);
+  const forbiddenPacksBody = await forbiddenPacks.json();
+  assert.equal(forbiddenPacksBody.code, 'repository-access');
+  assert.equal(forbiddenPacksBody.packs, undefined);
+  const forbiddenCatalog = await manualsCatalog();
+  assert.equal(forbiddenCatalog.status, 403);
+  const forbiddenCatalogBody = await forbiddenCatalog.json();
+  assert.equal(forbiddenCatalogBody.code, 'repository-access');
+  assert.equal(forbiddenCatalogBody.manuals, undefined);
+
+  // Authorized user WITH repository access unlocks both Docs and Voice Packs.
   const session = { login: 'reader', token: 'ghu_reader', expiresAt: Date.now() + 60_000 };
   assert.equal((await launcher({ action: 'session', session })).status, 200);
   assert.equal((await (await request('/api/github/login')).json()).requested, false);
   assert.deepEqual((await (await request('/api/manuals?local=1')).json()).map(item => item.id), [manual]);
   assert.deepEqual((await (await request('/api/manuals')).json()).map(item => item.id), [manual, 'github:42']);
+  assert.equal(await (await request('/api/manuals/' + encodeURIComponent(manual))).text(), '%PDF-local');
   assert.equal(await (await request('/api/manuals/github%3A42')).text(), '%PDF-cloud');
-  const signedInPacks = await (await voicePacks()).json();
+  const signedInPacksRes = await voicePacks();
+  assert.equal(signedInPacksRes.status, 200);
+  const signedInPacks = await signedInPacksRes.json();
   assert.equal(signedInPacks.needsSignIn, false);
   assert.equal(signedInPacks.catalogAvailable, true);
+  assert.ok(Array.isArray(signedInPacks.packs) && signedInPacks.packs.length > 0);
+  const signedInCatalogRes = await manualsCatalog();
+  assert.equal(signedInCatalogRes.status, 200);
+  const signedInCatalog = await signedInCatalogRes.json();
+  assert.equal(signedInCatalog.needsSignIn, false);
+  assert.equal(signedInCatalog.catalogAvailable, true);
+  assert.deepEqual(signedInCatalog.manuals.map(m => ({ id: m.id, airline: m.airline, source: m.source })), [
+    { id: manual, airline: 'CES', source: 'local' },
+    { id: 'github:42', airline: 'JAL', source: 'cloud' },
+  ]);
+
+  // Logout re-locks both Docs and Voice Packs while keeping offline /api/cabin runtime playback accessible.
   assert.equal((await launcher({ action: 'logout' })).status, 200);
+  assert.equal((await request('/api/manuals')).status, 401);
   assert.equal((await request('/api/manuals/github:42')).status, 401);
+  assert.equal((await voicePacks()).status, 401);
+  assert.equal((await manualsCatalog()).status, 401);
   assert.equal((await request('/api/cabin')).status, 200);
 });

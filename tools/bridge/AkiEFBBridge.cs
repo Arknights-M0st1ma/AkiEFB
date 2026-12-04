@@ -111,14 +111,24 @@ namespace AkiEFB.Bridge
         int _pressed;
         int _tick;
         float _s = 1f;
-        Panel _cabinHelp, _cabinViewport, _cabinList;
-        Label _cabinStatus;
-        CabinActionButton _cabinFolder, _cabinRefresh, _cabinSignIn;
-        Font _cabinTitleFont, _cabinStatusFont;
+        Panel _cabinHelp, _cabinViewport, _cabinList, _cabinGate;
+        Label _cabinStatus, _cabinGateTitle, _cabinGateBody;
+        CabinActionButton _cabinFolder, _cabinRefresh, _cabinSignIn, _cabinGateSignIn;
+        Font _cabinTitleFont, _cabinStatusFont, _cabinGateTitleFont;
         ToolTip _cabinTips;
-        bool _cabinLoading, _cabinStarting, _cabinActive, _cabinNeedsSignIn;
+        bool _cabinLoading, _cabinStarting, _cabinActive, _cabinNeedsSignIn, _cabinLocked;
         readonly List<CabinPackRow> _cabinRows = new List<CabinPackRow>();
         readonly Dictionary<string, Bitmap> _cabinLogos = new Dictionary<string, Bitmap>();
+
+        // Dedicated Manuals tab state (Sign-In Only gate + dynamic catalog with airline logos).
+        Panel _manualsHelp, _manualsViewport, _manualsList, _manualsGate;
+        Label _manualsStatus, _manualsGateTitle, _manualsGateBody;
+        CabinActionButton _manualsFolder, _manualsRefresh, _manualsGateSignIn;
+        Font _manualsBadgeFont;
+        ToolTip _manualsTips;
+        bool _manualsLoading, _manualsStarting, _manualsActive, _manualsLocked;
+        string _manualsSignature = "";
+        readonly List<ManualRow> _manualsRows = new List<ManualRow>();
         int _tab;
         bool _dropOpen;
         int _dropHover = -1;
@@ -166,11 +176,11 @@ namespace AkiEFB.Bridge
         bool _accountsOk;
         // The About page measures its wrapped notes once; the fonts are fixed pixels.
         int[] _aboutHeights;
-        static readonly string[] TabNames = { "Status", "Voice packs", "Settings", "About" };
+        static readonly string[] TabNames = { "Status", "Voice packs", "Manuals", "Settings", "About" };
         static readonly string ReleaseUrl = "https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest";
 
         // Animation state: per-control hover easing plus window transitions.
-        readonly float[] _hot = new float[24];
+        readonly float[] _hot = new float[26];
         System.Windows.Forms.Timer _animTimer;
         int _animMode;
         DateTime _animStart;
@@ -206,6 +216,7 @@ namespace AkiEFB.Bridge
 
             LoadFonts();
             BuildCabinPanel();
+            BuildManualsPanel();
             BuildTrayIcon();
             StartShowSignalListener();
             ApplyScale();
@@ -245,17 +256,26 @@ namespace AkiEFB.Bridge
         {
             string folder = Path.Combine(_root, ".local", "cabin-packs");
             _cabinHelp = new Panel { Visible = false };
-            _cabinViewport = new Panel { AutoScroll = true };
+            _cabinViewport = new Panel { AutoScroll = true, Visible = false };
             _cabinList = new Panel { Dock = DockStyle.Top };
             _cabinList.Paint += DrawCabinPacks;
             _cabinViewport.Controls.Add(_cabinList);
+            _cabinGate = new Panel { Visible = true };
+            _cabinGate.Paint += DrawCabinGate;
+            _cabinGateTitle = new Label { Text = "Sign in to access voice packs", TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true };
+            _cabinGateBody = new Label { Text = "Sign in with an authorized GitHub account to view and download cabin voice packs.", TextAlign = ContentAlignment.TopCenter };
+            _cabinGateSignIn = new CabinActionButton(this, "Sign in with GitHub") { Accent = true, AccessibleName = "Sign in with GitHub for voice packs" };
+            _cabinGateSignIn.Click += async delegate { await SignInForCabinPacks(); };
+            _cabinGate.Controls.AddRange(new Control[] { _cabinGateTitle, _cabinGateBody, _cabinGateSignIn });
             _cabinHelp.Controls.Add(_cabinViewport);
+            _cabinHelp.Controls.Add(_cabinGate);
             Controls.Add(_cabinHelp);
             _cabinTips = new ToolTip();
             _cabinHelp.Disposed += delegate {
                 _cabinTips.Dispose();
                 if (_cabinTitleFont != null) _cabinTitleFont.Dispose();
                 if (_cabinStatusFont != null) _cabinStatusFont.Dispose();
+                if (_cabinGateTitleFont != null) _cabinGateTitleFont.Dispose();
                 foreach (Bitmap logo in _cabinLogos.Values) if (logo != null) logo.Dispose();
             };
             AddCabinRow("jal-domestic", "JAL Domestic · Inbound HND", "JAL");
@@ -300,15 +320,18 @@ namespace AkiEFB.Bridge
 
         Bitmap CabinLogo(string name)
         {
+            if (String.IsNullOrEmpty(name)) return null;
             Bitmap logo;
             if (_cabinLogos.TryGetValue(name, out logo)) return logo;
-            string file = Path.Combine(_root, "public", "logos", "bridge", name + ".png");
+            string bridgeFile = Path.Combine(_root, "public", "logos", "bridge", name + ".png");
+            string rootFile = Path.Combine(_root, "public", "logos", name + ".png");
+            string file = File.Exists(bridgeFile) ? bridgeFile : (File.Exists(rootFile) ? rootFile : null);
             try
             {
-                if (File.Exists(file))
+                if (file != null)
                     using (Image source = Image.FromFile(file)) logo = new Bitmap(source);
             }
-            catch (Exception) { /* A row can still use its pack name when its mark is unavailable. */ }
+            catch (Exception) { /* A row can still use its vector badge when its mark is unavailable. */ }
             _cabinLogos.Add(name, logo);
             return logo;
         }
@@ -318,16 +341,25 @@ namespace AkiEFB.Bridge
             const int top = ContentTop + 6, width = W - Pad * 2, height = H - top - Pad;
             _cabinHelp.Bounds = ScaleBounds(Pad, top, width, height);
             _cabinViewport.Bounds = ScaleBounds(0, 0, width, height - 58);
+            _cabinGate.Bounds = ScaleBounds(0, 0, width, height - 58);
             _cabinList.Size = ScaleBounds(0, 0, width, _cabinRows.Count * CabinRowHeight).Size;
             _cabinStatus.Bounds = ScaleBounds(2, height - 55, width - 4, 18);
             _cabinFolder.Bounds = ScaleBounds(0, height - 32, 118, 32);
             _cabinRefresh.Bounds = ScaleBounds(width - 82, height - 32, 82, 32);
             _cabinSignIn.Bounds = ScaleBounds(width - 172, height - 32, 82, 32);
 
-            Font oldTitle = _cabinTitleFont, oldStatus = _cabinStatusFont;
+            Font oldTitle = _cabinTitleFont, oldStatus = _cabinStatusFont, oldGateTitle = _cabinGateTitleFont;
             _cabinTitleFont = new Font(_fTitle.FontFamily, _fTitle.Size * _s, _fTitle.Style, GraphicsUnit.Pixel);
             _cabinStatusFont = new Font(_fBtn.FontFamily, _fBtn.Size * _s, _fBtn.Style, GraphicsUnit.Pixel);
+            _cabinGateTitleFont = new Font(_fTitle.FontFamily, (_fTitle.Size + 2f) * _s, FontStyle.Bold, GraphicsUnit.Pixel);
             _cabinStatus.Font = _cabinStatusFont;
+            int gateH = height - 58;
+            int gateMid = Math.Max(48, gateH / 2 - 54);
+            _cabinGateTitle.Font = _cabinGateTitleFont;
+            _cabinGateTitle.Bounds = ScaleBounds(28, gateMid, width - 56, 26);
+            _cabinGateBody.Font = _cabinStatusFont;
+            _cabinGateBody.Bounds = ScaleBounds(36, gateMid + 30, width - 72, 42);
+            _cabinGateSignIn.Bounds = ScaleBounds((width - 176) / 2, gateMid + 78, 176, 34);
             int listWidth = (int)Math.Round(_cabinList.Width / _s);
             for (int i = 0; i < _cabinRows.Count; i++)
             {
@@ -341,6 +373,7 @@ namespace AkiEFB.Bridge
             }
             if (oldTitle != null) oldTitle.Dispose();
             if (oldStatus != null) oldStatus.Dispose();
+            if (oldGateTitle != null) oldGateTitle.Dispose();
         }
 
         sealed class CabinPackRow
@@ -393,8 +426,11 @@ namespace AkiEFB.Bridge
 
         void ApplyCabinTheme()
         {
-            _cabinHelp.BackColor = _cabinViewport.BackColor = _cabinList.BackColor = Cbg;
+            _cabinHelp.BackColor = _cabinViewport.BackColor = _cabinList.BackColor = _cabinGate.BackColor = Cbg;
             _cabinFolder.BackColor = _cabinRefresh.BackColor = _cabinSignIn.BackColor = Cbg;
+            _cabinGateTitle.BackColor = _cabinGateBody.BackColor = _cabinGateSignIn.BackColor = Ccard;
+            _cabinGateTitle.ForeColor = Cstrong;
+            _cabinGateBody.ForeColor = Cmuted;
             _cabinStatus.ForeColor = Cmuted;
             foreach (CabinPackRow row in _cabinRows)
             {
@@ -403,6 +439,17 @@ namespace AkiEFB.Bridge
                 row.Status.ForeColor = Cmuted;
             }
             _cabinHelp.Invalidate(true);
+        }
+
+        void DrawCabinGate(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(_s, _s);
+            int width = (int)Math.Round(_cabinGate.ClientSize.Width / _s);
+            int height = (int)Math.Round(_cabinGate.ClientSize.Height / _s);
+            if (width <= 2 || height <= 2) return;
+            Fill(g, new Rectangle(1, 1, width - 2, height - 2), Ccard, Cline, CardRadius);
         }
 
         void DrawCabinPacks(object sender, PaintEventArgs e)
@@ -463,11 +510,54 @@ namespace AkiEFB.Bridge
             public CabinPackInfo[] packs { get; set; }
             public bool catalogAvailable { get; set; }
             public bool needsSignIn { get; set; }
+            public string code { get; set; }
+            public string error { get; set; }
+            public int httpStatus { get; set; }
         }
 
         public sealed class CabinPackError
         {
+            public string code { get; set; }
+            public bool needsSignIn { get; set; }
             public string error { get; set; }
+        }
+
+        CabinPackCatalog FetchCabinCatalog()
+        {
+            var req = (HttpWebRequest)WebRequest.Create(_base + "/api/cabin-packs");
+            req.Proxy = null;
+            req.AllowAutoRedirect = false;
+            req.Timeout = 18000;
+            req.ReadWriteTimeout = 18000;
+            req.Headers["X-AkiEFB-Voice-Packs"] = "1";
+            try
+            {
+                using (WebResponse response = req.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                {
+                    var cat = new JavaScriptSerializer().Deserialize<CabinPackCatalog>(reader.ReadToEnd()) ?? new CabinPackCatalog();
+                    cat.httpStatus = 200;
+                    return cat;
+                }
+            }
+            catch (WebException ex)
+            {
+                var http = ex.Response as HttpWebResponse;
+                if (http == null) throw;
+                int status = (int)http.StatusCode;
+                string raw;
+                using (http)
+                using (var reader = new StreamReader(http.GetResponseStream())) raw = reader.ReadToEnd();
+                CabinPackError err = null;
+                try { err = new JavaScriptSerializer().Deserialize<CabinPackError>(raw); } catch { }
+                return new CabinPackCatalog
+                {
+                    httpStatus = status,
+                    code = err != null ? err.code : null,
+                    needsSignIn = err != null ? err.needsSignIn : status == 401,
+                    error = err != null ? err.error : null,
+                };
+            }
         }
 
         string CabinPackRequest(string id)
@@ -518,7 +608,7 @@ namespace AkiEFB.Bridge
             _cabinLoading = true;
             try
             {
-                var data = await Task.Run(() => new JavaScriptSerializer().Deserialize<CabinPackCatalog>(CabinPackRequest(null)));
+                var data = await Task.Run(() => FetchCabinCatalog());
                 if (_exit) return;
                 ApplyCabinCatalog(data);
             }
@@ -526,7 +616,14 @@ namespace AkiEFB.Bridge
             {
                 if (!_exit)
                 {
+                    _cabinLocked = true;
+                    _cabinViewport.Visible = false;
+                    _cabinGate.Visible = true;
+                    _cabinGateTitle.Text = "Voice pack service unavailable";
+                    _cabinGateBody.Text = "Could not connect to the local EFB service.";
+                    _cabinGateSignIn.Visible = false;
                     _cabinStatus.Text = "Could not connect to the voice pack service.";
+                    _cabinSignIn.Visible = false;
                     _cabinSignIn.Enabled = false;
                     foreach (CabinPackRow row in _cabinRows) row.Action.Enabled = false;
                 }
@@ -537,11 +634,36 @@ namespace AkiEFB.Bridge
         void ApplyCabinCatalog(CabinPackCatalog data)
         {
             _cabinActive = false;
-            _cabinNeedsSignIn = data.needsSignIn;
-            _cabinSignIn.Visible = _cabinNeedsSignIn;
-            _cabinSignIn.Enabled = _cabinNeedsSignIn;
-            _cabinStatus.Text = _cabinNeedsSignIn ? "Downloads and updates require GitHub access."
-                : data.catalogAvailable ? "" : "GitHub catalog is unavailable.";
+            bool authorized = data != null && data.httpStatus == 200 && data.packs != null;
+            _cabinLocked = !authorized;
+            _cabinNeedsSignIn = !authorized && (data == null || data.needsSignIn || data.httpStatus == 401 || data.httpStatus == 403);
+            _cabinViewport.Visible = authorized;
+            _cabinGate.Visible = !authorized;
+            _cabinSignIn.Visible = false;
+            _cabinSignIn.Enabled = false;
+
+            if (!authorized)
+            {
+                bool forbidden = data != null && data.httpStatus == 403;
+                bool unavailable = data != null && data.httpStatus == 503;
+                _cabinGateTitle.Text = forbidden ? "Repository access required"
+                    : unavailable ? "GitHub temporarily unavailable"
+                    : "Sign in to access voice packs";
+                _cabinGateBody.Text = (data != null && !String.IsNullOrEmpty(data.error)) ? data.error
+                    : forbidden ? "Your GitHub account does not have access to the voice pack repository."
+                    : unavailable ? "Could not verify GitHub access. Check your connection and click Refresh."
+                    : "Sign in with an authorized GitHub account to view and download cabin voice packs.";
+                _cabinGateSignIn.Text = forbidden ? "Switch account" : "Sign in with GitHub";
+                _cabinGateSignIn.Visible = !unavailable;
+                _cabinGateSignIn.Enabled = !unavailable;
+                _cabinStatus.Text = forbidden ? "GitHub repository access denied."
+                    : unavailable ? "Could not verify GitHub access."
+                    : "Sign-in required to view voice packs.";
+                _cabinGate.Invalidate(true);
+                return;
+            }
+
+            _cabinStatus.Text = data.catalogAvailable ? "" : "GitHub catalog is unavailable.";
             foreach (CabinPackRow row in _cabinRows)
             {
                 CabinPackInfo pack = data.packs == null ? null : Array.Find(data.packs, item => item != null && item.id == row.id);
@@ -570,7 +692,7 @@ namespace AkiEFB.Bridge
                 else if (size.Length > 0) row.Status.Text = size;
                 else row.Status.Text = data.catalogAvailable ? "Not published" : "Not installed";
 
-                string action = _cabinNeedsSignIn ? (pack.installed ? "" : "Download") : pack.action ?? "";
+                string action = pack.action ?? "";
                 row.Action.Text = action;
                 row.Action.AccessibleName = action + " " + row.name;
                 row.Action.Accent = action == "Download" || action == "Update";
@@ -611,6 +733,476 @@ namespace AkiEFB.Bridge
             catch (Exception ex) { if (!_exit) MessageBox.Show(this, ex.Message, row.name); }
             finally { _cabinStarting = false; }
             await RefreshCabinPacks();
+        }
+
+        // ---------------------------------------------------------------- manuals tab
+
+        sealed class ManualRow
+        {
+            public string Id, Airline, Aircraft, DocType, DisplayTitle;
+            public Label Title, Status;
+            public CabinActionButton Action;
+            public Bitmap Logo, NightLogo;
+            public ManualEntryInfo Manual;
+            public int Progress;
+        }
+
+        public sealed class ManualEntryInfo
+        {
+            public string id { get; set; }
+            public string airline { get; set; }
+            public string aircraft { get; set; }
+            public string type { get; set; }
+            public string title { get; set; }
+            public long size { get; set; }
+            public string source { get; set; }
+            public bool cached { get; set; }
+            public string action { get; set; }
+            public string phase { get; set; }
+            public long received { get; set; }
+            public long total { get; set; }
+            public string error { get; set; }
+        }
+
+        public sealed class ManualsCatalogResponse
+        {
+            public ManualEntryInfo[] manuals { get; set; }
+            public bool catalogAvailable { get; set; }
+            public bool needsSignIn { get; set; }
+            public string code { get; set; }
+            public string error { get; set; }
+            public int httpStatus { get; set; }
+        }
+
+        void BuildManualsPanel()
+        {
+            string folder = Path.Combine(_root, ".local", "manuals");
+            _manualsHelp = new Panel { Visible = false };
+            _manualsViewport = new Panel { AutoScroll = true, Visible = false };
+            _manualsList = new Panel { Dock = DockStyle.Top };
+            _manualsList.Paint += DrawManuals;
+            _manualsViewport.Controls.Add(_manualsList);
+
+            _manualsGate = new Panel { Visible = true };
+            _manualsGate.Paint += DrawManualsGate;
+            _manualsGateTitle = new Label { Text = "Sign in to access flight manuals", TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true };
+            _manualsGateBody = new Label { Text = "Sign in with an authorized GitHub account to view and download flight manuals.", TextAlign = ContentAlignment.TopCenter };
+            _manualsGateSignIn = new CabinActionButton(this, "Sign in with GitHub") { Accent = true, AccessibleName = "Sign in with GitHub for flight manuals" };
+            _manualsGateSignIn.Click += async delegate { await SignInForManuals(); };
+            _manualsGate.Controls.AddRange(new Control[] { _manualsGateTitle, _manualsGateBody, _manualsGateSignIn });
+
+            _manualsStatus = new Label { TextAlign = ContentAlignment.MiddleLeft, Text = "Sign-in required to view flight manuals.", AutoEllipsis = true };
+            _manualsFolder = new CabinActionButton(this, "Open folder") { AccessibleName = "Open manuals folder" };
+            _manualsFolder.Click += delegate {
+                try { Directory.CreateDirectory(folder); Process.Start(folder); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "Manuals folder"); }
+            };
+            _manualsRefresh = new CabinActionButton(this, "Refresh") { AccessibleName = "Refresh flight manuals" };
+            _manualsRefresh.Click += async delegate { await RefreshManuals(); };
+
+            _manualsHelp.Controls.Add(_manualsViewport);
+            _manualsHelp.Controls.Add(_manualsGate);
+            _manualsHelp.Controls.AddRange(new Control[] { _manualsStatus, _manualsFolder, _manualsRefresh });
+            Controls.Add(_manualsHelp);
+            _manualsTips = new ToolTip();
+            _manualsHelp.Disposed += delegate {
+                _manualsTips.Dispose();
+                if (_manualsBadgeFont != null) _manualsBadgeFont.Dispose();
+            };
+            ApplyManualsTheme();
+        }
+
+        void LayoutManualsPanel()
+        {
+            const int top = ContentTop + 6, width = W - Pad * 2, height = H - top - Pad;
+            _manualsHelp.Bounds = ScaleBounds(Pad, top, width, height);
+            _manualsViewport.Bounds = ScaleBounds(0, 0, width, height - 58);
+            _manualsGate.Bounds = ScaleBounds(0, 0, width, height - 58);
+            _manualsStatus.Bounds = ScaleBounds(2, height - 55, width - 4, 18);
+            _manualsFolder.Bounds = ScaleBounds(0, height - 32, 118, 32);
+            _manualsRefresh.Bounds = ScaleBounds(width - 82, height - 32, 82, 32);
+
+            Font oldBadge = _manualsBadgeFont;
+            _manualsBadgeFont = new Font(_fBtn.FontFamily, 10f * _s, FontStyle.Bold, GraphicsUnit.Pixel);
+            if (oldBadge != null) oldBadge.Dispose();
+
+            _manualsStatus.Font = _cabinStatusFont;
+            int gateH = height - 58;
+            int gateMid = Math.Max(48, gateH / 2 - 54);
+            _manualsGateTitle.Font = _cabinGateTitleFont;
+            _manualsGateTitle.Bounds = ScaleBounds(28, gateMid, width - 56, 26);
+            _manualsGateBody.Font = _cabinStatusFont;
+            _manualsGateBody.Bounds = ScaleBounds(36, gateMid + 30, width - 72, 42);
+            _manualsGateSignIn.Bounds = ScaleBounds((width - 176) / 2, gateMid + 78, 176, 34);
+
+            LayoutManualRows();
+        }
+
+        void LayoutManualRows()
+        {
+            const int width = W - Pad * 2;
+            int rows = Math.Max(1, _manualsRows.Count);
+            _manualsList.Size = ScaleBounds(0, 0, width, rows * CabinRowHeight).Size;
+            int listWidth = (int)Math.Round(_manualsList.Width / _s);
+            for (int i = 0; i < _manualsRows.Count; i++)
+            {
+                ManualRow row = _manualsRows[i];
+                int y = i * CabinRowHeight;
+                row.Title.Bounds = ScaleBounds(CabinNameX, y + 3, listWidth - CabinNameX - 118, 19);
+                row.Status.Bounds = ScaleBounds(CabinNameX + 12, y + 23, listWidth - CabinNameX - 130, 16);
+                row.Action.Bounds = ScaleBounds(listWidth - 106, y + 5, 94, 30);
+                row.Title.Font = _cabinTitleFont;
+                row.Status.Font = _cabinStatusFont;
+            }
+            _manualsList.Invalidate();
+        }
+
+        void ApplyManualsTheme()
+        {
+            if (_manualsHelp == null) return;
+            _manualsHelp.BackColor = _manualsViewport.BackColor = _manualsList.BackColor = _manualsGate.BackColor = Cbg;
+            _manualsFolder.BackColor = _manualsRefresh.BackColor = Cbg;
+            _manualsGateTitle.BackColor = _manualsGateBody.BackColor = _manualsGateSignIn.BackColor = Ccard;
+            _manualsGateTitle.ForeColor = Cstrong;
+            _manualsGateBody.ForeColor = Cmuted;
+            _manualsStatus.ForeColor = Cmuted;
+            foreach (ManualRow row in _manualsRows)
+            {
+                row.Title.BackColor = row.Status.BackColor = row.Action.BackColor = Ccard;
+                row.Title.ForeColor = Cstrong;
+                row.Status.ForeColor = Cmuted;
+            }
+            _manualsHelp.Invalidate(true);
+        }
+
+        void DrawManualsGate(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(_s, _s);
+            int width = (int)Math.Round(_manualsGate.ClientSize.Width / _s);
+            int height = (int)Math.Round(_manualsGate.ClientSize.Height / _s);
+            if (width <= 2 || height <= 2) return;
+            Fill(g, new Rectangle(1, 1, width - 2, height - 2), Ccard, Cline, CardRadius);
+        }
+
+        void DrawManuals(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.ScaleTransform(_s, _s);
+            int width = (int)Math.Round(_manualsList.ClientSize.Width / _s);
+            int height = Math.Max(1, _manualsRows.Count) * CabinRowHeight;
+            if (width <= 2 || height <= 2) return;
+            Fill(g, new Rectangle(1, 1, width - 2, height - 2), Ccard, Cline, CardRadius);
+            if (_manualsRows.Count == 0)
+            {
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                using (var b = new SolidBrush(Cmuted))
+                    g.DrawString("No flight manuals available.", _fBtn, b, new Rectangle(12, 0, width - 24, height), sf);
+                return;
+            }
+            using (Pen divider = new Pen(Cline))
+            using (var badgeSf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                for (int i = 0; i < _manualsRows.Count; i++)
+                {
+                    int y = i * CabinRowHeight;
+                    if (i > 0) g.DrawLine(divider, 14, y, width - 14, y);
+                    ManualRow row = _manualsRows[i];
+                    Bitmap logo = _night ? row.NightLogo : row.Logo;
+                    if (logo != null)
+                    {
+                        float scale = Math.Min(36f / logo.Width, 28f / logo.Height);
+                        float logoWidth = logo.Width * scale, logoHeight = logo.Height * scale;
+                        g.DrawImage(logo, new RectangleF(30f - logoWidth / 2, y + (CabinRowHeight - logoHeight) / 2, logoWidth, logoHeight));
+                    }
+                    else if (!String.IsNullOrEmpty(row.Airline))
+                    {
+                        // Crisp rounded airline ICAO monogram badge when no raster logo ships for this carrier.
+                        var badge = new Rectangle(12, y + (CabinRowHeight - 22) / 2, 36, 22);
+                        Fill(g, badge, Cchip, Cline, 6);
+                        using (var f = new Font(_fBtn.FontFamily, 9.5f, FontStyle.Bold, GraphicsUnit.Pixel))
+                        using (var b = new SolidBrush(Caccent))
+                            g.DrawString(row.Airline, f, b, badge, badgeSf);
+                    }
+                    else
+                    {
+                        // Minimal vector document emblem for generic / manufacturer manuals.
+                        var doc = new Rectangle(21, y + (CabinRowHeight - 22) / 2, 18, 22);
+                        Fill(g, doc, Cchip, CaccentLine, 4);
+                        using (var pen = new Pen(Caccent, 1.3f))
+                        {
+                            g.DrawLine(pen, doc.X + 4, doc.Y + 8, doc.Right - 4, doc.Y + 8);
+                            g.DrawLine(pen, doc.X + 4, doc.Y + 12, doc.Right - 4, doc.Y + 12);
+                            g.DrawLine(pen, doc.X + 4, doc.Y + 16, doc.Right - 7, doc.Y + 16);
+                        }
+                    }
+
+                    ManualEntryInfo m = row.Manual;
+                    if (m == null) continue;
+                    bool busy = !String.IsNullOrEmpty(m.phase);
+                    Color tone = busy ? Caccent : !String.IsNullOrEmpty(m.error) ? Cred
+                        : m.cached ? Cgreen : Cdimmer;
+                    using (var dot = new SolidBrush(tone)) g.FillEllipse(dot, CabinNameX, y + 28, 6, 6);
+                    if (busy)
+                    {
+                        var track = new Rectangle(width - 106, y + (CabinRowHeight - 6) / 2, 94, 6);
+                        Fill(g, track, Cchip, Cline, 3);
+                        int filled = track.Width * row.Progress / 100;
+                        if (filled > 0) Fill(g, new Rectangle(track.X, track.Y, filled, track.Height), Caccent, Color.Empty, 3);
+                    }
+                }
+            }
+        }
+
+        ManualsCatalogResponse FetchManualsCatalog()
+        {
+            var req = (HttpWebRequest)WebRequest.Create(_base + "/api/manuals-catalog");
+            req.Proxy = null;
+            req.AllowAutoRedirect = false;
+            req.Timeout = 18000;
+            req.ReadWriteTimeout = 18000;
+            req.Headers["X-AkiEFB-Manuals"] = "1";
+            try
+            {
+                using (WebResponse response = req.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                {
+                    var cat = new JavaScriptSerializer().Deserialize<ManualsCatalogResponse>(reader.ReadToEnd()) ?? new ManualsCatalogResponse();
+                    cat.httpStatus = 200;
+                    return cat;
+                }
+            }
+            catch (WebException ex)
+            {
+                var http = ex.Response as HttpWebResponse;
+                if (http == null) throw;
+                int status = (int)http.StatusCode;
+                string raw;
+                using (http)
+                using (var reader = new StreamReader(http.GetResponseStream())) raw = reader.ReadToEnd();
+                CabinPackError err = null;
+                try { err = new JavaScriptSerializer().Deserialize<CabinPackError>(raw); } catch { }
+                return new ManualsCatalogResponse
+                {
+                    httpStatus = status,
+                    code = err != null ? err.code : null,
+                    needsSignIn = err != null ? err.needsSignIn : status == 401,
+                    error = err != null ? err.error : null,
+                };
+            }
+        }
+
+        string StartManualDownloadRequest(string id)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(_base + "/api/manuals-catalog");
+            req.Proxy = null;
+            req.AllowAutoRedirect = false;
+            req.Timeout = 18000;
+            req.ReadWriteTimeout = 18000;
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Headers["X-AkiEFB-Manuals"] = "1";
+            byte[] bytes = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new { id }));
+            req.ContentLength = bytes.Length;
+            try
+            {
+                using (Stream stream = req.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
+                using (WebResponse response = req.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream())) return reader.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response == null) throw;
+                string error;
+                using (WebResponse response = ex.Response)
+                using (var reader = new StreamReader(response.GetResponseStream()))
+                {
+                    try { error = new JavaScriptSerializer().Deserialize<CabinPackError>(reader.ReadToEnd()).error; }
+                    catch (Exception) { error = null; }
+                }
+                throw new InvalidOperationException(error ?? "Could not start manual download.");
+            }
+        }
+
+        async Task RefreshManuals()
+        {
+            if (_manualsLoading || _manualsStarting || _exit) return;
+            _manualsLoading = true;
+            try
+            {
+                var data = await Task.Run(() => FetchManualsCatalog());
+                if (_exit) return;
+                ApplyManualsCatalog(data);
+            }
+            catch (Exception)
+            {
+                if (!_exit)
+                {
+                    _manualsLocked = true;
+                    _manualsViewport.Visible = false;
+                    _manualsGate.Visible = true;
+                    _manualsGateTitle.Text = "Manual service unavailable";
+                    _manualsGateBody.Text = "Could not connect to the local EFB service.";
+                    _manualsGateSignIn.Visible = false;
+                    _manualsStatus.Text = "Could not connect to the manual service.";
+                }
+            }
+            finally { _manualsLoading = false; }
+        }
+
+        static string FormatManualTitle(ManualEntryInfo m)
+        {
+            if (!String.IsNullOrEmpty(m.title)) return m.title;
+            var parts = new List<string>();
+            if (!String.IsNullOrEmpty(m.airline)) parts.Add(m.airline);
+            string right = String.Join(" ", new[] { m.aircraft, m.type }).Trim();
+            if (!String.IsNullOrEmpty(right)) parts.Add(right);
+            return parts.Count > 0 ? String.Join(" · ", parts.ToArray()) : (m.id ?? "Manual");
+        }
+
+        void RebuildManualRows(ManualEntryInfo[] list)
+        {
+            _manualsList.SuspendLayout();
+            foreach (ManualRow old in _manualsRows)
+            {
+                _manualsList.Controls.Remove(old.Title);
+                _manualsList.Controls.Remove(old.Status);
+                _manualsList.Controls.Remove(old.Action);
+                old.Title.Dispose();
+                old.Status.Dispose();
+                old.Action.Dispose();
+            }
+            _manualsRows.Clear();
+            const AnchorStyles left = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            foreach (ManualEntryInfo item in list)
+            {
+                if (item == null || String.IsNullOrEmpty(item.id)) continue;
+                string airline = (item.airline ?? "").Trim().ToUpperInvariant();
+                Bitmap logo = CabinLogo(airline);
+                Bitmap nightLogo = String.IsNullOrEmpty(airline) ? null : (CabinLogo(airline + "-night") ?? logo);
+                string titleText = FormatManualTitle(item);
+                var row = new ManualRow
+                {
+                    Id = item.id,
+                    Airline = airline,
+                    Aircraft = item.aircraft ?? "",
+                    DocType = item.type ?? "",
+                    DisplayTitle = titleText,
+                    Logo = logo,
+                    NightLogo = nightLogo,
+                    Manual = item,
+                    Title = new Label { Text = titleText, Anchor = left, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, BackColor = Ccard, ForeColor = Cstrong },
+                    Status = new Label { Anchor = left, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, BackColor = Ccard, ForeColor = Cmuted },
+                    Action = new CabinActionButton(this, "") { Anchor = AnchorStyles.Top | AnchorStyles.Right, Visible = false, BackColor = Ccard },
+                };
+                row.Action.Click += async delegate { await DownloadManual(row); };
+                _manualsList.Controls.AddRange(new Control[] { row.Title, row.Status, row.Action });
+                _manualsRows.Add(row);
+            }
+            LayoutManualRows();
+            _manualsList.ResumeLayout(true);
+        }
+
+        void ApplyManualsCatalog(ManualsCatalogResponse data)
+        {
+            _manualsActive = false;
+            bool authorized = data != null && data.httpStatus == 200 && data.manuals != null;
+            _manualsLocked = !authorized;
+            _manualsViewport.Visible = authorized;
+            _manualsGate.Visible = !authorized;
+            if (authorized) _manualsViewport.BringToFront();
+            else _manualsGate.BringToFront();
+
+            if (!authorized)
+            {
+                bool forbidden = data != null && data.httpStatus == 403;
+                bool unavailable = data != null && data.httpStatus == 503;
+                _manualsGateTitle.Text = forbidden ? "Repository access required"
+                    : unavailable ? "GitHub temporarily unavailable"
+                    : "Sign in to access flight manuals";
+                _manualsGateBody.Text = (data != null && !String.IsNullOrEmpty(data.error)) ? data.error
+                    : forbidden ? "Your GitHub account does not have access to the flight manuals repository."
+                    : unavailable ? "Could not verify GitHub access. Check your connection and click Refresh."
+                    : "Sign in with an authorized GitHub account to view and download flight manuals.";
+                _manualsGateSignIn.Text = forbidden ? "Switch account" : "Sign in with GitHub";
+                _manualsGateSignIn.Visible = !unavailable;
+                _manualsGateSignIn.Enabled = !unavailable;
+                _manualsStatus.Text = forbidden ? "GitHub repository access denied."
+                    : unavailable ? "Could not verify GitHub access."
+                    : "Sign-in required to view flight manuals.";
+                _manualsGate.Invalidate(true);
+                return;
+            }
+
+            var sigParts = new List<string>();
+            foreach (ManualEntryInfo m in data.manuals) if (m != null) sigParts.Add(m.id ?? "");
+            string sig = String.Join("|", sigParts.ToArray());
+            if (sig != _manualsSignature)
+            {
+                _manualsSignature = sig;
+                RebuildManualRows(data.manuals);
+            }
+
+            int cachedCount = 0;
+            foreach (ManualRow row in _manualsRows)
+            {
+                ManualEntryInfo m = Array.Find(data.manuals, item => item != null && item.id == row.Id);
+                row.Manual = m;
+                _manualsTips.SetToolTip(row.Status, m == null ? "" : m.error);
+                if (m == null) continue;
+                if (m.cached) cachedCount++;
+                bool busy = !String.IsNullOrEmpty(m.phase);
+                _manualsActive |= busy;
+                row.Progress = m.total > 0 ? (int)Math.Min(100, Math.Max(0, m.received * 100.0 / m.total)) : 0;
+                string size = m.size > 0 ? String.Format("{0:0.0} MB", m.size / 1048576.0) : "";
+                if (m.phase == "downloading") row.Status.Text = "Downloading… " + row.Progress + "%";
+                else if (!String.IsNullOrEmpty(m.error)) row.Status.Text = m.error;
+                else if (m.source == "local") row.Status.Text = size.Length > 0 ? "Local PDF · " + size : "Local PDF";
+                else if (m.cached) row.Status.Text = size.Length > 0 ? "Downloaded · " + size : "Downloaded";
+                else if (size.Length > 0) row.Status.Text = size;
+                else row.Status.Text = "Available";
+
+                string action = m.action ?? "";
+                row.Action.Text = action;
+                row.Action.AccessibleName = action + " " + row.DisplayTitle;
+                row.Action.Accent = action == "Download";
+                row.Action.Enabled = !busy;
+                row.Action.Visible = !busy && action.Length > 0;
+                row.Action.Invalidate();
+            }
+            _manualsStatus.Text = data.catalogAvailable
+                ? String.Format("{0} of {1} manuals cached offline", cachedCount, _manualsRows.Count)
+                : "GitHub catalog is unavailable.";
+            _manualsList.Invalidate(true);
+            _manualsViewport.Invalidate(true);
+        }
+
+        async Task SignInForManuals()
+        {
+            if (_manualsStarting || _manualsLoading || _exit) return;
+            _manualsStarting = true;
+            try { if (!await ShowResourceLogin()) return; }
+            finally { _manualsStarting = false; }
+            await RefreshManuals();
+        }
+
+        async Task DownloadManual(ManualRow row)
+        {
+            if (_manualsStarting || _manualsLoading) return;
+            _manualsStarting = true;
+            row.Action.Enabled = false;
+            try
+            {
+                await Task.Run(() => StartManualDownloadRequest(row.Id));
+                _manualsActive = true;
+            }
+            catch (Exception ex) { if (!_exit) MessageBox.Show(this, ex.Message, row.DisplayTitle); }
+            finally { _manualsStarting = false; }
+            await RefreshManuals();
         }
 
         // ---------------------------------------------------------------- preferences
@@ -782,12 +1374,17 @@ namespace AkiEFB.Bridge
             _scroll = 0;
             _scrollTarget = 0;
             _cabinHelp.Visible = index == 1;
+            _manualsHelp.Visible = index == 2;
             if (index == 1)
             {
                 Task refreshPacks = RefreshCabinPacks();
             }
+            else if (index == 2)
+            {
+                Task refreshManuals = RefreshManuals();
+            }
             // A package can be dropped in by hand while the launcher is open.
-            if (index != 1 && !_navdataBusy && (DateTime.UtcNow - _navdataChecked).TotalSeconds > 20)
+            if (index != 1 && index != 2 && !_navdataBusy && (DateTime.UtcNow - _navdataChecked).TotalSeconds > 20)
             {
                 Task refresh = RefreshNavdata();
             }
@@ -800,6 +1397,7 @@ namespace AkiEFB.Bridge
             ApplyTheme(_night);
             BackColor = Cbg;
             ApplyCabinTheme();
+            ApplyManualsTheme();
             SavePreferences();
             _message = "";
             StartAnim();
@@ -962,9 +1560,10 @@ namespace AkiEFB.Bridge
             _tick++;
             if (EngineOwned() && !_checkingLoginRequest && !_signingIn) { Task check = PollResourceLogin(); }
             if (_tab == 1 && (_cabinActive || _tick % 15 == 0)) { Task refreshPacks = RefreshCabinPacks(); }
+            if (_tab == 2 && (_manualsActive || _tick % 15 == 0)) { Task refreshManuals = RefreshManuals(); }
             // The service may still be starting when the launcher opens, so the
             // settings page retries on a slow clock until it has the stored IDs.
-            if (_tab == 2 && !_accountsLoaded && !_accountsLoading && _tick % 5 == 0) { Task loadAccounts = LoadAccounts(); }
+            if (_tab == 3 && !_accountsLoaded && !_accountsLoading && _tick % 5 == 0) { Task loadAccounts = LoadAccounts(); }
             SyncScale();
             _peers = FindPeers(_port);
             if (_tick % 5 == 1) _lanIp = FindLanIp();
@@ -1049,6 +1648,12 @@ namespace AkiEFB.Bridge
             _githubSession = null;
             try { if (EngineOwned()) await SendResourceSession(_launcherKey, "logout"); }
             catch (Exception ex) { if (!_exit) MessageBox.Show(this, ex.Message, "GitHub sign-out"); }
+            if (!_exit)
+            {
+                _manualsSignature = "";
+                ApplyCabinCatalog(new CabinPackCatalog { httpStatus = 401, needsSignIn = true });
+                ApplyManualsCatalog(new ManualsCatalogResponse { httpStatus = 401, needsSignIn = true });
+            }
         }
 
         // ---------------------------------------------------------------- telemetry stream
@@ -1677,6 +2282,7 @@ namespace AkiEFB.Bridge
         {
             ClientSize = new Size((int)Math.Round(W * _s), (int)Math.Round(H * _s));
             LayoutCabinPanel();
+            LayoutManualsPanel();
             using (GraphicsPath p = Round(new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), (int)Math.Round(Radius * _s)))
             {
                 Region old = Region;
@@ -1857,14 +2463,14 @@ namespace AkiEFB.Bridge
             DrawGlyph(g, new Rectangle(W - 48, 12, 24, 24), true);
 
             DrawTabs(g);
-            if (_tab == 1) return;
+            if (_tab == 1 || _tab == 2) return;
             // Content scrolls under the tab strip, so clip it there and shift by the
             // same offset the hit testing applies.
             g.SetClip(new Rectangle(0, ContentTop, W, H - ContentTop));
             g.TranslateTransform(0, TabOffset - _scroll);
 
-            if (_tab == 3) DrawAbout(g);
-            else if (_tab == 2) DrawSettings(g);
+            if (_tab == 4) DrawAbout(g);
+            else if (_tab == 3) DrawSettings(g);
             else DrawStatus(g);
 
             // The dropdown is an overlay, so it paints outside the content clip.
@@ -1896,7 +2502,7 @@ namespace AkiEFB.Bridge
             }
         }
 
-        static readonly int[] TabWidths = { 62, 92, 76, 58 };
+        static readonly int[] TabWidths = { 58, 90, 74, 70, 56 };
         const int TabBase = 20;
 
         Rectangle TabRect(int index)
@@ -2487,7 +3093,7 @@ namespace AkiEFB.Bridge
 
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
-            if (_accountFocus < 0 || _tab != 2 || _accountsSaving || e.KeyChar < ' ')
+            if (_accountFocus < 0 || _tab != 3 || _accountsSaving || e.KeyChar < ' ')
             {
                 base.OnKeyPress(e);
                 return;
@@ -2500,7 +3106,7 @@ namespace AkiEFB.Bridge
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (_accountFocus < 0 || _tab != 2 || _accountsSaving || e.Modifiers == Keys.Alt)
+            if (_accountFocus < 0 || _tab != 3 || _accountsSaving || e.Modifiers == Keys.Alt)
             {
                 base.OnKeyDown(e);
                 return;
@@ -2818,8 +3424,8 @@ namespace AkiEFB.Bridge
 
         int ContentHeight()
         {
-            if (_tab == 3) return AboutHeight();
-            if (_tab == 2) return SettingsRects().Height;
+            if (_tab == 4) return AboutHeight();
+            if (_tab == 3) return SettingsRects().Height;
             if (_tab == 0) return StatusRects().Height;
             return 0;
         }
@@ -2860,7 +3466,7 @@ namespace AkiEFB.Bridge
         void DrawScrollBar(Graphics g)
         {
             int max = MaxScroll();
-            if (max <= 0 || _tab == 1) return;
+            if (max <= 0 || _tab == 1 || _tab == 2) return;
             int viewport = H - ContentTop;
             int track = viewport - 24;
             int height = Math.Max(28, track * viewport / ContentHeight());
@@ -3044,14 +3650,14 @@ namespace AkiEFB.Bridge
             {
                 if (TabRect(i).Contains(p)) return TabBase + i;
             }
-            if (_tab == 1 || _tab == 3) return 0;
+            if (_tab == 1 || _tab == 2 || _tab == 4) return 0;
             p = Content(p);
-            if (_dropOpen && _tab == 2)
+            if (_dropOpen && _tab == 3)
             {
                 if (DropOption(0).Contains(p)) return 8;
                 if (DropOption(1).Contains(p)) return 9;
             }
-            if (_tab == 2)
+            if (_tab == 3)
             {
                 SettingsLayout s = SettingsRects();
                 if (s.Browse.Contains(p)) return 14;
@@ -3078,7 +3684,7 @@ namespace AkiEFB.Bridge
         protected override void OnMouseMove(MouseEventArgs e)
         {
             Point logical = Logical(e);
-            if (_dropOpen && _tab == 2)
+            if (_dropOpen && _tab == 3)
             {
                 // Option rectangles live in content space, so drop the tab strip
                 // height and add the scroll offset first.
@@ -3192,7 +3798,7 @@ namespace AkiEFB.Bridge
                     Task testTask = TestConnection();
                     break;
                 case 13:
-                    SetTab(2);
+                    SetTab(3);
                     break;
                 case 14:
                     BrowseNavdata();

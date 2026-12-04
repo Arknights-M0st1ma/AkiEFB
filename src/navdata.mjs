@@ -268,23 +268,26 @@ const chartBoundaryFilters = {
     OR (type IN ('CA','GCA') AND upper(name) LIKE '% CTA%'))`,
   tma: `type IN ('C','CA','CB','CC','CD','CE','GCA','RD') AND ${tma}`,
   ctr: `NOT ${tma} AND (type IN ('CC','CD','T','MCTR','TRSA') OR upper(name) LIKE '% CTR%')`,
+  sua: "type IN ('P','R','DA','W','M','AL')",
   airspace: `type IN ('C','CA','CB','CC','CD','GCA','MCTR','TRSA','T','RD')
     OR (type = 'CE' AND (${tma} OR upper(name) LIKE '%CTR%' OR upper(name) LIKE '%CONTROL AREA%' OR upper(name) LIKE '% CTA%'))`,
 };
 const layerLimits = { high: 1400, low: 1400, airports: 700, fixes: 650, vor: 450, ndb: 450,
-  fir: 450, acc: 450, tma: 450, ctr: 450, airspace: 450 };
+  fir: 450, acc: 450, tma: 450, ctr: 450, sua: 450, airspace: 450, mora: 900, holdings: 300 };
 
 export function chartQuery(params) {
   const bounds = Object.fromEntries(['west', 'east', 'south', 'north'].map(key => {
     const value = params.get(key);
     return [key, value?.trim() ? Number(value) : NaN];
   }));
-  const { west, east, south, north } = bounds;
+  const { west, south, north } = bounds;
+  let { east } = bounds;
   const layers = [...new Set(params.get('layers')?.split(',') ?? [])];
   if (!Object.values(bounds).every(Number.isFinite) || west < -180 || west >= 180 ||
-      east <= west || east - west > 360 || south < -90 || north > 90 || north <= south ||
+      east <= west || east - west > 360.001 || south < -90 || north > 90 || north <= south ||
       !layers.length || layers.some(layer => !Object.hasOwn(layerLimits, layer))) return null;
-  return { ...bounds, layers };
+  if (east - west > 360) east = west + 360;
+  return { west, east, south, north, layers };
 }
 
 // Little Navmap stores a big-endian point count, then float32 lon/lat pairs.
@@ -328,6 +331,49 @@ function formatNdbFreq(freq) {
   return Number.isInteger(khz) ? String(khz) : khz.toFixed(1);
 }
 
+function formatComFreq(freq) {
+  if (!Number.isFinite(freq) || freq <= 0) return null;
+  return (freq / 1000).toFixed(3);
+}
+
+function readMoraCells(db, ranges, south, north, limit) {
+  const cols = tableColumns(db, 'mora_grid');
+  if (!cols.has('geometry') || !cols.has('lonx_columns') || !cols.has('laty_rows')) return { cells: [], truncated: false };
+  const row = db.prepare('SELECT lonx_columns, laty_rows, geometry FROM mora_grid LIMIT 1').get();
+  if (!row?.geometry) return { cells: [], truncated: false };
+  const lonCols = Number(row.lonx_columns), latRows = Number(row.laty_rows);
+  if (lonCols !== 360 || latRows !== 180) return { cells: [], truncated: false };
+  const bytes = row.geometry;
+  const gridBytes = lonCols * latRows * 2;
+  let offset = 0;
+  if (bytes.byteLength === gridBytes + 8) offset = 8;
+  else if (bytes.byteLength !== gridBytes) return { cells: [], truncated: false };
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, gridBytes);
+  const minLat = Math.max(-90, Math.floor(south));
+  const maxLat = Math.min(89, Math.floor(north));
+  const cells = [];
+  let truncated = false;
+  for (const [westBound, eastBound] of ranges) {
+    const minLon = Math.max(-180, Math.floor(westBound));
+    const maxLon = Math.min(179, Math.floor(eastBound));
+    for (let lat = minLat; lat <= maxLat; lat++) {
+      const r = 89 - lat;
+      for (let lon = minLon; lon <= maxLon; lon++) {
+        const c = lon + 180;
+        const val = view.getUint16((r * 360 + c) * 2, false);
+        if (val > 0 && val < 1000) {
+          if (cells.length >= limit) {
+            truncated = true;
+            return { cells, truncated };
+          }
+          cells.push([lon, lat, val]);
+        }
+      }
+    }
+  }
+  return { cells, truncated };
+}
+
 export function readChartNavdata({ west, east, south, north, layers }, path) {
   const empty = { airac: null, layers: {}, incomplete: [] };
   return withNavdata(path, empty, (db, airac) => {
@@ -348,28 +394,108 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
     for (const layer of layers) {
       const limit = layerLimits[layer];
       let rows;
-      if (layer === 'high' || layer === 'low') {
+      if (layer === 'mora') {
+        const { cells, truncated } = readMoraCells(db, ranges, south, north, limit);
+        result.layers.mora = cells;
+        if (truncated) result.incomplete.push('mora');
+        continue;
+      } else if (layer === 'holdings') {
+        const cols = tableColumns(db, 'holding');
+        if (!cols.has('course') || !cols.has('lonx')) {
+          result.layers.holdings = [];
+          continue;
+        }
         rows = db.prepare(`
-          SELECT airway_name AS ident, from_lonx, from_laty, to_lonx, to_laty FROM airway
+          SELECT nav_ident, airport_ident, course, mag_var, turn_direction, leg_length, leg_time,
+            minimum_altitude, maximum_altitude, speed_limit, lonx, laty
+          FROM holding
+          WHERE ${points.where} AND nav_ident <> ''
+          LIMIT ?
+        `).all(...points.args, limit * 2 + 1);
+        const merged = new Map();
+        for (const row of rows) {
+          const course = Number.isFinite(row.course) ? Math.round(row.course) : null;
+          if (course == null) continue;
+          const turn = String(row.turn_direction || 'R').toUpperCase() === 'L' ? 'L' : 'R';
+          const key = `${row.nav_ident}:${course}:${turn}:${row.lonx.toFixed(3)}:${row.laty.toFixed(3)}`;
+          const minAlt = Number.isFinite(row.minimum_altitude) && row.minimum_altitude > 0 ? Math.round(row.minimum_altitude) : null;
+          const maxAlt = Number.isFinite(row.maximum_altitude) && row.maximum_altitude > 0 && row.maximum_altitude < 99000 ? Math.round(row.maximum_altitude) : null;
+          const speed = Number.isFinite(row.speed_limit) && row.speed_limit > 0 ? Math.round(row.speed_limit) : null;
+          const existing = merged.get(key);
+          if (existing) {
+            if (minAlt != null && (existing[2].minAlt == null || minAlt < existing[2].minAlt)) existing[2].minAlt = minAlt;
+            if (maxAlt != null && (existing[2].maxAlt == null || maxAlt > existing[2].maxAlt)) existing[2].maxAlt = maxAlt;
+            if (speed != null && existing[2].speed == null) existing[2].speed = speed;
+          } else if (merged.size < limit) {
+            merged.set(key, [
+              row.nav_ident,
+              [row.lonx, row.laty],
+              {
+                course,
+                magVar: Number.isFinite(row.mag_var) ? Number(row.mag_var.toFixed(1)) : 0,
+                turn,
+                legNm: Number.isFinite(row.leg_length) && row.leg_length > 0 ? Number(row.leg_length.toFixed(1)) : null,
+                legMin: Number.isFinite(row.leg_time) && row.leg_time > 0 ? Number(row.leg_time.toFixed(1)) : null,
+                minAlt,
+                maxAlt,
+                speed,
+                airport: row.airport_ident || null,
+              },
+            ]);
+          }
+        }
+        result.layers.holdings = [...merged.values()];
+        if (merged.size >= limit && rows.length > limit) result.incomplete.push('holdings');
+        continue;
+      } else if (layer === 'high' || layer === 'low') {
+        const cols = tableColumns(db, 'airway');
+        const rich = cols.has('direction') || cols.has('minimum_altitude');
+        const extra = `${cols.has('direction') ? ', direction' : ''}${cols.has('minimum_altitude') ? ', minimum_altitude' : ''}${cols.has('maximum_altitude') ? ', maximum_altitude' : ''}`;
+        rows = db.prepare(`
+          SELECT airway_name AS ident, from_lonx, from_laty, to_lonx, to_laty${extra} FROM airway
           WHERE airway_type IN ('B', ?) AND ${airways.where} LIMIT ?
         `).all(layer === 'high' ? 'J' : 'V', ...airways.args, limit + 1);
-        result.layers[layer] = rows.slice(0, limit).map(row => [row.ident,
-          [row.from_lonx, row.from_laty], [row.to_lonx, row.to_laty]]);
+        result.layers[layer] = rows.slice(0, limit).map(row => {
+          const base = [row.ident, [row.from_lonx, row.from_laty], [row.to_lonx, row.to_laty]];
+          if (!rich) return base;
+          const dir = ['F', 'B'].includes(row.direction) ? row.direction : 'N';
+          const minAlt = Number.isFinite(row.minimum_altitude) && row.minimum_altitude > 0 ? Math.round(row.minimum_altitude) : null;
+          const maxAlt = Number.isFinite(row.maximum_altitude) && row.maximum_altitude > 0 && row.maximum_altitude < 99000 ? Math.round(row.maximum_altitude) : null;
+          return [...base, { dir, minAlt, maxAlt }];
+        });
       } else if (Object.hasOwn(chartBoundaryFilters, layer)) {
+        const cols = tableColumns(db, 'boundary');
+        const rich = cols.has('min_altitude') || cols.has('com_frequency');
+        const extra = rich
+          ? `${cols.has('restrictive_designation') ? ', restrictive_designation' : ''}${cols.has('min_altitude') ? ', min_altitude, min_altitude_type' : ''}${cols.has('max_altitude') ? ', max_altitude, max_altitude_type' : ''}${cols.has('com_frequency') ? ', com_frequency, com_type' : ''}`
+          : '';
         rows = db.prepare(`
-          SELECT DISTINCT name, type, geometry FROM boundary WHERE geometry IS NOT NULL AND ${sectors.where}
+          SELECT DISTINCT name, type, geometry${extra} FROM boundary WHERE geometry IS NOT NULL AND ${sectors.where}
           AND (${chartBoundaryFilters[layer]})
           LIMIT ?
         `).all(...sectors.args, limit + 1);
         result.layers[layer] = rows.slice(0, limit).flatMap(row => {
           const ring = boundaryRing(row.geometry);
-          return ring ? [[row.name, row.type, ring]] : [];
+          if (!ring) return [];
+          if (!rich) return [[row.name, row.type, ring]];
+          return [[row.name, row.type, ring, {
+            desig: row.restrictive_designation || null,
+            minAlt: Number.isFinite(row.min_altitude) ? Math.round(row.min_altitude) : null,
+            minType: row.min_altitude_type || null,
+            maxAlt: Number.isFinite(row.max_altitude) ? Math.round(row.max_altitude) : null,
+            maxType: row.max_altitude_type || null,
+            comFreq: formatComFreq(row.com_frequency),
+            comType: row.com_type || null,
+          }]];
         });
       } else if (layer === 'airports') {
         const cols = tableColumns(db, 'airport');
         const rich = cols.has('longest_runway_heading') && cols.has('num_runway_end_ils');
+        const hasName = cols.has('name');
+        const hasWid = cols.has('longest_runway_width');
+        const hasHard = cols.has('num_runway_hard');
         const extra = rich
-          ? ', longest_runway_length, longest_runway_heading, num_runway_end_ils, is_military, altitude'
+          ? `, longest_runway_length, longest_runway_heading, num_runway_end_ils, is_military, altitude${hasName ? ', name' : ''}${hasWid ? ', longest_runway_width' : ''}${hasHard ? ', num_runway_hard' : ''}`
           : '';
         rows = db.prepare(`
           SELECT COALESCE(NULLIF(icao, ''), ident) AS ident, lonx, laty${extra} FROM airport
@@ -380,7 +506,10 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
           row.ident,
           [row.lonx, row.laty],
           {
+            ...(hasName && row.name ? { name: row.name } : {}),
             rwyLenFt: Number.isFinite(row.longest_runway_length) ? Math.round(row.longest_runway_length) : null,
+            ...(hasWid ? { rwyWidFt: Number.isFinite(row.longest_runway_width) ? Math.round(row.longest_runway_width) : null } : {}),
+            ...(hasHard ? { hard: Number(row.num_runway_hard) > 0 } : {}),
             rwyHdg: Number.isFinite(row.longest_runway_heading) ? Math.round(row.longest_runway_heading) : null,
             ils: Number(row.num_runway_end_ils) > 0,
             mil: Number(row.is_military) === 1,
@@ -396,28 +525,34 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
         if (layer === 'vor' && cols.has('type') && cols.has('frequency')) {
           const hasDme = cols.has('dme_lonx');
           const hasCh = cols.has('channel');
+          const hasName = cols.has('name');
           rows = db.prepare(`
-            SELECT ident, lonx, laty, type, frequency${hasCh ? ', channel' : ''}${hasDme ? ', dme_lonx' : ''} FROM vor
+            SELECT ident, lonx, laty, type, frequency${hasCh ? ', channel' : ''}${hasDme ? ', dme_lonx' : ''}${hasName ? ', name' : ''} FROM vor
             WHERE ${points.where} AND ident <> '' ${filter} LIMIT ?
           `).all(...points.args, limit + 1);
           result.layers.vor = rows.slice(0, limit).map(row => [
             row.ident,
             [row.lonx, row.laty],
             {
+              ...(hasName && row.name ? { name: row.name } : {}),
               kind: vorKind(row),
               freq: formatVorFreq(row.frequency),
               ch: hasCh && typeof row.channel === 'string' && row.channel.trim() ? row.channel.trim() : null,
             },
           ]);
         } else if (layer === 'ndb' && cols.has('frequency')) {
+          const hasName = cols.has('name');
           rows = db.prepare(`
-            SELECT ident, lonx, laty, frequency FROM ndb
+            SELECT ident, lonx, laty, frequency${hasName ? ', name' : ''} FROM ndb
             WHERE ${points.where} AND ident <> '' LIMIT ?
           `).all(...points.args, limit + 1);
           result.layers.ndb = rows.slice(0, limit).map(row => [
             row.ident,
             [row.lonx, row.laty],
-            { freq: formatNdbFreq(row.frequency) },
+            {
+              ...(hasName && row.name ? { name: row.name } : {}),
+              freq: formatNdbFreq(row.frequency),
+            },
           ]);
         } else if (layer === 'fixes' && cols.has('arinc_type')) {
           const hasJet = cols.has('num_jet_airway');
@@ -502,6 +637,10 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
       SELECT ${baseLegFields}${appLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM approach_leg
       WHERE approach_id = ? AND COALESCE(is_missed, 0) = 0 ORDER BY approach_leg_id
     `);
+    const missedLegsQuery = db.prepare(`
+      SELECT ${baseLegFields}${appLegCols.has('is_flyover') ? ', is_flyover' : ''}${appLegCols.has('course') ? ', course' : ''}${appLegCols.has('turn_direction') ? ', turn_direction' : ''} FROM approach_leg
+      WHERE approach_id = ? AND COALESCE(is_missed, 0) = 1 ORDER BY approach_leg_id
+    `);
     const transLegs = db.prepare(`
       SELECT ${baseLegFields}${transLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM transition_leg
       WHERE transition_id = ? ORDER BY transition_leg_id
@@ -579,13 +718,22 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
     }
 
     if (!departures && approach) {
-      const matches = rows.filter(row => {
+      let matches = rows.filter(row => {
         if (isProcedure(row)) return false;
         const end = runwayName(row.runway);
         if (runway && end && end !== runway) return false;
         const label = approachLabel(row.type, row.suffix, end);
         return approach === label || (runway && end === runway && approach === label.slice(0, -(end.length + 1)));
       });
+      if (!matches.length) {
+        matches = rows.filter(row => {
+          if (isProcedure(row)) return false;
+          const end = runwayName(row.runway);
+          if (runway && end && end !== runway) return false;
+          const base = approachLabel(row.type, '', end);
+          return approach === base || (runway && end === runway && approach === approachType(row.type));
+        }).sort((a, b) => String(b.suffix || '').localeCompare(String(a.suffix || '')));
+      }
       let selection = matches[0];
       if (selection) {
         const starExit = result.paths.find(path => path.kind === 'star')?.legs.at(-1);
@@ -601,6 +749,19 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
           }
         }
         addPath(pathFor('approach', approach, mainLegs.all(selection.approach_id)));
+        const rawMissed = missedLegsQuery.all(selection.approach_id);
+        const missed = rawMissed.map(row => ({
+          type: row.type,
+          ident: row.fix_ident,
+          at: chartPoint(row.fix_lonx, row.fix_laty),
+          connect: true,
+          flyover: Boolean(row.is_flyover),
+          course: Number.isFinite(row.course) ? Math.round(row.course) : null,
+          turn: row.turn_direction || null,
+          altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
+          speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
+        }));
+        if (missed.some(leg => leg.at)) result.missed = missed;
       } else result.unresolved.push(approach);
     }
     return result;

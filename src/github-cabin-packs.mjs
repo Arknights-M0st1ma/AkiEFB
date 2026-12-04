@@ -142,5 +142,10 @@ export function createGitHubCabinPacks({ cabin, token, fetcher = fetch, now = Da
     });
   }
 
-  return { recover, list, start };
+  function clearCatalog() {
+    catalog = null;
+    expires = 0;
+  }
+
+  return { recover, list, start, clearCatalog };
 }
