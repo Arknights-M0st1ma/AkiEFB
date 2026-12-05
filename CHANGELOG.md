@@ -2,6 +2,38 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.10.0] - 2026-12-05
+
+### Added
+- **Live VATSIM V3 Traffic on MAP & Airport Map**:
+  - Added a 15-second cached `/api/vatsim/traffic` feed powered by the official VATSIM V3 data API with smooth dead-reckoning and position blend interpolation across both enroute/terminal **MAP** and **Airport Map**.
+  - Added a **VATSIM CID** setting in `AkiEFBBridge.exe` (synced via `/api/bridge-settings`) to automatically filter out the user's own aircraft, falling back to the active OFP callsign when CID is blank.
+  - Designed sleek, minimalist directional chevron traffic markers (no heavy outer border) with automatic ground-traffic hiding on Enroute/Terminal **MAP**, two-line `Callsign / Altitude` compact labels on **MAP**, uncluttered `Callsign`-only compact labels on **Airport Map**, a **Detailed Labels** toggle in Layers / Toolbar / Settings, and tap-to-inspect traffic detail cards.
+- **Curved RNP AR (`RF` / `AF`) Procedure Legs on MAP**:
+  - Resolved `RF` and `AF` arc centers from navdata recommended fixes and navaid/waypoint lookups, rendering smooth constant-radius curved procedure arcs across primary and missed approaches.
+- **Aeroflot (`AFL`) Airline Theme & Sheremetyevo (`UUEE`) Airport Map**:
+  - Added WCAG AA Day and Night Aeroflot (`AFL`) theme palettes, SVG airline marks, and Bridge PNG logos (16 themed airlines total).
+  - Added a detailed offline OpenStreetMap airport layout for **Moscow Sheremetyevo (`UUEE`)** covering Terminals A–F, aprons, named taxiway groups, and stands alongside navdata runways (`06L/24R`, `06C/24C`, `06R/24L`).
+- **Automatic Bridge Startup Update Check & Owner-Anchored Modals**:
+  - `AkiEFBBridge.exe` now silently checks for newer releases shortly after launch and opens a themed update prompt with release highlights when an update is available.
+  - Anchored `FlightRecoveryForm` and `UpdateForm` cleanly to the main Bridge window bounds, safely clamped inside the active monitor's working area.
+- **Auto-Switch to Airport Map on Ground & Prominent Ownship Marker**:
+  - Opening **MAP** while fresh telemetry indicates the aircraft is on the ground automatically switches to the **Airport Map**, re-selecting the nearest airport and re-enabling ownship follow.
+  - Upgraded the Airport Map ownship icon with larger minimum sizing, a subtle locator halo ring, and crisp high-contrast outer casing drawn above labels and traffic.
+- **Cabin PA Queue & Trigger Preview Strip**:
+  - Added a responsive 3-column **Previous / Now Playing / Up Next** status strip on the **PA** page showing the next upcoming announcement alongside its automatic trigger condition and timing.
+
+### Changed
+- **Streamlined MAP Toolbar**:
+  - Removed the redundant preset dropdown from the main MAP toolbar, keeping presets inside the `Layers` popover.
+  - Moved **Clear Track** into the `Layers` popover footer with a 2-tap `"Confirm Clear Track"` safety guard to prevent accidental taps in flight.
+
+### Fixed
+- **Bridge SimBrief Pilot ID Startup Persistence**: Eliminated a startup/save race in `AkiEFBBridge.exe` and `scripts/server.mjs` that could clear the saved SimBrief Pilot ID on relaunch, adding per-field dirty tracking, pre-fetch merging, and atomic temp-file writes.
+- **Hoppie ACARS Full-Length Input**: Increased the Bridge Hoppie ACARS code limit from 12 to 64 characters with clipped horizontal scrolling, scroll-aware caret positioning, and clipboard copy support.
+- **Conclusion Page `PLAN` Times**: Updated SimBrief OFP parsing (`est_off`, `est_block`) and Conclusion / header schedules to strictly use SimBrief **`ESTIMATED`** dispatch times (`OUT`, `OFF`, `ON`, `IN`, `AIRBORNE`, `BLOCK`), falling back to `SKED` only when an estimated field is absent.
+- **OPS Touchdown Distance & Displaced-Threshold Runway Diagram**: Explicitly advanced touchdown runway origin along true heading by navdata `offset_threshold` without double-counting, rendered displaced-threshold pavement and threshold piano keys, and positioned aiming point markings per ICAO Annex 14 Table 5-1 (`400 m` for LDA ≥ 2,400 m).
+
 ## [0.9.0] - 2026-12-04
 
 ### Added
