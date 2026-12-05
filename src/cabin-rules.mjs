@@ -2,44 +2,49 @@ const finite = Number.isFinite;
 const above = (now, before, limit) => finite(now) && finite(before) && now >= limit && before < limit;
 const below = (now, before, limit) => finite(now) && finite(before) && now < limit && before >= limit;
 
-const manual = { when: () => false };
-const startBoarding = { when: s => s.ground && s.speed < 2, beforeOut: true };
+const manual = { when: () => false, manual: true, trigger: 'Manual trigger' };
+const startBoarding = { when: s => s.ground && s.speed < 2, beforeOut: true, trigger: 'At gate (< 2 kt)' };
 const boardingStarted = ['boarding_started', startBoarding];
-const cabinCheck = ['cabin_check', { after: 'boarding_started', delay: 120, beforeOut: true }];
-const doorsClosed = ['doors_closed', { ...manual, beforeOut: true }];
+const cabinCheck = ['cabin_check', { after: 'boarding_started', delay: 120, beforeOut: true, trigger: '2 min after boarding' }];
+const doorsClosed = ['doors_closed', { ...manual, beforeOut: true, trigger: 'Manual · doors closed' }];
 const boarding = [boardingStarted, cabinCheck, doorsClosed];
-const atOut = { when: (s, p, r) => r.out };
+const atOut = { when: (s, p, r) => r.out, trigger: 'Pushback / OOOI OUT' };
 const jalDeparture = [
   ['pushback_started', atOut],
-  ['safety_demo', { after: 'pushback_started', delay: 5 }],
+  ['safety_demo', { after: 'pushback_started', delay: 5, trigger: '5s after pushback' }],
 ];
 const commonStart = [...boarding, ...jalDeparture];
 const departureWelcome = ['departure_welcome', atOut];
-const safetyDemo = ['safety_demo', { after: 'departure_welcome', delay: 5 }];
+const safetyDemo = ['safety_demo', { after: 'departure_welcome', delay: 5, trigger: '5s after departure welcome' }];
 const takeoff = {
   when: (s, p, r) => r.out && s.ground && p?.landingLightsOn === false && s.landingLightsOn === true,
   requiresPlayback: 'safety_demo',
   beforeTakeoff: true,
+  trigger: 'Landing lights ON after OUT',
 };
-const afterTakeoff = ['after_takeoff', { when: (s, p) => !s.ground && above(s.agl, p?.agl, 1500) }];
-const cruise = { when: s => !s.ground && s.altitude > 10000 && Math.abs(s.vvi ?? Infinity) < 300, hold: 60 };
+const afterTakeoff = ['after_takeoff', { when: (s, p) => !s.ground && above(s.agl, p?.agl, 1500), trigger: 'Climb through 1,500 ft AGL' }];
+const cruise = { when: s => !s.ground && s.altitude > 10000 && Math.abs(s.vvi ?? Infinity) < 300, hold: 60, trigger: 'Level cruise > 10,000 ft' };
 const seatbeltOff = ['seatbelt_off', {
   when(s, p, r) {
     if (s.ground) return false;
     r.seatbeltAltitude ??= 15000 + r.random() * 5000;
     return above(s.altitude, p?.altitude, r.seatbeltAltitude);
   },
+  trigger: 'Climb 15,000–20,000 ft',
 }];
 const airborne = [afterTakeoff, ['cruise_cabin', cruise]];
-const descent = ['arrival_30min', { when: (s, p) => !s.ground && below(s.altitude, p?.altitude, 20000) }];
-const belowAgl = feet => ({ when: (s, p) => !s.ground && below(s.agl, p?.agl, feet * .3048) });
+const descent = ['arrival_30min', { when: (s, p) => !s.ground && below(s.altitude, p?.altitude, 20000), trigger: 'Descent through 20,000 ft' }];
+const belowAgl = feet => ({
+  when: (s, p) => !s.ground && below(s.agl, p?.agl, feet * .3048),
+  trigger: `Descent through ${feet.toLocaleString('en-US')} ft AGL`,
+});
 const atTenThousandAgl = belowAgl(10000);
 const prepareLanding = ['cabin_prepare_landing', belowAgl(8000)];
 const approach = belowAgl(4000);
-const gear = { when: (s, p) => !s.ground && !p?.ground && above(s.gear, p?.gear, 1) };
-const landed = ['landed', { when: (s, p, r) => r.airborne && s.ground && s.speed < 40, hold: 10 }];
-const atGate = { when: s => s.ground && s.speed < 1.5 && s.enginesOff, requires: 'landed' };
-const arrivalBriefing = { when: s => !s.ground && s.vvi < -1000, hold: 60 };
+const gear = { when: (s, p) => !s.ground && !p?.ground && above(s.gear, p?.gear, 1), trigger: 'Landing gear down' };
+const landed = ['landed', { when: (s, p, r) => r.airborne && s.ground && s.speed < 40, hold: 10, trigger: 'After landing (< 40 kt)' }];
+const atGate = { when: s => s.ground && s.speed < 1.5 && s.enginesOff, requires: 'landed', trigger: 'At gate · engines off' };
+const arrivalBriefing = { when: s => !s.ground && s.vvi < -1000, hold: 60, trigger: 'Descent > 1,000 fpm (60s)' };
 
 export const cabinRules = {
   'jal-domestic': [
@@ -57,7 +62,7 @@ export const cabinRules = {
   'jal-international': [
     ...commonStart, ['pre_takeoff', takeoff], ...airborne,
     ['arrival_briefing', arrivalBriefing],
-    ['arrival_25min', { after: 'arrival_briefing', delay: 900, inFlight: true }],
+    ['arrival_25min', { after: 'arrival_briefing', delay: 900, inFlight: true, trigger: '15 min after arrival briefing' }],
     prepareLanding,
     ['final_approach', gear], landed, ['deboarding', atGate],
   ],
@@ -70,21 +75,21 @@ export const cabinRules = {
   ],
   'ana-international': [
     boardingStarted,
-    ['cabin_conduct', { after: 'boarding_started', delay: 5, beforeOut: true }],
-    ['cabin_check', { after: 'cabin_conduct', delay: 5, beforeOut: true }],
+    ['cabin_conduct', { after: 'boarding_started', delay: 5, beforeOut: true, trigger: '5s after boarding' }],
+    ['cabin_check', { after: 'cabin_conduct', delay: 5, beforeOut: true, trigger: '5s after cabin conduct' }],
     doorsClosed,
     departureWelcome, safetyDemo,
-    ['turbulence_safety', { after: 'safety_demo', delay: 2 }],
-    ['business_class_reminder', { after: 'turbulence_safety', delay: 3 }],
+    ['turbulence_safety', { after: 'safety_demo', delay: 2, trigger: '2s after safety demo' }],
+    ['business_class_reminder', { after: 'turbulence_safety', delay: 3, trigger: '3s after turbulence safety' }],
     ['pre_takeoff', takeoff], afterTakeoff, seatbeltOff, ['turbulence', manual],
     ['arrival_briefing', arrivalBriefing],
     ['landing_seatbelt', atTenThousandAgl], prepareLanding, ['final_approach', approach], landed,
     ['taxi_hold', manual], ['gate_occupied', manual], ['gate_arrival', atGate],
-    ['deboarding', { after: 'gate_arrival', delay: 5 }],
+    ['deboarding', { after: 'gate_arrival', delay: 5, trigger: '5s after gate arrival' }],
   ],
   'hk-express': [
     boardingStarted, cabinCheck,
-    ['captain_welcome', { after: 'cabin_check', delay: 2, beforeOut: true }],
+    ['captain_welcome', { after: 'cabin_check', delay: 2, beforeOut: true, trigger: '2s after cabin check' }],
     doorsClosed,
     ['seat_upgrade', manual],
     departureWelcome, safetyDemo,
@@ -93,7 +98,7 @@ export const cabinRules = {
   ],
   'china-eastern': [
     boardingStarted, cabinCheck,
-    ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true }],
+    ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true, trigger: '3s after cabin check' }],
     doorsClosed,
     departureWelcome, safetyDemo,
     ['cruise_cabin', cruise], ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
@@ -101,7 +106,7 @@ export const cabinRules = {
   'cathay-pacific': [
     ['refuelling', manual],
     ['cabin_check', startBoarding],
-    ['captain_welcome', { after: 'cabin_check', delay: 5, beforeOut: true }],
+    ['captain_welcome', { after: 'cabin_check', delay: 5, beforeOut: true, trigger: '5s after cabin check' }],
     doorsClosed,
     departureWelcome, safetyDemo,
     ['pre_takeoff', takeoff],
@@ -115,7 +120,7 @@ export const cabinRules = {
   'lufthansa': [
     boardingStarted,
     ['refuelling', manual],
-    ['departure_welcome', { after: 'boarding_started', delay: 240, beforeOut: true }],
+    ['departure_welcome', { after: 'boarding_started', delay: 240, beforeOut: true, trigger: '4 min after boarding' }],
     safetyDemo,
     doorsClosed,
     ['cabin_secured', manual],
@@ -148,6 +153,30 @@ export class CabinRules {
   complete(id, { played = true } = {}) {
     this.completed.set(id, this.elapsed);
     if (played) this.played.add(id);
+  }
+  triggerFor(id, rule) {
+    if (id === 'seatbelt_off' && finite(this.seatbeltAltitude)) {
+      return `Climb through ${Math.round(this.seatbeltAltitude / 100) * 100} ft`;
+    }
+    if (rule.trigger) return rule.trigger;
+    if (rule.after) {
+      const wait = rule.delay >= 60 ? `${Math.round(rule.delay / 60)} min` : `${rule.delay}s`;
+      return `${wait} after ${rule.after.replaceAll('_', ' ')}`;
+    }
+    return 'Automatic';
+  }
+  nextUpcoming(availableIds, { out = false, doorsClosed = false, airborne = false, currentId = null } = {}) {
+    const pastBoarding = this.out || out || this.airborne || airborne || doorsClosed;
+    const isAirborne = this.airborne || airborne;
+    for (const [id, rule] of this.rules) {
+      if (rule.manual) continue;
+      if (availableIds && !availableIds.has(id)) continue;
+      if (this.fired.has(id) || this.played.has(id) || id === currentId) continue;
+      if (rule.beforeOut && pastBoarding) continue;
+      if (rule.beforeTakeoff && isAirborne) continue;
+      return { id, trigger: this.triggerFor(id, rule), queued: false };
+    }
+    return null;
   }
   gap() { this.previous = null; this.held.clear(); }
   serialize() {

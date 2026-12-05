@@ -3,6 +3,13 @@ import { departureClearance } from '/departure-ui.js';
 import { arrivalClearance } from '/arrival-ui.js';
 import { createGroundMap } from '/ground-map.js';
 import { standIdent } from '/ground-model.js';
+import {
+  VATSIM_PREFS_EVENT,
+  createTrafficPoller,
+  formatTrafficAltitude,
+  getTrafficPrefs,
+  setTrafficPrefs,
+} from '/vatsim-client.js';
 
 const $ = id => document.getElementById(id);
 const finite = Number.isFinite;
@@ -18,7 +25,106 @@ const map = createGroundMap({
     autoFollowed = true;
     $('gm-follow').setAttribute('aria-pressed', 'false');
   },
+  onInspect: showTrafficInspect,
 });
+
+const gmTrafficToggle = $('gm-traffic');
+const gmTrafficDetailToggle = $('gm-traffic-detail');
+const gmInspect = $('gm-inspect');
+const gmInspectTitle = $('gm-inspect-title');
+const gmInspectSub = $('gm-inspect-sub');
+const gmInspectRows = $('gm-inspect-rows');
+const gmInspectClose = $('gm-inspect-close');
+
+function showTrafficInspect(pilot) {
+  if (!gmInspect) return;
+  if (!pilot) { gmInspect.hidden = true; return; }
+  gmInspectTitle.textContent = pilot.callsign;
+  const depArr = pilot.departure || pilot.arrival ? `${pilot.departure || '—'} → ${pilot.arrival || '—'}` : '';
+  gmInspectSub.textContent = [pilot.aircraft, depArr].filter(Boolean).join(' · ') || 'VATSIM Pilot';
+  const rows = [
+    ['Altitude', formatTrafficAltitude(pilot.altitude)],
+    ['Speed / Hdg', `${pilot.groundspeed ?? 0} kt · ${String(pilot.heading ?? 0).padStart(3, '0')}°`],
+  ];
+  if (pilot.transponder) rows.push(['Squawk', pilot.transponder]);
+  if (pilot.cid) rows.push(['Pilot', pilot.name ? `${pilot.name} (${pilot.cid})` : `CID ${pilot.cid}`]);
+  gmInspectRows.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+  gmInspect.hidden = false;
+}
+if (gmInspectClose) {
+  gmInspectClose.onclick = () => {
+    gmInspect.hidden = true;
+    map.clearInspection();
+  };
+}
+
+let gmTrafficAnimTimer = null;
+const gmTrafficPoller = createTrafficPoller({
+  getBounds() {
+    const apt = data?.airport;
+    if (!apt || !finite(apt.lat) || !finite(apt.lon)) return null;
+    const dLat = 0.14;
+    const dLon = Math.min(0.4, 0.14 / Math.max(0.2, Math.cos(apt.lat * Math.PI / 180)));
+    return {
+      west: Math.max(-180, apt.lon - dLon),
+      east: Math.min(180, apt.lon + dLon),
+      south: Math.max(-85, apt.lat - dLat),
+      north: Math.min(85, apt.lat + dLat),
+    };
+  },
+  getCallsign: () => plan?.flight?.airline?.callsign || plan?.flight?.number || '',
+  limit: 150,
+  onUpdate(tracker) {
+    renderGroundTraffic(tracker);
+    syncGroundTrafficAnim();
+  },
+});
+
+function renderGroundTraffic(tracker = gmTrafficPoller.tracker) {
+  const { enabled, detailed } = getTrafficPrefs();
+  map.setTraffic(enabled ? tracker.sample(Date.now()) : [], detailed);
+}
+
+function syncGroundTrafficAnim() {
+  const shouldRun = visible() && getTrafficPrefs().enabled && gmTrafficPoller.tracker.hasMotion();
+  if (shouldRun && !gmTrafficAnimTimer) {
+    gmTrafficAnimTimer = setInterval(() => {
+      if (!visible() || !getTrafficPrefs().enabled) {
+        clearInterval(gmTrafficAnimTimer);
+        gmTrafficAnimTimer = null;
+        return;
+      }
+      renderGroundTraffic();
+    }, 250);
+  } else if (!shouldRun && gmTrafficAnimTimer) {
+    clearInterval(gmTrafficAnimTimer);
+    gmTrafficAnimTimer = null;
+  }
+}
+
+function syncGroundTrafficControls() {
+  const { enabled, detailed } = getTrafficPrefs();
+  if (gmTrafficToggle) gmTrafficToggle.setAttribute('aria-pressed', String(enabled));
+  if (gmTrafficDetailToggle) {
+    gmTrafficDetailToggle.setAttribute('aria-pressed', String(detailed));
+    gmTrafficDetailToggle.disabled = !enabled;
+  }
+  if (!enabled) showTrafficInspect(null);
+  gmTrafficPoller.setActive(visible() && Boolean(data?.airport) && enabled);
+  renderGroundTraffic();
+  syncGroundTrafficAnim();
+}
+
+if (gmTrafficToggle) gmTrafficToggle.onclick = () => setTrafficPrefs({ enabled: !getTrafficPrefs().enabled });
+if (gmTrafficDetailToggle) gmTrafficDetailToggle.onclick = () => setTrafficPrefs({ detailed: !getTrafficPrefs().detailed });
+document.addEventListener(VATSIM_PREFS_EVENT, syncGroundTrafficControls);
+syncGroundTrafficControls();
 
 function distanceNm(lat1, lon1, lat2, lon2) {
   const rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
@@ -122,9 +228,14 @@ async function load(icao) {
   }
   if (id !== request) return;
   map.setData(data?.status === 'ready' ? data : null);
+  showTrafficInspect(null);
   applyFocus();
   updateAircraft();
   renderState();
+  if (visible() && data?.airport && getTrafficPrefs().enabled) {
+    gmTrafficPoller.setActive(true);
+    void gmTrafficPoller.refreshNow();
+  }
 }
 
 function savedBay() {
@@ -210,9 +321,31 @@ $('gm-follow').onclick = () => $('gm-follow').setAttribute('aria-pressed', Strin
 $('gm-fit').onclick = () => { map.fit(); $('gm-follow').setAttribute('aria-pressed', 'false'); };
 $('gm-zoom-in').onclick = () => map.zoomBy(1);
 $('gm-zoom-out').onclick = () => map.zoomBy(-1);
-setInterval(() => { if (visible()) updateAircraft(); }, 1000);
+setInterval(() => {
+  if (visible()) {
+    updateAircraft();
+  } else if (gmTrafficAnimTimer) {
+    gmTrafficPoller.setActive(false);
+    clearInterval(gmTrafficAnimTimer);
+    gmTrafficAnimTimer = null;
+  }
+}, 1000);
 
 export function refreshGround(airportRole) {
+  syncGroundTrafficControls();
+  if (airportRole?.autoGround) {
+    const near = defaultStation();
+    if (near && (near.icao !== airport || !autoPicked)) {
+      selectStation(near);
+      return;
+    }
+    autoFollowed = false;
+    updateAircraft();
+    renderStations();
+    renderState();
+    map.redraw();
+    return;
+  }
   if (airportRole?.icao) {
     const station = stations().find(item => item.icao === airportRole.icao);
     if (!station) customAirport = airportRole.icao;

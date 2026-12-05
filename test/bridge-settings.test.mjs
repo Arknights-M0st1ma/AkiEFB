@@ -34,22 +34,29 @@ test('the bridge stores the account identifiers and refuses bad values', { timeo
     method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
   });
 
-  assert.deepEqual(await (await send(null, 'GET')).json(), { simbriefPilotId: '', hoppieAcarsId: '' });
+  assert.deepEqual(await (await send(null, 'GET')).json(), { simbriefPilotId: '', hoppieAcarsId: '', vatsimCid: '' });
 
   const rejected = await send({ simbriefPilotId: 'ana-178' });
   assert.equal(rejected.status, 400);
   assert.match((await rejected.json()).error, /SimBrief Pilot ID/u);
   assert.equal((await send({ hoppieAcarsId: 'bad code!' })).status, 400);
+  assert.equal((await send({ vatsimCid: 'abc123' })).status, 400);
 
-  const saved = await (await send({ simbriefPilotId: ' 123456 ', hoppieAcarsId: 'ana178' })).json();
-  assert.deepEqual(saved, { simbriefPilotId: '123456', hoppieAcarsId: 'ANA178' });
+  const saved = await (await send({ simbriefPilotId: ' 123456 ', hoppieAcarsId: 'ana178', vatsimCid: ' 1654321 ' })).json();
+  assert.deepEqual(saved, { simbriefPilotId: '123456', hoppieAcarsId: 'ANA178', vatsimCid: '1654321' });
   assert.deepEqual(await (await send(null, 'GET')).json(), saved);
 
   const onDisk = JSON.parse(await readFile(settingsFile, 'utf8'));
   assert.equal(onDisk.simbriefPilotId, '123456');
   assert.equal(onDisk.hoppieAcarsId, 'ANA178');
+  assert.equal(onDisk.vatsimCid, '1654321');
 
   // Clearing an identifier is allowed and leaves the other alone.
   const cleared = await (await send({ simbriefPilotId: '' })).json();
-  assert.deepEqual(cleared, { simbriefPilotId: '', hoppieAcarsId: 'ANA178' });
+  assert.deepEqual(cleared, { simbriefPilotId: '', hoppieAcarsId: 'ANA178', vatsimCid: '1654321' });
+
+  // Full-length Hoppie ACARS logon codes (> 12 chars) are stored without truncation.
+  const longCode = 'A1B2C3D4E5F6G7H8J9K0LMNOP';
+  const savedLong = await (await send({ simbriefPilotId: '654321', hoppieAcarsId: longCode })).json();
+  assert.deepEqual(savedLong, { simbriefPilotId: '654321', hoppieAcarsId: longCode, vatsimCid: '1654321' });
 });

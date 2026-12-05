@@ -8,7 +8,7 @@ const markup = readFileSync(new URL('../public/index.html', import.meta.url), 'u
 
 test('the priority ICAO codes resolve in both modes and CPA retains the stock palette', () => {
   for (const airline of ['JAL', 'ANA', 'SKY', 'CES', 'CCA', 'HKE', 'CSN', 'APJ',
-    'ADO', 'FIN', 'AFR', 'BAW', 'KLM', 'DLH', 'DAL']) {
+    'ADO', 'FIN', 'AFR', 'BAW', 'KLM', 'DLH', 'DAL', 'AFL']) {
     assert.deepEqual(resolveAirlineTheme(airline, 'system', false), { airline, tone: 'day' });
     assert.deepEqual(resolveAirlineTheme(airline, 'system', true), { airline, tone: 'night' });
   }
@@ -129,12 +129,12 @@ test('all airline Day and Night palette tokens meet WCAG AA (4.5:1) text contras
       day: body.match(/--brand-day:\s*(#[0-9a-fA-F]+)/u)?.[1],
       night: body.match(/--brand-night:\s*(#[0-9a-fA-F]+)/u)?.[1],
     }));
-  assert.equal(airlines.length, 15);
+  assert.equal(airlines.length, 16);
 
   for (const a of airlines) {
-    const dayRaised = a.code === 'JAL' ? hexToRgb('#f9efef') : a.code === 'ANA' ? hexToRgb('#ecf5fd') : mix('#ffffff', 93, a.base);
-    const dayText = a.code === 'JAL' ? '#272124' : a.code === 'ANA' ? '#162638' : '#202631';
-    const dayMuted = a.code === 'JAL' ? '#64575d' : a.code === 'ANA' ? '#465d76' : '#505d6f';
+    const dayRaised = a.code === 'JAL' ? hexToRgb('#f9efef') : a.code === 'ANA' ? hexToRgb('#ecf5fd') : a.code === 'AFL' ? hexToRgb('#e8eef7') : mix('#ffffff', 93, a.base);
+    const dayText = a.code === 'JAL' ? '#272124' : a.code === 'ANA' ? '#162638' : a.code === 'AFL' ? '#152236' : '#202631';
+    const dayMuted = a.code === 'JAL' ? '#64575d' : a.code === 'ANA' ? '#465d76' : a.code === 'AFL' ? '#475870' : '#505d6f';
     assert.ok(contrast(dayText, dayRaised) >= 4.5, `${a.code} Day text/raised contrast`);
     assert.ok(contrast(dayMuted, dayRaised) >= 4.5, `${a.code} Day muted/raised contrast`);
     assert.ok(contrast(a.day, dayRaised) >= 4.5, `${a.code} Day accent/raised contrast`);
@@ -143,9 +143,9 @@ test('all airline Day and Night palette tokens meet WCAG AA (4.5:1) text contras
     assert.ok(contrast('#875012', dayRaised) >= 4.5, `${a.code} Day warning/raised contrast`);
     assert.ok(contrast('#a82532', dayRaised) >= 4.5, `${a.code} Day danger/raised contrast`);
 
-    const nightRaised = a.code === 'JAL' ? hexToRgb('#34262b') : a.code === 'ANA' ? hexToRgb('#233651') : mix('#21212a', 66, a.base);
-    const nightText = a.code === 'JAL' ? '#fff3f5' : a.code === 'ANA' ? '#f0f6ff' : '#f4f5fa';
-    const nightMuted = a.code === 'JAL' ? '#cdbbc1' : a.code === 'ANA' ? '#b1c5dc' : '#bfc6d4';
+    const nightRaised = a.code === 'JAL' ? hexToRgb('#34262b') : a.code === 'ANA' ? hexToRgb('#233651') : a.code === 'AFL' ? hexToRgb('#21324c') : mix('#21212a', 66, a.base);
+    const nightText = a.code === 'JAL' ? '#fff3f5' : a.code === 'ANA' ? '#f0f6ff' : a.code === 'AFL' ? '#f0f5fc' : '#f4f5fa';
+    const nightMuted = a.code === 'JAL' ? '#cdbbc1' : a.code === 'ANA' ? '#b1c5dc' : a.code === 'AFL' ? '#b2c2d9' : '#bfc6d4';
     assert.ok(contrast(nightText, nightRaised) >= 4.5, `${a.code} Night text/raised contrast`);
     assert.ok(contrast(nightMuted, nightRaised) >= 4.5, `${a.code} Night muted/raised contrast`);
     assert.ok(contrast(a.night, nightRaised) >= 4.5, `${a.code} Night accent/raised contrast`);

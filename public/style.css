@@ -778,6 +778,17 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .gm-map-tools button{display:grid;place-items:center;width:40px;min-height:40px;padding:0;font-size:21px}
 .gm-map-tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .gm-empty{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:#b5b5b5;pointer-events:none}
+.gm-inspect{position:absolute;left:var(--gm-inset);bottom:calc(var(--gm-inset) + 64px);width:min(300px,calc(100% - 76px));background:var(--gm-panel);border:1px solid var(--gm-border);border-radius:8px;color:var(--text,#f0f5fb);overflow:hidden;box-shadow:0 8px 24px #08101c60;pointer-events:auto}
+.gm-inspect[hidden]{display:none}
+.gm-inspect-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--gm-border)}
+.gm-inspect-badge{flex:none;padding:2px 6px;border-radius:4px;font:700 11px 'EFB Mono',monospace;background:rgba(247,184,75,.18);color:#f7b84b;border:1px solid rgba(247,184,75,.45)}
+.gm-inspect-titles{min-width:0;flex:1;display:grid;gap:1px}
+.gm-inspect-titles strong{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gm-inspect-titles small{font-size:11.5px;color:var(--muted,#aeb8c4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gm-inspect-close{flex:none;width:28px;min-height:28px;padding:0;border:0;background:transparent;color:inherit;font-size:18px;line-height:1}
+.gm-inspect-rows{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;padding:8px 10px;font-size:12px}
+.gm-inspect-rows dt{color:var(--muted,#aeb8c4);font-weight:600}
+.gm-inspect-rows dd{margin:0;font-family:'EFB Mono',monospace;text-align:right;overflow-wrap:anywhere}
 .gm-footer{position:absolute;bottom:var(--gm-inset);left:var(--gm-inset);max-width:calc(100% - 70px);padding:8px 11px;pointer-events:none}
 .gm-footer h1{font-size:15px;line-height:1.3}
 .gm-credits{display:flex;flex-wrap:wrap;column-gap:10px}

@@ -194,3 +194,15 @@ test('bundled EDDM OpenStreetMap airport layout loads with terminals, aprons, ta
   assert.ok(eddm.layout.parkingstandlocation?.length > 0);
   assert.equal(eddm.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'EDDM');
 });
+
+test('bundled UUEE Sheremetyevo OpenStreetMap airport layout loads with terminals, aprons, taxiways and stands', async () => {
+  const uuee = await readProjectLayout('UUEE');
+  assert.equal(uuee?.source, 'osm');
+  assert.ok(uuee.osmTimestamp);
+  assert.ok(uuee.layout.apronelement?.length > 0);
+  assert.ok(uuee.layout.taxiwayguidanceline?.length > 0);
+  const terminals = uuee.layout.verticalpolygonalstructure?.filter(item => item.p?.plysttyp === 1).map(item => item.p?.ident) ?? [];
+  assert.ok(terminals.includes('Terminal B') && terminals.includes('Terminal C') && terminals.includes('Terminal D'));
+  assert.ok(uuee.layout.parkingstandlocation?.length >= 100);
+  assert.equal(uuee.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'UUEE');
+});

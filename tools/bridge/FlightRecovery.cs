@@ -263,7 +263,7 @@ namespace AkiEFB.Bridge
             }
 
             Text = "AkiEFB · Resume Flight";
-            StartPosition = FormStartPosition.CenterParent;
+            StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -385,6 +385,39 @@ namespace AkiEFB.Bridge
             AcceptButton = _restore;
             _startFresh.Click += delegate { SendAction("discard"); };
             _restore.Click += delegate { SendAction("restore"); };
+        }
+
+        internal static Point AnchorToOwner(Form owner, Size dialogSize)
+        {
+            Rectangle area;
+            int x, y;
+            if (owner != null && !owner.IsDisposed && owner.Visible && owner.WindowState != FormWindowState.Minimized)
+            {
+                Rectangle bounds = owner.Bounds;
+                area = Screen.FromRectangle(bounds).WorkingArea;
+                x = bounds.Left + (bounds.Width - dialogSize.Width) / 2;
+                y = bounds.Top + (bounds.Height - dialogSize.Height) / 2;
+            }
+            else
+            {
+                area = Screen.PrimaryScreen.WorkingArea;
+                x = area.Left + (area.Width - dialogSize.Width) / 2;
+                y = area.Top + (area.Height - dialogSize.Height) / 2;
+            }
+            const int margin = 12;
+            int minX = area.Left + margin;
+            int minY = area.Top + margin;
+            int maxX = Math.Max(minX, area.Right - dialogSize.Width - margin);
+            int maxY = Math.Max(minY, area.Bottom - dialogSize.Height - margin);
+            return new Point(
+                Math.Max(minX, Math.Min(maxX, x)),
+                Math.Max(minY, Math.Min(maxY, y)));
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Location = AnchorToOwner(Owner, Size);
         }
 
         Color PhaseAccent(string phase)

@@ -14,6 +14,7 @@
 [data-airline-theme="KLM"] { --brand-base: #177ca5; --brand-day: #086285; --brand-night: #6fd5ff; --brand-detail: #00a1de; }
 [data-airline-theme="DLH"] { --brand-base: #202e50; --brand-day: #23376b; --brand-night: #afc4fa; --brand-detail: #f5c441; }
 [data-airline-theme="DAL"] { --brand-base: #253855; --brand-day: #8f2540; --brand-night: #ff9ab0; --brand-detail: #be2447; }
+[data-airline-theme="AFL"] { --brand-base: #1c3866; --brand-day: #0f3a7d; --brand-night: #86baff; --brand-detail: #eb4d1e; }
 
 [data-airline-theme][data-theme-tone="day"] {
   --brand-accent: var(--brand-day);
@@ -83,6 +84,23 @@
   --brand-border: #384f6b;
   --brand-text: #f0f6ff;
   --brand-muted: #b1c5dc;
+}
+
+[data-airline-theme="AFL"][data-theme-tone="day"] {
+  --brand-canvas: #eef2f7;
+  --brand-raised: #e8eef7;
+  --brand-border: #cdd8e7;
+  --brand-text: #152236;
+  --brand-muted: #475870;
+}
+
+[data-airline-theme="AFL"][data-theme-tone="night"] {
+  --brand-canvas: #0f1724;
+  --brand-surface: #182438;
+  --brand-raised: #21324c;
+  --brand-border: #364b68;
+  --brand-text: #f0f5fc;
+  --brand-muted: #b2c2d9;
 }
 
 /* The palette tokens live on the root so every page inherits them, not only DASH. */

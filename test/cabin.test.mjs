@@ -621,3 +621,46 @@ test('doors_closed is manual across all nine cabin packs and still plays on manu
   assert.deepEqual(played, ['cabin_check', 'captain_welcome', 'doors_closed']);
 });
 
+test('Cabin state tracks previous announcement and previews up-next cue with trigger condition', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-preview-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, 'jal-domestic', 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const id of ['boarding_started', 'cabin_check', 'pushback_started', 'safety_demo', 'after_takeoff']) {
+    await writeFile(join(audio, id + '.mp3'), '');
+  }
+  const pending = [];
+  const cabin = new Cabin({
+    root,
+    play: file => new Promise(resolve => { pending.push({ name: basename(file, '.mp3'), resolve }); }),
+  });
+  const now = Date.now();
+  const snap = (sec, events = {}) => ({
+    simulator: 'xplane', connection: 'connected', live: { flightKey: 'jal-prev-next', events },
+    latest: sample(sec, { receivedAtMs: now + sec * 1000 }),
+  });
+
+  cabin.update(snap(0));
+  assert.equal(cabin.state().previous, null);
+  assert.equal(cabin.state().next.id, 'boarding_started');
+  assert.match(cabin.state().next.trigger, /gate/i);
+
+  // Manual queue overrides up-next preview while another announcement is on air.
+  cabin.command({ action: 'play', id: 'boarding_started' });
+  cabin.command({ action: 'play', id: 'cabin_check' });
+  assert.equal(cabin.state().current, 'boarding_started');
+  assert.deepEqual(cabin.state().next, { id: 'cabin_check', trigger: 'Queued · plays next', queued: true });
+
+  pending.shift().resolve();
+  await settle();
+  assert.equal(cabin.state().previous, 'boarding_started');
+  assert.equal(cabin.state().current, 'cabin_check');
+
+  pending.shift().resolve();
+  await settle();
+  assert.equal(cabin.state().previous, 'cabin_check');
+  assert.equal(cabin.state().current, null);
+  assert.equal(cabin.state().next.id, 'pushback_started');
+  assert.match(cabin.state().next.trigger, /pushback|OUT/i);
+});
+

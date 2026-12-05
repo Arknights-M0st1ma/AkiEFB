@@ -7,7 +7,12 @@ const beforeSeconds = 15;
 const afterSeconds = 5;
 const airborneSeconds = 3;
 const impactSeconds = .8;
-const plannedTimes = { out: 'offBlockUnix', off: 'takeoffUnix', on: 'landingUnix', in: 'onBlockUnix' };
+const plannedTimes = {
+  out: ['estimatedOffBlockUnix', 'offBlockUnix'],
+  off: ['estimatedTakeoffUnix', 'takeoffUnix'],
+  on: ['estimatedLandingUnix', 'landingUnix'],
+  in: ['estimatedOnBlockUnix', 'onBlockUnix'],
+};
 const position = sample => [sample.latitude, sample.longitude].every(finite);
 
 function touchdownTime(air, ground, next) {
@@ -69,22 +74,26 @@ export function matchTouchdownRunway(contact, { airport, runways }) {
     const length = Math.hypot(ox - x, oy - y);
     if (!end.ident || !length) return null;
     const east = (ox - x) / length, south = (oy - y) / length;
+    const displacedM = finite(end.displacedM) && end.displacedM > 0 ? end.displacedM : 0;
+    const thrX = x + east * displacedM * frame.unitsPerMeter;
+    const thrY = y + south * displacedM * frame.unitsPerMeter;
     const alongM = ((px - x) * east + (py - y) * south) / frame.unitsPerMeter;
-    const offsetM = ((py - y) * east - (px - x) * south) / frame.unitsPerMeter;
+    const thresholdM = ((px - thrX) * east + (py - thrY) * south) / frame.unitsPerMeter;
+    const offsetM = ((py - thrY) * east - (px - thrX) * south) / frame.unitsPerMeter;
     const heading = Math.atan2(east, -south) * 180 / Math.PI;
     const angle = Math.abs((contact.trackDeg - heading + 540) % 360 - 180);
     if (angle > 30 || alongM < -5 || alongM > length / frame.unitsPerMeter + 5 || Math.abs(offsetM) > runway.widthM / 2 + 5) return null;
-    return { icao: airport.icao, runway: end.ident, thresholdM: alongM - (end.displacedM ?? 0), offsetM,
-      headingDeg: heading, widthM: runway.widthM, lengthM: length / frame.unitsPerMeter - (end.displacedM ?? 0), angle };
+    return { icao: airport.icao, runway: end.ident, thresholdM, displacedM, offsetM,
+      headingDeg: heading, widthM: runway.widthM, lengthM: length / frame.unitsPerMeter - displacedM, angle };
   })).filter(Boolean).sort((a, b) => a.angle - b.angle || Math.abs(a.offsetM) - Math.abs(b.offsetM));
   const match = candidates[0];
   if (!match) return null;
-  const { icao, runway, thresholdM, offsetM, headingDeg, widthM, lengthM } = match;
+  const { icao, runway, thresholdM, displacedM, offsetM, headingDeg, widthM, lengthM } = match;
   const speed = contact.windSpeedMps / (1852 / 3600);
   const relative = (contact.windFromDeg - headingDeg) * Math.PI / 180;
   const wind = finite(speed) && speed >= 0 && finite(contact.windFromDeg)
     ? { headwindKt: speed * Math.cos(relative), crosswindKt: speed * Math.sin(relative) } : null;
-  return { icao, runway, thresholdM, offsetM, widthM, lengthM, wind };
+  return { icao, runway, thresholdM, displacedM, offsetM, widthM, lengthM, wind };
 }
 
 function engineOff(sample, sawTurbineSpeed) {
@@ -249,6 +258,18 @@ export class OpsRecorder {
       : finite(value) && planned.weightUnit === 'kg' ? value : null;
     const usedKg = (start, end) => finite(actualFuel[start]) && finite(actualFuel[end]) && actualFuel[start] >= actualFuel[end]
       ? actualFuel[start] - actualFuel[end] : null;
+    const resolvedPlanned = Object.fromEntries(Object.entries(plannedTimes).map(([key, [est, sched]]) => [
+      key,
+      finite(times?.[est]) ? times[est] : (finite(times?.[sched]) ? times[sched] : null),
+    ]));
+    const plannedAirborneSec = finite(times?.enrouteSeconds)
+      ? times.enrouteSeconds
+      : (finite(resolvedPlanned.off) && finite(resolvedPlanned.on) && resolvedPlanned.on >= resolvedPlanned.off
+        ? resolvedPlanned.on - resolvedPlanned.off : null);
+    const plannedBlockSec = finite(times?.estimatedBlockSeconds)
+      ? times.estimatedBlockSeconds
+      : (finite(resolvedPlanned.out) && finite(resolvedPlanned.in) && resolvedPlanned.in >= resolvedPlanned.out
+        ? resolvedPlanned.in - resolvedPlanned.out : null);
     this.report = {
       id: this.id, version: 1, simulator: this.simulator, completedUnix: (sample.receivedAtMs ?? Date.now()) / 1000,
       flight: {
@@ -256,7 +277,8 @@ export class OpsRecorder {
         origin: flight.origin, destination: flight.destination, originName: flight.originName, destinationName: flight.destinationName,
         aircraft: flight.aircraft, aircraftName: flight.aircraftName, registration: flight.registration,
       },
-      planned: Object.fromEntries(Object.entries(plannedTimes).map(([key, name]) => [key, times[name] ?? null])),
+      planned: resolvedPlanned,
+      plannedDurations: { airborneSec: plannedAirborneSec, blockSec: plannedBlockSec },
       actual: Object.fromEntries(Object.keys(plannedTimes).map(key => [key, live?.events[key]?.unix ?? null])),
       clockSource: live?.timeSource ?? 'simulator',
       fuel: {

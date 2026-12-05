@@ -32,6 +32,7 @@
   --chart-sua-p:#b52333;
   --chart-sua-r:#b83d2e;
   --chart-sua-d:#b5651d;
+  --chart-traffic:#c26d00;
   --basemap-land:#f3efe4;
   --basemap-shore:#98aeb8;
   --basemap-lake:var(--chart-water);
@@ -84,6 +85,7 @@
   --chart-sua-p:#ff7d88;
   --chart-sua-r:#ff927a;
   --chart-sua-d:#f5b76b;
+  --chart-traffic:#f7b84b;
   --basemap-land:#212a33;
   --basemap-shore:#485c6b;
   --chart-panel:#152335;
@@ -102,7 +104,6 @@
 .chart-toolbar,.chart-route-toggle,.chart-tools,.chart-inspect,.chart-credit,.chart-empty {z-index:1}
 .chart-toolbar {display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px;place-self:start;margin:10px;max-width:calc(100% - 110px)}
 .chart-view :is(.chart-toolbar,.chart-tools) button,
-.chart-view .chart-preset-select,
 .chart-view .chart-route-toggle,.chart-north,.chart-scale {
   min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
   border:1px solid var(--chart-border);border-radius:5px;padding:0 10px;
@@ -121,8 +122,6 @@
   border-radius:999px;background:#2e5f91;color:#eef6ff;
   font-family:var(--chart-font-num);font-size:11px;font-weight:600;line-height:1;
 }
-.chart-view .chart-preset-select {cursor:pointer;color-scheme:dark;padding-right:8px}
-.chart-view .chart-preset-select:hover {background:var(--chart-control);border-color:#87a8ce}
 .chart-preset-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:8px}
 .chart-view .chart-layer-list .chart-preset-grid button {
   margin:0;min-height:32px;padding:0 8px;border-radius:4px;font-size:12.5px;font-weight:600;justify-content:center;
@@ -178,6 +177,21 @@
   margin-left:auto;padding:2px 6px;border-radius:4px;background:#12202d;color:#cdebe4;
   font-family:var(--chart-font-num);font-size:10.5px;font-weight:600;line-height:1.1;
 }
+.chart-layer-actions {padding:7px 8px 8px}
+.chart-view .chart-layer-list .chart-clear-track-btn {
+  width:100%;min-height:33px;margin:0;padding:0 10px;border-radius:5px;
+  font-size:12.5px;font-weight:600;justify-content:center;
+  background:#1f2a38;border-color:#3a4a5e;color:#d6e1ee;
+}
+.chart-view .chart-layer-list .chart-clear-track-btn:hover:not(:disabled) {
+  background:#342630;border-color:#b8626e;color:#ffd8dc;
+}
+.chart-view .chart-layer-list .chart-clear-track-btn[data-confirm="true"] {
+  background:#7c2432;border-color:#f07d8b;color:#ffffff;
+}
+.chart-view .chart-layer-list .chart-clear-track-btn:disabled {
+  opacity:.42;cursor:not-allowed;
+}
 .chart-key {width:11px;height:11px;border:1px solid var(--key)}
 .chart-key.high,.chart-key.low {height:0;border-width:1px 0 0;--key:#9ab6d8}
 .chart-key.high {border-style:dashed}
@@ -195,6 +209,8 @@
 .chart-key.tma {--key:#e0a6dc}
 .chart-key.ctr {--key:#e4c783}
 .chart-key.sua {--key:#ff8882;border-style:dashed;background:#ff888228}
+.chart-key.traffic {background:#f7b84b;border-color:#f7b84b;clip-path:polygon(50% 0,100% 85%,50% 65%,0 85%)}
+.chart-key.traffic-detail {--key:#f7b84b;border-style:solid;background:#f7b84b30;border-radius:2px}
 .chart-view .chart-route-toggle {position:absolute;top:10px;right:10px;z-index:3}
 .chart-route {
   grid-area:1/2;width:var(--chart-route-width);z-index:2;
@@ -306,6 +322,7 @@
 .chart-inspect-badge[data-tone="airway"] {background:color-mix(in srgb,var(--chart-high) 16%,transparent);color:var(--chart-high);border-color:color-mix(in srgb,var(--chart-high) 45%,transparent)}
 .chart-inspect-badge[data-tone="holding"] {background:color-mix(in srgb,var(--chart-holding) 16%,transparent);color:var(--chart-holding);border-color:color-mix(in srgb,var(--chart-holding) 45%,transparent)}
 .chart-inspect-badge[data-tone="ils"] {background:color-mix(in srgb,var(--chart-ils) 16%,transparent);color:var(--chart-ils);border-color:color-mix(in srgb,var(--chart-ils) 45%,transparent)}
+.chart-inspect-badge[data-tone="traffic"] {background:color-mix(in srgb,var(--chart-traffic) 16%,transparent);color:var(--chart-traffic);border-color:color-mix(in srgb,var(--chart-traffic) 45%,transparent)}
 .chart-inspect-titles {min-width:0;flex:1;display:grid;gap:1px}
 .chart-inspect-titles strong {font-size:14.5px;font-weight:700;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chart-inspect-titles small {font-size:11.5px;color:inherit;opacity:.76;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

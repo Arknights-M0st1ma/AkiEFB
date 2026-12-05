@@ -1,6 +1,6 @@
 export const themedAirlines = Object.freeze([
   'CPA', 'JAL', 'ANA', 'SKY', 'CES', 'CCA', 'HKE', 'CSN',
-  'APJ', 'ADO', 'FIN', 'AFR', 'BAW', 'KLM', 'DLH', 'DAL',
+  'APJ', 'ADO', 'FIN', 'AFR', 'BAW', 'KLM', 'DLH', 'DAL', 'AFL',
 ]);
 
 export function resolveAirlineTheme(icao, preference, prefersDark) {

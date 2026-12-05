@@ -585,6 +585,60 @@ export function pointInPolygon(px, py, ring) {
   return inside;
 }
 
+/**
+ * Sample an RF (Radius-to-Fix) or AF (DME Arc-to-Fix) circular procedure leg into smooth
+ * [lon, lat] polyline points around arc.center in the published turn direction ('L' CCW / 'R' CW).
+ */
+export function sampleArcLeg(startLonLat, endLonLat, arc) {
+  if (!startLonLat || !endLonLat || !arc?.center) return [startLonLat, endLonLat].filter(Boolean);
+  const [cLon, cLat] = arc.center;
+  if (!Number.isFinite(cLon) || !Number.isFinite(cLat)) return [startLonLat, endLonLat];
+  const cosLat = Math.max(0.05, Math.cos(cLat * Math.PI / 180));
+  const wrapDeltaLon = (lon, ref) => {
+    let d = lon - ref;
+    while (d > 180) d -= 360;
+    while (d < -180) d += 360;
+    return d;
+  };
+  const dx1 = wrapDeltaLon(startLonLat[0], cLon) * cosLat;
+  const dy1 = startLonLat[1] - cLat;
+  const dx2 = wrapDeltaLon(endLonLat[0], cLon) * cosLat;
+  const dy2 = endLonLat[1] - cLat;
+  const r1 = Math.hypot(dx1, dy1);
+  const r2 = Math.hypot(dx2, dy2);
+  if (r1 < 1e-5 || r2 < 1e-5) return [startLonLat, endLonLat];
+  const ratio = Math.max(r1, r2) / Math.min(r1, r2);
+  if (ratio > 1.35) return [startLonLat, endLonLat];
+
+  const TWO_PI = Math.PI * 2;
+  const a1 = Math.atan2(dy1, dx1);
+  const a2 = Math.atan2(dy2, dx2);
+  let delta;
+  if (arc.turn === 'L') {
+    delta = ((a2 - a1) % TWO_PI + TWO_PI) % TWO_PI;
+  } else if (arc.turn === 'R') {
+    delta = -(((a1 - a2) % TWO_PI + TWO_PI) % TWO_PI);
+  } else {
+    delta = ((a2 - a1 + Math.PI * 3) % TWO_PI) - Math.PI;
+  }
+  if (Math.abs(delta) < 1e-4 || Math.abs(delta) > TWO_PI - 0.05) return [startLonLat, endLonLat];
+
+  const steps = Math.max(8, Math.min(48, Math.ceil(Math.abs(delta) / (Math.PI / 45))));
+  const points = [startLonLat];
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const angle = a1 + delta * t;
+    const radius = r1 + (r2 - r1) * t;
+    let lon = cLon + (Math.cos(angle) * radius) / cosLat;
+    if (lon > 180) lon -= 360;
+    else if (lon < -180) lon += 360;
+    const lat = cLat + Math.sin(angle) * radius;
+    points.push([lon, lat]);
+  }
+  points.push(endLonLat);
+  return points;
+}
+
 // -------------------------------------------------- Airport Runway Compatibility & Enroute Density Filter
 
 const SUPER_AIRCRAFT = new Set(['A388', 'A380', '388', 'B748', '748', 'B74F', 'A225']);

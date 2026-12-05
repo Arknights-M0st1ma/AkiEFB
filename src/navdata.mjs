@@ -585,6 +585,7 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
 }
 
 const STRAIGHT_LEGS = new Set(['TF', 'DF', 'CF']);
+const CURVED_LEGS = new Set(['RF', 'AF']);
 const RUNWAY_CLIMB = new Set(['VA', 'CA']);
 const chartPoint = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) &&
   Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null;
@@ -633,31 +634,98 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
     const appLegCols = tableColumns(db, 'approach_leg');
     const transLegCols = tableColumns(db, 'transition_leg');
     const baseLegFields = 'type, fix_ident, fix_lonx, fix_laty, alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit';
+    const optionalLegCols = cols => [
+      'is_flyover', 'course', 'turn_direction', 'distance', 'rho',
+      'recommended_fix_type', 'recommended_fix_ident', 'recommended_fix_region',
+      'recommended_fix_lonx', 'recommended_fix_laty',
+    ].filter(col => cols.has(col)).map(col => `, ${col}`).join('');
     const mainLegs = db.prepare(`
-      SELECT ${baseLegFields}${appLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM approach_leg
+      SELECT ${baseLegFields}${optionalLegCols(appLegCols)} FROM approach_leg
       WHERE approach_id = ? AND COALESCE(is_missed, 0) = 0 ORDER BY approach_leg_id
     `);
     const missedLegsQuery = db.prepare(`
-      SELECT ${baseLegFields}${appLegCols.has('is_flyover') ? ', is_flyover' : ''}${appLegCols.has('course') ? ', course' : ''}${appLegCols.has('turn_direction') ? ', turn_direction' : ''} FROM approach_leg
+      SELECT ${baseLegFields}${optionalLegCols(appLegCols)} FROM approach_leg
       WHERE approach_id = ? AND COALESCE(is_missed, 0) = 1 ORDER BY approach_leg_id
     `);
     const transLegs = db.prepare(`
-      SELECT ${baseLegFields}${transLegCols.has('is_flyover') ? ', is_flyover' : ''} FROM transition_leg
+      SELECT ${baseLegFields}${optionalLegCols(transLegCols)} FROM transition_leg
       WHERE transition_id = ? ORDER BY transition_leg_id
     `);
     const findTransition = db.prepare(`
       SELECT transition_id FROM transition WHERE approach_id = ? AND UPPER(fix_ident) = ?
       ORDER BY transition_id LIMIT 1
     `);
+    const waypointCols = tableColumns(db, 'waypoint');
+    const vorCols = tableColumns(db, 'vor');
+    const ndbCols = tableColumns(db, 'ndb');
+    const findWaypointByIdent = waypointCols.has('lonx')
+      ? db.prepare(`SELECT ${waypointCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM waypoint WHERE ident = ?`) : null;
+    const findVorByIdent = vorCols.has('lonx')
+      ? db.prepare(`SELECT ${vorCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM vor WHERE ident = ?`) : null;
+    const findNdbByIdent = ndbCols.has('lonx')
+      ? db.prepare(`SELECT ${ndbCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM ndb WHERE ident = ?`) : null;
+
+    function resolveArc(row, fixAt) {
+      if (!CURVED_LEGS.has(row.type) || !fixAt) return null;
+      let center = chartPoint(row.recommended_fix_lonx, row.recommended_fix_laty);
+      if (!center && row.recommended_fix_ident) {
+        const recType = String(row.recommended_fix_type || '').toUpperCase();
+        const queries = recType === 'V' ? [findVorByIdent, findWaypointByIdent]
+          : recType === 'N' ? [findNdbByIdent, findWaypointByIdent]
+          : [findWaypointByIdent, findVorByIdent, findNdbByIdent];
+        const [refLon, refLat] = fixAt;
+        const cosLat = Math.cos(refLat * Math.PI / 180) || 1;
+        const targetRegion = String(row.recommended_fix_region || '').toUpperCase();
+        let best = null, bestScore = Infinity;
+        for (const query of queries) {
+          if (!query) continue;
+          for (const candidate of query.all(row.recommended_fix_ident)) {
+            const pt = chartPoint(candidate.lonx, candidate.laty);
+            if (!pt) continue;
+            let dLon = pt[0] - refLon;
+            if (dLon > 180) dLon -= 360;
+            else if (dLon < -180) dLon += 360;
+            const dLat = pt[1] - refLat;
+            const degDist = Math.hypot(dLon * cosLat, dLat);
+            // Terminal RF/AF center must be within ~2 degrees (~120 NM) of the leg's end fix.
+            if (degDist > 2.0) continue;
+            const regionBonus = targetRegion && String(candidate.region || '').toUpperCase() === targetRegion ? 0 : 0.25;
+            const score = degDist + regionBonus;
+            if (score < bestScore) { bestScore = score; best = pt; }
+          }
+          if (best) break;
+        }
+        center = best;
+      }
+      if (!center) return null;
+      const rawTurn = String(row.turn_direction || '').trim().toUpperCase();
+      const turn = rawTurn === 'L' || rawTurn === 'R' ? rawTurn : null;
+      const radiusNm = Number.isFinite(row.rho) && row.rho > 0 ? Number(row.rho) : null;
+      return {
+        type: row.type,
+        center,
+        turn,
+        ...(radiusNm != null ? { radiusNm } : {}),
+      };
+    }
+
     function pathFor(kind, label, legs) {
       return {
         kind, label,
-        legs: legs.map(row => ({
-          ident: row.fix_ident, at: chartPoint(row.fix_lonx, row.fix_laty), connect: STRAIGHT_LEGS.has(row.type),
-          flyover: Boolean(row.is_flyover),
-          altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
-          speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
-        })),
+        legs: legs.map(row => {
+          const at = chartPoint(row.fix_lonx, row.fix_laty);
+          const arc = resolveArc(row, at);
+          return {
+            type: row.type,
+            ident: row.fix_ident,
+            at,
+            connect: STRAIGHT_LEGS.has(row.type) || CURVED_LEGS.has(row.type),
+            ...(arc ? { arc } : {}),
+            flyover: Boolean(row.is_flyover),
+            altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
+            speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
+          };
+        }),
       };
     }
 
@@ -750,17 +818,22 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
         }
         addPath(pathFor('approach', approach, mainLegs.all(selection.approach_id)));
         const rawMissed = missedLegsQuery.all(selection.approach_id);
-        const missed = rawMissed.map(row => ({
-          type: row.type,
-          ident: row.fix_ident,
-          at: chartPoint(row.fix_lonx, row.fix_laty),
-          connect: true,
-          flyover: Boolean(row.is_flyover),
-          course: Number.isFinite(row.course) ? Math.round(row.course) : null,
-          turn: row.turn_direction || null,
-          altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
-          speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
-        }));
+        const missed = rawMissed.map(row => {
+          const at = chartPoint(row.fix_lonx, row.fix_laty);
+          const arc = resolveArc(row, at);
+          return {
+            type: row.type,
+            ident: row.fix_ident,
+            at,
+            connect: true,
+            ...(arc ? { arc } : {}),
+            flyover: Boolean(row.is_flyover),
+            course: Number.isFinite(row.course) ? Math.round(row.course) : null,
+            turn: row.turn_direction || null,
+            altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
+            speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
+          };
+        });
         if (missed.some(leg => leg.at)) result.missed = missed;
       } else result.unresolved.push(approach);
     }

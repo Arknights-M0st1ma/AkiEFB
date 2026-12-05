@@ -25,6 +25,7 @@ import {
   pointInPolygon,
   pointToSegmentDist,
   rangeRingRadii,
+  sampleArcLeg,
   suaCategory,
 } from '../public/chart-symbology.js';
 
@@ -247,4 +248,24 @@ test('aircraftRunwayProfile and airportVisibleForFilter filter short/narrow runw
   const mid = { rwyLenFt: 7500, rwyWidFt: 150, ils: true, hard: true };
   assert.equal(airportVisibleForFilter('MID1', mid, { zoom: 4.5, preset: 'high', filterEnabled: false, profile: null }), false);
   assert.equal(airportVisibleForFilter('RJTT', rjtt, { zoom: 4.5, preset: 'high', filterEnabled: false, profile: null }), true);
+});
+
+test('sampleArcLeg generates smooth constant-radius curves in L/R turn directions and guards bad centers', () => {
+  // Center at (0, 0), radius 0.1 deg. Start East (0.1, 0), End North (0, 0.1).
+  const left = sampleArcLeg([0.1, 0], [0, 0.1], { center: [0, 0], turn: 'L', type: 'RF' });
+  assert.ok(left.length >= 10, 'left 90-deg RF arc should have smooth intermediate samples');
+  assert.deepEqual(left[0], [0.1, 0]);
+  assert.deepEqual(left.at(-1), [0, 0.1]);
+  const midL = left[Math.floor(left.length / 2)];
+  assert.ok(midL[0] > 0.05 && midL[1] > 0.05, 'left turn from East to North passes through NE quadrant');
+
+  // Same endpoints with Right turn sweeps 270 deg clockwise through SE -> S -> W -> NW -> N.
+  const right = sampleArcLeg([0.1, 0], [0, 0.1], { center: [0, 0], turn: 'R', type: 'RF' });
+  assert.ok(right.length > left.length, '270-deg right arc should have more points than 90-deg left arc');
+  const midR = right[Math.floor(right.length / 2)];
+  assert.ok(midR[0] < -0.05 && midR[1] < -0.05, 'right turn from East to North passes through SW quadrant');
+
+  // Bad / wildly mismatched center falls back cleanly to straight line.
+  const bad = sampleArcLeg([0.1, 0], [0, 0.1], { center: [5, 5], turn: 'L', type: 'RF' });
+  assert.deepEqual(bad, [[0.1, 0], [0, 0.1]]);
 });

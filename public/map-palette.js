@@ -20,9 +20,11 @@ export const DARK = {
   labelDeicing: 'rgba(120,180,250,.85)', labelHotspot: '#ff7a7a',
   labelStand: '#a9c28e', labelStandFill: '#253229', labelStandEdge: '#506653',
   labelSelected: '#ffd47e', labelSelectedFill: '#312919', labelSelectedEdge: '#c59b54',
-  labelAircraft: '#7fb0ff', halo: '#162027',
+  labelAircraft: '#8fd2ff', halo: '#162027',
   selectedHalo: 'rgba(255,212,126,.24)', touchdownFill: '#18232b',
-  aircraftBody: '#3d86ff', aircraftOutline: '#08142c',
+  aircraftBody: '#29b6ff', aircraftOutline: '#061529', aircraftCasing: '#ffffff', aircraftHalo: 'rgba(41,182,255,.26)',
+  trafficBody: '#f7b84b', trafficOutline: 'rgba(12,18,26,.55)',
+  labelTraffic: '#ffd88a', labelTrafficFill: 'rgba(34,26,14,.92)', labelTrafficEdge: '#b8832c',
 };
 
 // Daylight palette for airport charts: pale ground, mid-grey pavement, white paint.
@@ -45,9 +47,11 @@ export const LIGHT = {
   labelDeicing: 'rgba(24,84,196,.9)', labelHotspot: '#b02525',
   labelStand: '#3f6b32', labelStandFill: '#ffffff', labelStandEdge: '#8aab77',
   labelSelected: '#b4690a', labelSelectedFill: '#fff4d6', labelSelectedEdge: '#c49a37',
-  labelAircraft: '#1f5fb8', halo: '#ffffff',
+  labelAircraft: '#0b4ea8', halo: '#ffffff',
   selectedHalo: 'rgba(180,105,10,.24)', touchdownFill: '#ffffff',
-  aircraftBody: '#3d86ff', aircraftOutline: '#0b1c34',
+  aircraftBody: '#0068e6', aircraftOutline: '#061a38', aircraftCasing: '#ffffff', aircraftHalo: 'rgba(0,104,230,.20)',
+  trafficBody: '#d97706', trafficOutline: 'rgba(20,14,4,.48)',
+  labelTraffic: '#7c3f00', labelTrafficFill: 'rgba(255,250,240,.94)', labelTrafficEdge: '#d98a2b',
 };
 
 export const PALETTES = { dark: DARK, light: LIGHT };

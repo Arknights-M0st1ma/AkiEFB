@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { OpsRecorder, matchTouchdownRunway } from '../src/ops.mjs';
+import { readGroundNavdata } from '../src/navdata.mjs';
+import { icaoRunwayMarkings } from '../public/ops-charts.js';
+import { parseSimBrief } from '../src/simbrief.mjs';
 import { createFrame } from '../public/ground-model.js';
 
 const plan = {
@@ -124,4 +131,108 @@ test('runway measurements use the landing direction and displaced threshold', ()
   assert.ok(Math.abs(reverse.thresholdM - 2370) < .1);
   assert.ok(Math.abs(reverse.offsetM + 8) < .1);
   assert.equal(matchTouchdownRunway({ latitude, longitude, trackDeg: 180 }, { airport, runways }), null);
+});
+
+test('Conclusion PLAN times strictly prefer SimBrief ESTIMATED times and fall back to SKED when missing', () => {
+  const parsed = parseSimBrief({
+    general: { flight_number: '1700', icao_airline: 'AFL' },
+    origin: { icao_code: 'UUEE' },
+    destination: { icao_code: 'VHHH' },
+    aircraft: { icaocode: 'B77W' },
+    times: {
+      sched_out: '1000', sched_off: '1900', sched_on: '39000', sched_in: '39900',
+      est_out: '1000', est_off: '1900', est_on: '46240', est_in: '47140',
+      est_time_enroute: '44340', est_block: '46140',
+    },
+  });
+  assert.equal(parsed.planned.times.estimatedTakeoffUnix, 1900);
+  assert.equal(parsed.planned.times.estimatedBlockSeconds, 46140);
+
+  const ops = new OpsRecorder({ id: 'longhaul-est', plan: parsed, simulator: 'xplane' });
+  for (let time = 0; time < 5; time++) ops.update(sample(time, { aglM: 3 - time * 0.5, onGround: false }), live);
+  // Touchdown occurs only on onGround: false -> true, not during low-AGL float above.
+  assert.equal(ops.landing, null);
+  ops.update(sample(5, { aglM: 0, onGround: true }), live);
+  assert.equal(ops.landing.contacts.length, 1);
+  const report = park(ops, 6, { engineRunning: [0, 0] });
+  assert.deepEqual(report.planned, { out: 1000, off: 1900, on: 46240, in: 47140 });
+  assert.deepEqual(report.plannedDurations, { airborneSec: 44340, blockSec: 46140 });
+});
+
+test('icaoRunwayMarkings follows ICAO Annex 14 aiming point placement by runway LDA', () => {
+  // VHHH 07L (LDA 3,626 m >= 2,400 m): 400 m aiming point, no overlapping 450 m bar.
+  const longRwy = icaoRunwayMarkings(3626);
+  assert.equal(longRwy.aimingM, 400);
+  assert.deepEqual(longRwy.tdz, [150, 300, 600, 750, 900]);
+
+  // Medium runway (1,800 m): 300 m aiming point.
+  const medRwy = icaoRunwayMarkings(1800);
+  assert.equal(medRwy.aimingM, 300);
+  assert.ok(!medRwy.tdz.includes(300));
+  assert.ok(medRwy.tdz.includes(150) && medRwy.tdz.includes(450));
+
+  // Short runways.
+  assert.equal(icaoRunwayMarkings(1000).aimingM, 250);
+  assert.equal(icaoRunwayMarkings(700).aimingM, 150);
+});
+
+test('navdata offset_threshold advances physical runway end along runway heading without double-counting', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-ops-disp-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const dbPath = join(folder, 'navdata.sqlite');
+  const db = new DatabaseSync(dbPath);
+  // Build a realistic VHHH 07L/25R runway: 12,467 ft (3,800 m) long, 571 ft (174 m) displaced threshold at both ends.
+  const originLat = 22.3210754, originLon = 113.8806915;
+  const frame = createFrame(originLat, originLon);
+  const hdgRad = 70.6 * Math.PI / 180;
+  const east = Math.sin(hdgRad), south = -Math.cos(hdgRad);
+  const atAlong = (m, rightM = 0) => frame.toGeo(
+    (east * m - south * rightM) * frame.unitsPerMeter,
+    (south * m + east * rightM) * frame.unitsPerMeter,
+  );
+  const farEnd = atAlong(3800, 0);
+  db.exec(`
+    CREATE TABLE metadata (airac_cycle, data_source);
+    INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+    CREATE TABLE airport (airport_id, ident, icao, name, altitude, transition_altitude, transition_level, mag_var, lonx, laty);
+    INSERT INTO airport VALUES (1, 'VHHH', 'VHHH', 'Hong Kong Intl', 28, 9000, 110, -3, ${originLon}, ${originLat});
+    CREATE TABLE runway_end (runway_end_id, name, offset_threshold);
+    INSERT INTO runway_end VALUES (1, '07L', 571), (2, '25R', 571);
+    CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, length, width, primary_lonx, primary_laty, secondary_lonx, secondary_laty);
+    INSERT INTO runway VALUES (1, 1, 2, 12467, 197, ${originLon}, ${originLat}, ${farEnd.lon}, ${farEnd.lat});
+    CREATE TABLE parking (airport_id, name, number, suffix, heading, lonx, laty);
+  `);
+  db.close();
+
+  const ground = readGroundNavdata('VHHH', dbPath);
+  assert.equal(ground.runways[0].ends[0].displacedM, 174);
+  assert.equal(ground.runways[0].ends[1].displacedM, 174);
+
+  // 1. Touchdown at physical pavement start (0 m) -> 174 m BEFORE displaced landing threshold.
+  const atPhysicalStart = matchTouchdownRunway({ latitude: originLat, longitude: originLon, trackDeg: 71 }, ground);
+  assert.equal(atPhysicalStart.runway, '07L');
+  assert.equal(atPhysicalStart.displacedM, 174);
+  assert.ok(Math.abs(atPhysicalStart.thresholdM - (-174)) < 0.5, `expected -174 m, got ${atPhysicalStart.thresholdM}`);
+
+  // 2. Touchdown exactly at the displaced landing threshold (174 m along physical pavement) -> 0 m past threshold.
+  const atThreshold = atAlong(174, 0);
+  const onThr = matchTouchdownRunway({ latitude: atThreshold.lat, longitude: atThreshold.lon, trackDeg: 71 }, ground);
+  assert.ok(Math.abs(onThr.thresholdM) < 0.5, `expected 0 m, got ${onThr.thresholdM}`);
+  assert.ok(Math.abs(onThr.lengthM - 3626) < 1.5, `expected LDA ~3626 m, got ${onThr.lengthM}`);
+
+  // 3. Touchdown at the 400 m aiming point (574 m from physical pavement start, 2 m right of centerline) -> 400 m past threshold.
+  const atAim = atAlong(174 + 400, 2);
+  const onAim = matchTouchdownRunway({ latitude: atAim.lat, longitude: atAim.lon, trackDeg: 71 }, ground);
+  assert.equal(onAim.runway, '07L');
+  assert.ok(Math.abs(onAim.thresholdM - 400) < 0.5, `expected 400 m past threshold, got ${onAim.thresholdM}`);
+  assert.ok(Math.abs(onAim.offsetM - 2) < 0.5, `expected +2 m right, got ${onAim.offsetM}`);
+
+  // 4. Opposite end (25R, heading ~250.6 deg) advances along 25R's direction by 174 m:
+  //    A point 574 m inward from 25R physical end (3800 - 574 = 3226 m from 07L) is 400 m past 25R displaced threshold.
+  const at25RAim = atAlong(3800 - (174 + 400), -3);
+  const on25RAim = matchTouchdownRunway({ latitude: at25RAim.lat, longitude: at25RAim.lon, trackDeg: 251 }, ground);
+  assert.equal(on25RAim.runway, '25R');
+  assert.equal(on25RAim.displacedM, 174);
+  assert.ok(Math.abs(on25RAim.thresholdM - 400) < 0.5, `expected 400 m past 25R threshold, got ${on25RAim.thresholdM}`);
+  assert.ok(Math.abs(on25RAim.offsetM - 3) < 0.5, `expected +3 m right on 25R, got ${on25RAim.offsetM}`);
 });

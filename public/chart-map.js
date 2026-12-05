@@ -2,6 +2,7 @@ import { TILE, project, unproject, wrapNear } from '/map-projection.js';
 import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { routeProgress } from '/route-progress.js';
+import { formatTrafficLabel, isTrafficOnGround } from '/vatsim-client.js';
 import {
   aircraftRunwayProfile,
   airportVisibleForFilter,
@@ -20,6 +21,7 @@ import {
   pointInPolygon,
   pointToSegmentDist,
   rangeRingRadii,
+  sampleArcLeg,
   suaCategory,
 } from '/chart-symbology.js';
 
@@ -37,6 +39,7 @@ export const aircraftSymbols = {
   target: { label: 'Target', path: 'M0-14A14 14 0 1 0 0 14 14 14 0 1 0 0-14ZM0-11A11 11 0 1 0 0 11 11 11 0 1 0 0-11ZM0-9 6.5 7 0 4-6.5 7Z' },
 };
 const aircraftPaths = Object.fromEntries(Object.entries(aircraftSymbols).map(([name, symbol]) => [name, new Path2D(symbol.path)]));
+const TRAFFIC_ARROW = new Path2D('M0-7.5L5.6 5.8L0 2.6L-5.6 5.8Z');
 
 export function procedureLimits(leg) {
   const lines = [];
@@ -69,6 +72,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
+  let trafficList = [], trafficDetailed = false;
 
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
@@ -554,20 +558,36 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     const markers = new Map();
     const runwayIdent = geometry.runway && `RW${geometry.runway.ident}`;
     let hasRunwayFix = false;
-    let previous = null, previousKind, lastApproachAt = null;
+    let previous = null, previousLonLat = null, previousKind, lastApproachAt = null, lastApproachLonLat = null;
     for (const path of geometry.paths) {
-      if (!procedureContinuations.has(`${previousKind}:${path.kind}`)) previous = null;
+      if (!procedureContinuations.has(`${previousKind}:${path.kind}`)) {
+        previous = null;
+        previousLonLat = null;
+      }
       previousKind = path.kind;
       for (const leg of path.legs) {
-        if (!leg.at) { previous = null; continue; }
+        if (!leg.at) { previous = null; previousLonLat = null; continue; }
         const [lon, lat] = leg.at;
         const at = screen(wrapNear(lon, view.lon), lat);
         if (previous && leg.connect) {
-          addLine(lines, [previous, at]);
-          routeCorridor.push([previous[0], previous[1], at[0], at[1]]);
+          if (leg.arc && previousLonLat) {
+            const curve = sampleArcLeg(previousLonLat, leg.at, leg.arc)
+              .map(([pLon, pLat]) => screen(wrapNear(pLon, view.lon), pLat));
+            addLine(lines, curve);
+            for (let i = 1; i < curve.length; i++) {
+              routeCorridor.push([curve[i - 1][0], curve[i - 1][1], curve[i][0], curve[i][1]]);
+            }
+          } else {
+            addLine(lines, [previous, at]);
+            routeCorridor.push([previous[0], previous[1], at[0], at[1]]);
+          }
         }
         previous = at;
-        if (path.kind === 'approach') lastApproachAt = at;
+        previousLonLat = leg.at;
+        if (path.kind === 'approach') {
+          lastApproachAt = at;
+          lastApproachLonLat = leg.at;
+        }
         if (leg.ident) {
           if (leg.ident === runwayIdent) hasRunwayFix = true;
           const key = leg.ident + ':' + leg.at.map(value => value.toFixed(5)).join(',');
@@ -602,16 +622,24 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       const missedPath = new Path2D();
       const missedMarkers = new Map();
       let prevMissed = geometry.runway ? sequence(geometry.runway.ends)[0] : lastApproachAt;
+      let prevMissedLonLat = geometry.runway ? geometry.runway.ends[0] : lastApproachLonLat;
       let hasMissedLine = false;
       for (const leg of geometry.missed) {
         if (!leg.at) continue;
         const [lon, lat] = leg.at;
         const at = screen(wrapNear(lon, view.lon), lat);
         if (prevMissed) {
-          addLine(missedPath, [prevMissed, at]);
+          if (leg.arc && prevMissedLonLat) {
+            const curve = sampleArcLeg(prevMissedLonLat, leg.at, leg.arc)
+              .map(([pLon, pLat]) => screen(wrapNear(pLon, view.lon), pLat));
+            addLine(missedPath, curve);
+          } else {
+            addLine(missedPath, [prevMissed, at]);
+          }
           hasMissedLine = true;
         }
         prevMissed = at;
+        prevMissedLonLat = leg.at;
         if (leg.type === 'HM' && Number.isFinite(leg.course)) {
           drawHoldingPattern(ctx, at[0], at[1], {
             course: leg.course,
@@ -753,6 +781,42 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.setLineDash([]);
     ctx.restore();
   }
+  function drawTraffic(trafficColor, water, lod) {
+    if (!trafficList.length) return;
+    const showLabels = view.zoom >= 4.2;
+    const drawColor = trafficColor || '#f7b84b';
+    for (const pilot of trafficList) {
+      // Auto-hide parked and taxiing ground traffic on the Enroute/Terminal MAP.
+      if (isTrafficOnGround(pilot)) continue;
+      const [x, y] = screen(wrapNear(pilot.lon, view.lon), pilot.lat);
+      if (x < -20 || x > width + 20 || y < -20 || y > height + 20) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((pilot.heading ?? 0) * Math.PI / 180);
+      ctx.lineJoin = 'miter';
+      ctx.miterLimit = 3;
+      ctx.fillStyle = drawColor;
+      ctx.fill(TRAFFIC_ARROW);
+      ctx.strokeStyle = 'rgba(15, 22, 32, 0.45)';
+      ctx.lineWidth = 0.85;
+      ctx.stroke(TRAFFIC_ARROW);
+      ctx.restore();
+
+      hitFeatures.points.push({
+        x, y, priority: 1.05,
+        feature: { kind: 'traffic', ident: pilot.callsign, lon: pilot.lon, lat: pilot.lat, meta: pilot },
+      });
+
+      if (showLabels) {
+        const { primary, details } = formatTrafficLabel(pilot, trafficDetailed);
+        addLabel('traffic', primary, [x, y], drawColor, trafficDetailed ? 1.85 : 2.1, 60, {
+          pointAnchor: true,
+          anchorPad: 10,
+          details,
+        });
+      }
+    }
+  }
   function drawAircraft(color, water) {
     if (!aircraft) return null;
     const [x, y] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
@@ -814,6 +878,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     drawRoute(color('route'), color('route-flown'), ink, water, lod);
     drawTrack(color('track'), water);
     drawRangeRings(color('rings'), water, nmPerPixel);
+    drawTraffic(color('traffic'), water, lod);
 
     // Highlight inspected point feature with a crisp selection ring.
     if (inspected && finite(inspected.lon) && finite(inspected.lat)) {
@@ -1078,6 +1143,23 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         aircraft: next?.aircraft || null,
       };
       draw();
+    },
+    setTraffic(list, detailed = trafficDetailed) {
+      trafficList = Array.isArray(list) ? list : [];
+      trafficDetailed = Boolean(detailed);
+      draw();
+    },
+    getBounds() {
+      const w = box.clientWidth || width, h = box.clientHeight || height;
+      if (!w || !h) return null;
+      const c = project(view.lat, view.lon, view.zoom);
+      const nw = unproject(c.x - w / 2, c.y - h / 2, view.zoom);
+      const se = unproject(c.x + w / 2, c.y + h / 2, view.zoom);
+      const west = Math.max(-180, Math.min(180, ((nw.lon + 540) % 360) - 180));
+      const east = Math.max(-180, Math.min(180, ((se.lon + 540) % 360) - 180));
+      const north = Math.max(-85, Math.min(85, nw.lat));
+      const south = Math.max(-85, Math.min(85, se.lat));
+      return { west, south, east, north };
     },
     fit,
     refit() { if (fitOnResize) fit(); else draw(); },

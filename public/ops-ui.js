@@ -1,6 +1,6 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { airlineLogoPath } from '/airline-logos.js';
-import { drawOpsTraces, hasOpsTraces } from '/ops-charts.js';
+import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings } from '/ops-charts.js';
 
 const $ = id => document.getElementById(id);
 const finite = Number.isFinite;
@@ -32,6 +32,11 @@ function fields(target, values) {
 const utc = time => finite(time) ? new Date(time * 1000).toISOString().slice(11, 16) : '—';
 const fpm = value => finite(value) ? `${Math.round(value)} fpm` : '—';
 const g = value => finite(value) ? `${value.toFixed(2)} G` : '—';
+function formatDurationSec(seconds) {
+  if (!finite(seconds) || seconds < 0) return '—';
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
 function duration(start, end) {
   if (!finite(start) || !finite(end) || end < start) return '—';
   const minutes = Math.floor((end - start) / 60);
@@ -105,22 +110,47 @@ function runwayDiagram(location) {
   const plot = $('ops-runway');
   plot.hidden = !location?.runway || !finite(location.thresholdM) || !finite(location.offsetM);
   if (plot.hidden) return;
-  const x = distance => 195 + (distance - location.thresholdM) * .46;
+  const pxPerM = .46;
+  const x = distance => 195 + (distance - location.thresholdM) * pxPerM;
+  const displacedM = finite(location.displacedM) && location.displacedM > 0 ? location.displacedM : 0;
   const start = Math.max(0, x(0));
+  const dispStart = Math.max(0, x(-displacedM));
   const end = Math.min(390, x(location.lengthM ?? Infinity));
   const y = 48 + 74 * location.offsetM / (location.widthM ?? 45);
   plot.replaceChildren(
     svg('rect', { width: 390, height: 113, fill: '#272f35' }),
+    ...(displacedM > 0 && start > dispStart ? [
+      svg('rect', { x: dispStart, y: 11, width: start - dispStart, height: 74, fill: '#2f383f' }),
+      svg('path', { d: `M${dispStart} 11H${start} M${dispStart} 85H${start}`, stroke: '#9aa7b0', 'stroke-width': 1.2 }),
+    ] : []),
     svg('rect', { x: start, y: 11, width: Math.max(0, end - start), height: 74, fill: '#38434a' }),
     svg('path', { d: `M${start} 11H${end} M${start} 85H${end}`, stroke: '#f2f1e9', 'stroke-width': 1.5 }),
     svg('path', { d: `M${start} 48H${end}`, stroke: '#f2f1e9', 'stroke-width': 2, 'stroke-dasharray': '17 9' }),
   );
-  for (const distance of [150, 300, 450, 600, 750, 900]) {
-    if (distance >= (location.lengthM ?? Infinity)) break;
-    const bars = distance === 300 ? [[19, 10], [67, 10]] : [[21, 3], [70, 3]];
-    for (const [top, height] of bars) plot.append(svg('rect', {
-      x: x(distance), y: top, width: distance === 300 ? 23 : 12, height, fill: '#f2f1e9',
-    }));
+  // Draw threshold piano-key stripes at x(0) when visible in the viewport.
+  const thrX = x(0);
+  if (thrX >= -24 && thrX <= 390) {
+    for (const top of [16, 23, 30, 37, 56, 63, 70, 77]) {
+      plot.append(svg('rect', { x: thrX + 2, y: top, width: 14, height: 3.5, fill: '#f2f1e9' }));
+    }
+  }
+  const { aimingM, aimingLenM, tdz } = icaoRunwayMarkings(location.lengthM);
+  for (const distance of tdz) {
+    for (const [top, height] of [[21, 3], [70, 3]]) {
+      plot.append(svg('rect', { x: x(distance), y: top, width: 12, height, fill: '#f2f1e9' }));
+    }
+  }
+  if (aimingM < (location.lengthM ?? Infinity)) {
+    const aimW = Math.round(aimingLenM * pxPerM);
+    for (const [top, height] of [[19, 10], [67, 10]]) {
+      plot.append(svg('rect', { x: x(aimingM), y: top, width: aimW, height, fill: '#f2f1e9' }));
+    }
+    const aimCenterX = x(aimingM) + aimW / 2;
+    if (aimCenterX > 118 && aimCenterX < 285) {
+      const aimTag = svg('text', { x: aimCenterX, y: 102, fill: '#b8c4ce', 'font-size': 10, 'text-anchor': 'middle' });
+      aimTag.textContent = `Aim ${aimingM} m`;
+      plot.append(aimTag);
+    }
   }
   const scale = svg('text', { x: 69, y: 102, fill: '#f2f1e9', 'font-size': 11 });
   scale.textContent = '100 m';
@@ -230,10 +260,15 @@ function renderFlight() {
   const airborne = duration(actual.off, actual.on);
   $('ops-airborne').replaceChildren(element('strong', airborne), ' ', element('span', 'airborne'));
   renderLogo(flight.airline);
-  $('ops-totals').replaceChildren(...[['Block', 'out', 'in'], ['Airborne', 'off', 'on']].map(([label,start,end]) => {
+  const durations = report.plannedDurations;
+  $('ops-totals').replaceChildren(...[
+    ['Block', 'out', 'in', durations?.blockSec],
+    ['Airborne', 'off', 'on', durations?.airborneSec],
+  ].map(([label, start, end, plannedSec]) => {
     const field = element('div');
     const value = element('dd', duration(actual[start], actual[end]));
-    value.append(' ', element('small', `/ ${duration(planned[start], planned[end])} plan`));
+    const planLabel = finite(plannedSec) ? formatDurationSec(plannedSec) : duration(planned[start], planned[end]);
+    value.append(' ', element('small', `/ ${planLabel} plan`));
     field.append(element('dt', label), value);
     return field;
   }));

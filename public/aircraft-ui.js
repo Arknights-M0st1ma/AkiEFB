@@ -73,6 +73,62 @@ function statusMessage(error) {
   return ['idle', currentLive().fresh ? 'PA ready' : 'Waiting for simulator'];
 }
 
+function updateStrip(queued) {
+  const prevName = $('cabin-prev-name');
+  const prevMeta = $('cabin-prev-meta');
+  const nowSlot = $('cabin-now-slot');
+  const nowName = $('cabin-now-name');
+  const nowMeta = $('cabin-now-meta');
+  const nextSlot = $('cabin-next-slot');
+  const nextName = $('cabin-next-name');
+  const nextTrigger = $('cabin-next-trigger');
+  if (!prevName || !nowSlot || !nextSlot) return;
+
+  if (cabin?.previous) {
+    prevName.textContent = label(cabin.previous);
+    prevMeta.textContent = 'Completed';
+  } else {
+    prevName.textContent = '—';
+    prevMeta.textContent = 'None played';
+  }
+
+  if (cabin?.current) {
+    nowSlot.dataset.state = 'playing';
+    nowName.textContent = label(cabin.current);
+    nowMeta.textContent = queued.length ? `On air · ${queued.length} queued` : 'On air';
+  } else if (cabin?.music) {
+    nowSlot.dataset.state = 'music';
+    nowName.textContent = cabin.music === 'boarding' ? 'Boarding music' : 'Arrival music';
+    nowMeta.textContent = 'Background music';
+  } else {
+    nowSlot.dataset.state = 'idle';
+    nowName.textContent = 'Standby';
+    nowMeta.textContent = cabin?.auto ? 'AUTO armed' : 'Manual mode';
+  }
+
+  const upcoming = cabin?.next;
+  if (upcoming?.id) {
+    nextName.textContent = label(upcoming.id);
+    if (upcoming.queued) {
+      nextSlot.dataset.state = 'queued';
+      nextTrigger.textContent = upcoming.trigger || 'Queued · plays next';
+    } else if (!cabin?.auto) {
+      nextSlot.dataset.state = 'idle';
+      nextTrigger.textContent = `${upcoming.trigger} · AUTO off`;
+    } else if (cabin?.flight !== 'started') {
+      nextSlot.dataset.state = 'idle';
+      nextTrigger.textContent = `${upcoming.trigger} · Start flight`;
+    } else {
+      nextSlot.dataset.state = 'armed';
+      nextTrigger.textContent = upcoming.trigger;
+    }
+  } else {
+    nextSlot.dataset.state = 'idle';
+    nextName.textContent = cabin?.flight === 'complete' ? 'Flight complete' : '—';
+    nextTrigger.textContent = cabin?.flight === 'complete' ? 'All cues played' : 'No automatic cue pending';
+  }
+}
+
 function updateReadout(error, queued) {
   const [state, message] = statusMessage(error);
   $('cabin-status').dataset.state = state;
@@ -81,6 +137,7 @@ function updateReadout(error, queued) {
   const count = queued.length ? `${queued.length} queued` : '';
   if (queue.textContent !== count) queue.textContent = count;
   queue.hidden = !count;
+  updateStrip(queued);
 }
 
 function renderCabin(error) {

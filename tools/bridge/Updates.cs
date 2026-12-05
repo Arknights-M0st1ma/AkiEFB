@@ -273,10 +273,27 @@ namespace AkiEFB.Bridge
         }
     }
 
+    internal sealed class UpdateCheckResult
+    {
+        public bool Ahead;
+        public bool UpdateAvailable;
+        public bool Incremental;
+        public string Current;
+        public string Version;
+        public string Source;
+        public string Mirror;
+        public string ReleaseNotes;
+        public int Count;
+        public int Removed;
+        public double DownloadBytes;
+        public double PackageBytes;
+    }
+
     internal sealed class UpdateForm : Form
     {
         readonly string _root, _node, _currentVersion;
         readonly Action<string> _install;
+        readonly UpdateCheckResult _startupResult;
         readonly Color _cBg, _cCard, _cLine, _cText, _cStrong, _cMuted, _cAccent, _cAccentDisabled, _cBtnText, _cGreen, _cRed, _cTrack;
         readonly Label _versionBadge;
         readonly Label _headline;
@@ -291,10 +308,16 @@ namespace AkiEFB.Bridge
         string _lastMirror = "";
 
         internal UpdateForm(string root, string node, bool night, Action<string> install)
+            : this(root, node, night, install, null)
+        {
+        }
+
+        internal UpdateForm(string root, string node, bool night, Action<string> install, UpdateCheckResult startupResult)
         {
             _root = root;
             _node = node;
             _install = install;
+            _startupResult = startupResult;
             _currentVersion = ReadLocalVersion(root);
 
             if (night)
@@ -328,8 +351,8 @@ namespace AkiEFB.Bridge
                 _cTrack = Color.FromArgb(224, 231, 240);
             }
 
-            Text = "AkiEFB · Software Update";
-            StartPosition = FormStartPosition.CenterParent;
+            Text = startupResult != null ? "AkiEFB · Update Available" : "AkiEFB · Software Update";
+            StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -482,13 +505,13 @@ namespace AkiEFB.Bridge
             _check = MakeSecondaryButton("Check again", 112);
             _check.Margin = new Padding(0);
 
-            _close = MakeSecondaryButton("Close", 86);
+            _close = MakeSecondaryButton(startupResult != null ? "Not Now" : "Close", 92);
             _close.Margin = new Padding(0, 0, 10, 0);
             _close.DialogResult = DialogResult.Cancel;
 
             _apply = new Button
             {
-                Text = "Download & Update",
+                Text = startupResult != null ? "Update Now" : "Download & Update",
                 Width = 154,
                 Height = 36,
                 FlatStyle = FlatStyle.Flat,
@@ -514,7 +537,141 @@ namespace AkiEFB.Bridge
             _check.Click += delegate { Run("check"); };
             _apply.Click += delegate { Run("prepare"); };
             FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy) e.Cancel = true; };
-            Shown += delegate { Run("check"); };
+            Shown += delegate
+            {
+                if (_startupResult != null) ApplyCheckResult(_startupResult, true);
+                else Run("check");
+            };
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Location = FlightRecoveryForm.AnchorToOwner(Owner, Size);
+        }
+
+        internal static UpdateCheckResult ParseResult(Dictionary<string, object> evt)
+        {
+            return new UpdateCheckResult
+            {
+                Ahead = GetBool(evt, "ahead"),
+                UpdateAvailable = GetBool(evt, "updateAvailable"),
+                Incremental = GetBool(evt, "incremental"),
+                Current = GetString(evt, "current"),
+                Version = GetString(evt, "version"),
+                Source = GetString(evt, "source"),
+                Mirror = GetString(evt, "mirror"),
+                ReleaseNotes = GetString(evt, "releaseNotes"),
+                Count = GetInt(evt, "count"),
+                Removed = GetInt(evt, "removed"),
+                DownloadBytes = GetDouble(evt, "downloadBytes"),
+                PackageBytes = GetDouble(evt, "packageBytes"),
+            };
+        }
+
+        internal static UpdateCheckResult CheckQuiet(string root, string node)
+        {
+            if (String.IsNullOrEmpty(root) || String.IsNullOrEmpty(node) || !File.Exists(node)) return null;
+            if (!File.Exists(Path.Combine(root, "scripts", "update.mjs"))) return null;
+            try
+            {
+                var info = new ProcessStartInfo(node, "\"scripts/update.mjs\"")
+                {
+                    WorkingDirectory = root,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                };
+                using (var p = Process.Start(info))
+                {
+                    p.ErrorDataReceived += delegate { };
+                    p.BeginErrorReadLine();
+                    byte[] request = Encoding.UTF8.GetBytes(UpdateInstaller.Json.Serialize(new
+                    {
+                        root = root,
+                        mode = "check",
+                        mirror = "",
+                    }));
+                    p.StandardInput.BaseStream.Write(request, 0, request.Length);
+                    p.StandardInput.Close();
+
+                    string line;
+                    UpdateCheckResult result = null;
+                    while ((line = p.StandardOutput.ReadLine()) != null)
+                    {
+                        if (String.IsNullOrWhiteSpace(line)) continue;
+                        var evt = UpdateInstaller.Json.Deserialize<Dictionary<string, object>>(line);
+                        if (GetString(evt, "type") == "result") result = ParseResult(evt);
+                    }
+                    p.WaitForExit(15000);
+                    return p.ExitCode == 0 ? result : null;
+                }
+            }
+            catch { return null; }
+        }
+
+        void ApplyCheckResult(UpdateCheckResult r, bool startupPrompt)
+        {
+            _lastMirror = r.Mirror ?? "";
+            string badge = "v" + r.Current;
+            if (!String.IsNullOrEmpty(r.Version) && r.Version != r.Current) badge = "v" + r.Current + " → v" + r.Version;
+            if (!String.IsNullOrEmpty(r.Source)) badge += "  ·  " + r.Source;
+            _versionBadge.Text = badge;
+
+            _progress.SetIdle();
+            _progressText.Text = " ";
+
+            if (r.Ahead)
+            {
+                _headline.ForeColor = _cGreen;
+                _headline.Text = "Ahead of latest release (v" + r.Version + ")";
+                _meta.Text = "Current installation v" + r.Current + " is newer than the published release.";
+                SetNotes(FormatReleaseNotes(r.ReleaseNotes, r.Version));
+                SetApplyEnabled(false);
+            }
+            else if (!r.UpdateAvailable)
+            {
+                _headline.ForeColor = _cGreen;
+                _headline.Text = "AkiEFB is up to date";
+                _meta.Text = "v" + r.Current + "  ·  All application files verified";
+                SetNotes(String.IsNullOrWhiteSpace(r.ReleaseNotes)
+                    ? "You are running the latest version (v" + r.Current + ").\r\n\r\nAll managed application files match the published release manifest."
+                    : FormatReleaseNotes(r.ReleaseNotes, r.Version));
+                SetApplyEnabled(false);
+            }
+            else
+            {
+                _headline.ForeColor = _cStrong;
+                _headline.Text = r.Current == r.Version
+                    ? "Repair available for v" + r.Version
+                    : startupPrompt
+                        ? "AkiEFB v" + r.Version + " is available — update now?"
+                        : "Update available · v" + r.Version;
+
+                if (r.Incremental)
+                {
+                    string filesPart = r.Count + " file" + (r.Count == 1 ? "" : "s");
+                    if (r.Removed > 0) filesPart += ", " + r.Removed + " removed";
+                    string sizePart = FormatBytes(r.DownloadBytes);
+                    if (r.PackageBytes > 0 && r.DownloadBytes < r.PackageBytes)
+                        sizePart += " incremental (full " + FormatBytes(r.PackageBytes) + ")";
+                    _meta.Text = filesPart + "  ·  " + sizePart;
+                }
+                else if (r.PackageBytes > 0)
+                {
+                    _meta.Text = "Full package download  ·  " + FormatBytes(r.PackageBytes);
+                }
+                else
+                {
+                    _meta.Text = "Ready to download v" + r.Version;
+                }
+
+                SetNotes(FormatReleaseNotes(r.ReleaseNotes, r.Version));
+                SetApplyEnabled(true);
+            }
         }
 
         Button MakeSecondaryButton(string text, int width)
@@ -700,77 +857,8 @@ namespace AkiEFB.Bridge
                             if (type == "result")
                             {
                                 completed = true;
-                                bool ahead = GetBool(evt, "ahead");
-                                bool available = GetBool(evt, "updateAvailable");
-                                bool incremental = GetBool(evt, "incremental");
-                                string current = GetString(evt, "current");
-                                string version = GetString(evt, "version");
-                                string source = GetString(evt, "source");
-                                string mirror = GetString(evt, "mirror");
-                                string releaseNotes = GetString(evt, "releaseNotes");
-                                int count = GetInt(evt, "count");
-                                int removed = GetInt(evt, "removed");
-                                double downloadBytes = GetDouble(evt, "downloadBytes");
-                                double packageBytes = GetDouble(evt, "packageBytes");
-
-                                UI(delegate
-                                {
-                                    _lastMirror = mirror;
-                                    string badge = "v" + current;
-                                    if (!String.IsNullOrEmpty(version) && version != current) badge = "v" + current + " → v" + version;
-                                    if (!String.IsNullOrEmpty(source)) badge += "  ·  " + source;
-                                    _versionBadge.Text = badge;
-
-                                    _progress.SetIdle();
-                                    _progressText.Text = " ";
-
-                                    if (ahead)
-                                    {
-                                        _headline.ForeColor = _cGreen;
-                                        _headline.Text = "Ahead of latest release (v" + version + ")";
-                                        _meta.Text = "Current installation v" + current + " is newer than the published release.";
-                                        SetNotes(FormatReleaseNotes(releaseNotes, version));
-                                        SetApplyEnabled(false);
-                                    }
-                                    else if (!available)
-                                    {
-                                        _headline.ForeColor = _cGreen;
-                                        _headline.Text = "AkiEFB is up to date";
-                                        _meta.Text = "v" + current + "  ·  All application files verified";
-                                        SetNotes(String.IsNullOrWhiteSpace(releaseNotes)
-                                            ? "You are running the latest version (v" + current + ").\r\n\r\nAll managed application files match the published release manifest."
-                                            : FormatReleaseNotes(releaseNotes, version));
-                                        SetApplyEnabled(false);
-                                    }
-                                    else
-                                    {
-                                        _headline.ForeColor = _cStrong;
-                                        _headline.Text = current == version
-                                            ? "Repair available for v" + version
-                                            : "Update available · v" + version;
-
-                                        if (incremental)
-                                        {
-                                            string filesPart = count + " file" + (count == 1 ? "" : "s");
-                                            if (removed > 0) filesPart += ", " + removed + " removed";
-                                            string sizePart = FormatBytes(downloadBytes);
-                                            if (packageBytes > 0 && downloadBytes < packageBytes)
-                                                sizePart += " incremental (full " + FormatBytes(packageBytes) + ")";
-                                            _meta.Text = filesPart + "  ·  " + sizePart;
-                                        }
-                                        else if (packageBytes > 0)
-                                        {
-                                            _meta.Text = "Full package download  ·  " + FormatBytes(packageBytes);
-                                        }
-                                        else
-                                        {
-                                            _meta.Text = "Ready to download v" + version;
-                                        }
-
-                                        SetNotes(FormatReleaseNotes(releaseNotes, version));
-                                        SetApplyEnabled(true);
-                                    }
-                                });
+                                UpdateCheckResult parsed = ParseResult(evt);
+                                UI(delegate { ApplyCheckResult(parsed, false); });
                             }
                             if (type == "prepared")
                             {

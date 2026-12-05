@@ -356,3 +356,44 @@ test('Phase 2 reads Grid MORA, SUA P/R/D with limits & comms, airway direction/M
   assert.equal(proc.missed[1].course, 180);
   assert.equal(proc.missed[1].turn, 'R');
 });
+
+test('readChartProcedures resolves RF arc center coordinates from waypoint table and preserves turn direction', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-rf-arc-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, 'navdata.sqlite');
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      CREATE TABLE metadata (airac_cycle, data_source);
+      INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+      CREATE TABLE airport (airport_id, ident, icao, altitude, transition_altitude, transition_level, mag_var);
+      INSERT INTO airport VALUES (1, 'LOWI', 'LOWI', 1906, 10000, 110, 3);
+      CREATE TABLE runway_end (runway_end_id, name, heading);
+      INSERT INTO runway_end VALUES (1, '08', 81), (2, '26', 261);
+      CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, primary_lonx, primary_laty, secondary_lonx, secondary_laty);
+      INSERT INTO runway VALUES (1, 1, 2, 11.33, 47.26, 11.36, 47.26);
+      CREATE TABLE waypoint (ident, region, lonx, laty);
+      INSERT INTO waypoint VALUES ('WI755', 'LO', 11.0576, 47.2612), ('WI755', 'ZZ', -80.0, 40.0);
+      CREATE TABLE approach (approach_id, airport_id, runway_end_id, type, suffix, fix_ident, arinc_name, runway_name);
+      INSERT INTO approach VALUES (1, 1, 1, 'RNAV', 'Z', 'WI750', 'R08-Z', '08');
+      CREATE TABLE approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover,
+        turn_direction, recommended_fix_type, recommended_fix_ident, recommended_fix_region,
+        recommended_fix_lonx, recommended_fix_laty, rho);
+      INSERT INTO approach_leg VALUES
+        (1, 1, 0, 'IF', 'WI750', 11.01, 47.29, '+', 9500, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+        (2, 1, 0, 'RF', 'WI752', 11.0858, 47.3059, '+', 7500, 0, NULL, NULL, 0, 'R', 'W', 'WI755', 'LO', NULL, NULL, NULL);
+      CREATE TABLE transition (transition_id, approach_id, fix_ident);
+      CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+    `);
+  } finally {
+    db.close();
+  }
+  const proc = readChartProcedures({ icao: 'LOWI', side: 'arrival', runway: '08', approach: 'RNAV Z 08' }, path);
+  const app = proc.paths.find(p => p.kind === 'approach');
+  assert.equal(app.legs.length, 2);
+  assert.equal(app.legs[1].type, 'RF');
+  assert.equal(app.legs[1].connect, true);
+  assert.deepEqual(app.legs[1].arc, { type: 'RF', center: [11.0576, 47.2612], turn: 'R' });
+});

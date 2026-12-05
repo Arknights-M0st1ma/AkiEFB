@@ -13,6 +13,7 @@ import { createDepartureData } from '../src/departure-data.mjs';
 import { Cabin, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
 import { createWxData } from '../src/wx-data.mjs';
+import { createVatsimTraffic } from '../src/vatsim-traffic.mjs';
 import { weatherFetch } from '../src/weather-fetch.mjs';
 import { createNavigraph, navigraphCredentials } from '../src/navigraph.mjs';
 import { createGroundMap, readProjectLayout } from '../src/ground-map.mjs';
@@ -208,29 +209,55 @@ const settingsFile = process.env.AKIEFB_SETTINGS_FILE
   ? pathToFileURL(process.env.AKIEFB_SETTINGS_FILE)
   : new URL('../.local/settings.json', import.meta.url);
 let settings = {};
+let settingsLoadFailed = false;
+async function readSettingsDisk() {
+  const saved = JSON.parse(await readFile(settingsFile, 'utf8'));
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+}
 try {
-  const saved=JSON.parse(await readFile(settingsFile,'utf8'));
-  if(saved && typeof saved==='object' && !Array.isArray(saved))settings=saved;
-} catch(e) { if(e.code!=='ENOENT')console.warn('Settings could not be loaded:',e.message); }
+  settings = await readSettingsDisk();
+} catch (e) {
+  if (e.code !== 'ENOENT') {
+    settingsLoadFailed = true;
+    console.warn('Settings could not be loaded:', e.message);
+  }
+}
 if(Object.hasOwn(simulators,settings.simulator))simulator=simulators[settings.simulator];
 if(['simulator','real'].includes(settings.timeSource))simulator.setTimeSource(settings.timeSource);
 if(validCabinVolume(settings.cabinVolume))cabin.setVolume(settings.cabinVolume);
 if(validCabinVolume(settings.cabinMusicVolume))cabin.setMusicVolume(settings.cabinMusicVolume);
 // Account identifiers live with the rest of the settings so the EFB and the launcher read
-// the same value. The Hoppie logon code is stored now and used once DCL lands.
+// the same value. The Hoppie logon code is stored now and used once DCL lands; VATSIM CID
+// filters the pilot's own aircraft out of live VATSIM traffic.
 const pilotIdPattern = /^\d{1,12}$/u;
-const acarsIdPattern = /^[A-Za-z0-9]{1,12}$/u;
+const acarsIdPattern = /^[A-Za-z0-9_-]{1,64}$/u;
+const vatsimCidPattern = /^\d{1,10}$/u;
 const storedPilotId = () => (typeof settings.simbriefPilotId === 'string' && pilotIdPattern.test(settings.simbriefPilotId)
   ? settings.simbriefPilotId : '');
-const storedAcarsId = () => (typeof settings.hoppieAcarsId === 'string' ? settings.hoppieAcarsId : '');
-const bridgeSettings = () => ({ simbriefPilotId: storedPilotId(), hoppieAcarsId: storedAcarsId() });
+const storedAcarsId = () => (typeof settings.hoppieAcarsId === 'string' && acarsIdPattern.test(settings.hoppieAcarsId)
+  ? settings.hoppieAcarsId : '');
+const storedVatsimCid = () => (typeof settings.vatsimCid === 'string' && vatsimCidPattern.test(settings.vatsimCid)
+  ? settings.vatsimCid : '');
+const bridgeSettings = () => ({
+  simbriefPilotId: storedPilotId(),
+  hoppieAcarsId: storedAcarsId(),
+  vatsimCid: storedVatsimCid(),
+});
 let settingsSave=Promise.resolve();
 function saveSettings(change, apply) {
   settingsSave=settingsSave.catch(()=>{}).then(async()=>{
+    if (settingsLoadFailed) {
+      try {
+        settings = { ...(await readSettingsDisk()), ...settings };
+        settingsLoadFailed = false;
+      } catch (e) {
+        if (e.code === 'ENOENT') settingsLoadFailed = false;
+      }
+    }
     const next={...settings,...change};
     // The temp file has to sit next to the target: a rename across devices fails with EXDEV.
     await mkdir(new URL('.',settingsFile),{recursive:true});
-    const temp=new URL('settings.tmp',settingsFile);
+    const temp=new URL(`settings.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2,6)}.tmp`,settingsFile);
     await writeFile(temp,JSON.stringify(next));await rename(temp,settingsFile);
     settings=next;apply();
   });
@@ -255,6 +282,7 @@ const navigraph = createNavigraph({
   credentials: navigraphCredentials({ file: new URL('../.local/navigraph-client.json', import.meta.url) }),
 });
 const groundMap = createGroundMap({ readLayout: readProjectLayout });
+const vatsimTraffic = createVatsimTraffic();
 const gzipAsync = promisify(gzip);
 simulator.connect(...xplaneTarget);
 async function jsonBody(req) {
@@ -486,10 +514,43 @@ const server = createServer(async (req, res) => {
           if (value && !acarsIdPattern.test(value)) throw new Error('The Hoppie logon code is letters and digits');
           change.hoppieAcarsId = value;
         }
+        if (Object.hasOwn(body, 'vatsimCid')) {
+          const value = String(body.vatsimCid ?? '').trim();
+          if (value && !vatsimCidPattern.test(value)) throw new Error('The VATSIM CID is the numeric ID on your VATSIM account');
+          change.vatsimCid = value;
+        }
         await saveSettings(change, () => {});
         flightReply(res, 200, bridgeSettings());
       } catch (error) {
         flightReply(res, 400, { error: error.message });
+      }
+      return;
+    }
+    if (url.pathname === '/api/vatsim/traffic' && req.method === 'GET') {
+      try {
+        const parseCoord = (name, max) => {
+          const raw = url.searchParams.get(name);
+          if (raw === null || raw === '') return undefined;
+          const n = Number(raw);
+          return Number.isFinite(n) && Math.abs(n) <= max ? n : NaN;
+        };
+        const west = parseCoord('west', 180);
+        const east = parseCoord('east', 180);
+        const south = parseCoord('south', 90);
+        const north = parseCoord('north', 90);
+        if ([west, south, east, north].some(v => Number.isNaN(v))) {
+          flightReply(res, 400, { error: 'Invalid traffic viewport bounds.' });
+          return;
+        }
+        const limitRaw = url.searchParams.get('limit');
+        const limit = limitRaw ? Number(limitRaw) : 400;
+        const excludeCid = storedVatsimCid();
+        const activeCallsign = activeFlight?.plan?.flight?.airline?.callsign || activeFlight?.plan?.flight?.number || '';
+        const excludeCallsign = url.searchParams.get('callsign') || activeCallsign;
+        const result = await vatsimTraffic.query({ west, south, east, north, excludeCid, excludeCallsign, limit });
+        flightReply(res, 200, result);
+      } catch {
+        flightReply(res, 503, { error: 'VATSIM traffic feed is currently unavailable.' });
       }
       return;
     }

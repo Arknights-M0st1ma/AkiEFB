@@ -145,6 +145,9 @@ namespace AkiEFB.Bridge
         FlightRecoveryInfo _pendingRecovery;
         string _promptedRecoveryId;
         FlightRecoveryForm _recoveryDialog;
+        bool _startupUpdateStarted;
+        bool _updateDialogOpen;
+        UpdateCheckResult _pendingUpdatePrompt;
         internal const string ShowWindowEventName = "Local\\AkiEFBBridge.ShowWindow";
         string _testResult = "";
         bool _testOk;
@@ -165,13 +168,17 @@ namespace AkiEFB.Bridge
         // only edits them here and posts them back.
         string _accountPilot = "";
         string _accountAcars = "";
+        string _accountVatsim = "";
         int _accountFocus = -1;
         int _accountCaret;
         bool _accountCaretOn = true;
+        readonly float[] _accountScroll = new float[3];
         bool _accountsLoaded;
         bool _accountsLoading;
         bool _accountsSaving;
-        bool _accountsDirty;
+        bool _pilotDirty;
+        bool _acarsDirty;
+        bool _vatsimDirty;
         string _accountsMessage = "";
         bool _accountsOk;
         // The About page measures its wrapped notes once; the fonts are fixed pixels.
@@ -180,7 +187,7 @@ namespace AkiEFB.Bridge
         static readonly string ReleaseUrl = "https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest";
 
         // Animation state: per-control hover easing plus window transitions.
-        readonly float[] _hot = new float[26];
+        readonly float[] _hot = new float[27];
         System.Windows.Forms.Timer _animTimer;
         int _animMode;
         DateTime _animStart;
@@ -250,6 +257,52 @@ namespace AkiEFB.Bridge
             };
             FormClosed += delegate { caret.Dispose(); };
             caret.Start();
+
+            Shown += delegate { StartStartupUpdateCheck(); };
+        }
+
+        void StartStartupUpdateCheck()
+        {
+            if (_startupUpdateStarted || _exit) return;
+            _startupUpdateStarted = true;
+            string root = _root, node = _nodeExe;
+            var thread = new Thread(delegate()
+            {
+                try
+                {
+                    Thread.Sleep(1500);
+                    if (_exit) return;
+                    UpdateCheckResult result = UpdateForm.CheckQuiet(root, node);
+                    if (_exit || result == null || !result.UpdateAvailable || result.Ahead) return;
+                    if (String.IsNullOrEmpty(result.Version)
+                        || String.Equals(result.Version, result.Current, StringComparison.OrdinalIgnoreCase)) return;
+                    lock (_gate) _pendingUpdatePrompt = result;
+                }
+                catch { /* Silent on network or startup errors. */ }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        void SyncStartupUpdatePrompt()
+        {
+            if (_exit || _updateDialogOpen || _signingIn || _recoveryDialog != null || !Visible || _inTray) return;
+            UpdateCheckResult pending;
+            lock (_gate)
+            {
+                pending = _pendingUpdatePrompt;
+                _pendingUpdatePrompt = null;
+            }
+            if (pending == null) return;
+            _updateDialogOpen = true;
+            try
+            {
+                using (var updates = new UpdateForm(_root, _nodeExe, _night, InstallUpdate, pending))
+                {
+                    updates.ShowDialog(this);
+                }
+            }
+            finally { _updateDialogOpen = false; }
         }
 
         void BuildCabinPanel()
@@ -1383,6 +1436,10 @@ namespace AkiEFB.Bridge
             {
                 Task refreshManuals = RefreshManuals();
             }
+            else if (index == 3 && !_accountsLoaded && !_accountsLoading)
+            {
+                Task loadAccounts = LoadAccounts();
+            }
             // A package can be dropped in by hand while the launcher is open.
             if (index != 1 && index != 2 && !_navdataBusy && (DateTime.UtcNow - _navdataChecked).TotalSeconds > 20)
             {
@@ -1561,9 +1618,12 @@ namespace AkiEFB.Bridge
             if (EngineOwned() && !_checkingLoginRequest && !_signingIn) { Task check = PollResourceLogin(); }
             if (_tab == 1 && (_cabinActive || _tick % 15 == 0)) { Task refreshPacks = RefreshCabinPacks(); }
             if (_tab == 2 && (_manualsActive || _tick % 15 == 0)) { Task refreshManuals = RefreshManuals(); }
-            // The service may still be starting when the launcher opens, so the
-            // settings page retries on a slow clock until it has the stored IDs.
-            if (_tab == 3 && !_accountsLoaded && !_accountsLoading && _tick % 5 == 0) { Task loadAccounts = LoadAccounts(); }
+            // Preload saved account IDs as soon as the local service comes up so opening
+            // Settings never races against an empty SimBrief Pilot ID.
+            if (!_accountsLoaded && !_accountsLoading && BridgeUp() && (_tab == 3 || _tick % 2 == 1))
+            {
+                Task loadAccounts = LoadAccounts();
+            }
             SyncScale();
             _peers = FindPeers(_port);
             if (_tick % 5 == 1) _lanIp = FindLanIp();
@@ -1581,6 +1641,7 @@ namespace AkiEFB.Bridge
             }
             SyncSimulator();
             SyncFlightRecovery();
+            SyncStartupUpdatePrompt();
             // The cycle rolls over every 28 days; re-check now and then so the card
             // notices without a restart.
             if (_tick % 600 == 0 && !_navdataBusy) { Task refresh = RefreshNavdata(); }
@@ -2685,7 +2746,7 @@ namespace AkiEFB.Bridge
         {
             SettingsLayout l = new SettingsLayout();
             l.Sim = new Rectangle(Pad, 62, W - Pad * 2, 122);
-            l.Accounts = new Rectangle(Pad, l.Sim.Bottom + 12, W - Pad * 2, 198);
+            l.Accounts = new Rectangle(Pad, l.Sim.Bottom + 12, W - Pad * 2, 256);
             l.Navdata = new Rectangle(Pad, l.Accounts.Bottom + 12, W - Pad * 2, 128);
             l.Browse = new Rectangle(l.Navdata.X + 20, l.Navdata.Y + 82, 128, 32);
             l.Look = new Rectangle(Pad, l.Navdata.Bottom + 12, W - Pad * 2, 84);
@@ -2710,7 +2771,7 @@ namespace AkiEFB.Bridge
         Rectangle SaveAccountsButton()
         {
             Rectangle card = SettingsRects().Accounts;
-            return new Rectangle(card.X + 20, card.Y + 152, 88, 28);
+            return new Rectangle(card.X + 20, card.Y + 210, 88, 28);
         }
 
         Rectangle SimulatorField()
@@ -2805,8 +2866,10 @@ namespace AkiEFB.Bridge
             DrawText(g, "ACCOUNTS", _fLabel, Cmuted, accountsCard.X + 20, accountsCard.Y + 14);
             DrawText(g, "SimBrief Pilot ID", _fMsg, Cmuted, AccountCaption(0).X, AccountCaption(0).Y + 1);
             DrawText(g, "Hoppie ACARS logon code", _fMsg, Cmuted, AccountCaption(1).X, AccountCaption(1).Y + 1);
+            DrawText(g, "VATSIM CID", _fMsg, Cmuted, AccountCaption(2).X, AccountCaption(2).Y + 1);
             DrawAccountField(g, 0, _accountPilot, "Numbers from your SimBrief account");
             DrawAccountField(g, 1, _accountAcars, "Letters and digits, reserved for CPDLC");
+            DrawAccountField(g, 2, _accountVatsim, "Numeric CID to filter ownship on VATSIM");
             Rectangle save = SaveAccountsButton();
             Button(g, save, _accountsSaving ? "Saving…" : "Save", !_accountsSaving, _hot[18], true);
             if (_accountsMessage.Length > 0)
@@ -2855,34 +2918,64 @@ namespace AkiEFB.Bridge
 
         // ---------------------------------------------------------------- accounts
 
-        const int MaxAccountLength = 12;
+        const int MaxPilotLength = 12;
+        const int MaxAcarsLength = 64;
+        const int MaxVatsimLength = 10;
 
         void DrawAccountField(Graphics g, int field, string value, string placeholder)
         {
             Rectangle r = AccountField(field);
             bool focused = _accountFocus == field;
-            float hot = focused ? 0f : _hot[field == 0 ? 16 : 17];
+            int hotIndex = field == 0 ? 16 : field == 1 ? 17 : 25;
+            float hot = focused ? 0f : _hot[hotIndex];
             Fill(g, r, focused ? CcardLit : Mix(Ccard, CcardLit, hot),
                 focused ? Mix(Cline, Caccent, 0.75f) : Mix(Cline, CborderHot, hot), 9);
             int x = r.X + 12;
-            if (value.Length == 0 && !focused)
+            float innerWidth = Math.Max(12f, r.Width - 24);
+            float totalWidth = FieldTextWidth(g, value);
+            float scroll = _accountScroll[field];
+            float caretPx = 0f;
+            if (focused)
             {
-                TextClipped(g, placeholder, _fMsg, Cdimmer, x, r.Y + 11, r.Width - 24);
+                caretPx = FieldTextWidth(g, value.Substring(0, Math.Min(_accountCaret, value.Length)));
+                if (caretPx - scroll > innerWidth - 2f) scroll = caretPx - (innerWidth - 2f);
+                if (caretPx - scroll < 0f) scroll = caretPx;
+                float maxScroll = Math.Max(0f, totalWidth - innerWidth + 2f);
+                scroll = Math.Max(0f, Math.Min(maxScroll, scroll));
+                _accountScroll[field] = scroll;
             }
             else
             {
-                using (StringFormat sf = StringFormat.GenericTypographic)
-                using (SolidBrush b = new SolidBrush(Ctext))
-                    g.DrawString(value, _fBtn, b, new PointF(x, r.Y + 9), sf);
+                scroll = 0f;
+                _accountScroll[field] = 0f;
             }
-            if (focused && _accountCaretOn)
+
+            if (value.Length == 0 && !focused)
             {
-                using (SolidBrush b = new SolidBrush(Caccent))
+                TextClipped(g, placeholder, _fMsg, Cdimmer, x, r.Y + 11, r.Width - 24);
+                return;
+            }
+
+            GraphicsState savedClip = g.Save();
+            g.SetClip(new RectangleF(x, r.Y + 4, innerWidth, r.Height - 8), CombineMode.Intersect);
+            try
+            {
+                if (value.Length > 0)
                 {
-                    float cx = x + FieldTextWidth(g, value.Substring(0, Math.Min(_accountCaret, value.Length)));
-                    g.FillRectangle(b, cx, r.Y + 9, 1.4f, r.Height - 18);
+                    using (StringFormat sf = StringFormat.GenericTypographic)
+                    using (SolidBrush b = new SolidBrush(Ctext))
+                        g.DrawString(value, _fBtn, b, new PointF(x - scroll, r.Y + 9), sf);
+                }
+                if (focused && _accountCaretOn)
+                {
+                    using (SolidBrush b = new SolidBrush(Caccent))
+                    {
+                        float cx = x + caretPx - scroll;
+                        g.FillRectangle(b, cx, r.Y + 9, 1.4f, r.Height - 18);
+                    }
                 }
             }
+            finally { g.Restore(savedClip); }
         }
 
         // The value is drawn with the typographic format, so the caret measures the
@@ -2896,14 +2989,14 @@ namespace AkiEFB.Bridge
 
         string AccountValue(int field)
         {
-            return field == 0 ? _accountPilot : _accountAcars;
+            return field == 0 ? _accountPilot : field == 1 ? _accountAcars : _accountVatsim;
         }
 
         void SetAccountValue(int field, string value)
         {
-            if (field == 0) _accountPilot = value;
-            else _accountAcars = value;
-            _accountsDirty = true;
+            if (field == 0) { _accountPilot = value; _pilotDirty = true; }
+            else if (field == 1) { _accountAcars = value; _acarsDirty = true; }
+            else { _accountVatsim = value; _vatsimDirty = true; }
             _accountsMessage = "";
         }
 
@@ -2913,12 +3006,14 @@ namespace AkiEFB.Bridge
             string accepted = "";
             foreach (char raw in text)
             {
-                char c = field == 0 ? raw : Char.ToUpperInvariant(raw);
+                char c = field == 1 ? Char.ToUpperInvariant(raw) : raw;
                 bool digit = c >= '0' && c <= '9';
                 bool letter = c >= 'A' && c <= 'Z';
-                if (field == 0 ? digit : (digit || letter)) accepted += c;
+                bool sep = c == '-' || c == '_';
+                if (field == 1 ? (digit || letter || sep) : digit) accepted += c;
             }
-            int room = MaxAccountLength - value.Length;
+            int maxLen = field == 0 ? MaxPilotLength : field == 1 ? MaxAcarsLength : MaxVatsimLength;
+            int room = maxLen - value.Length;
             if (accepted.Length == 0 || room <= 0) return false;
             if (accepted.Length > room) accepted = accepted.Substring(0, room);
             int caret = Math.Max(0, Math.Min(_accountCaret, value.Length));
@@ -2965,11 +3060,11 @@ namespace AkiEFB.Bridge
             if (text != null) InsertAccountText(field, text);
         }
 
-        // The field never scrolls, so the click only needs the nearest gap.
+        // Account for horizontal scrolling so clicks in long Hoppie logon codes land accurately.
         int CaretAt(Graphics g, int field, int x)
         {
             string value = AccountValue(field);
-            float target = x - (AccountField(field).X + 12);
+            float target = x - (AccountField(field).X + 12) + _accountScroll[field];
             int best = 0;
             for (int i = 1; i <= value.Length; i++)
             {
@@ -2991,6 +3086,7 @@ namespace AkiEFB.Bridge
         {
             public string simbriefPilotId { get; set; }
             public string hoppieAcarsId { get; set; }
+            public string vatsimCid { get; set; }
         }
 
         sealed class AccountError
@@ -3034,12 +3130,16 @@ namespace AkiEFB.Bridge
             }
         }
 
-        void ApplyAccounts(string json)
+        void ApplyAccounts(string json, bool forceAll)
         {
             AccountPayload data = new JavaScriptSerializer().Deserialize<AccountPayload>(json);
-            _accountPilot = data == null || data.simbriefPilotId == null ? "" : data.simbriefPilotId;
-            _accountAcars = data == null || data.hoppieAcarsId == null ? "" : data.hoppieAcarsId;
-            _accountCaret = 0;
+            if (forceAll || !_pilotDirty)
+                _accountPilot = data == null || data.simbriefPilotId == null ? "" : data.simbriefPilotId;
+            if (forceAll || !_acarsDirty)
+                _accountAcars = data == null || data.hoppieAcarsId == null ? "" : data.hoppieAcarsId;
+            if (forceAll || !_vatsimDirty)
+                _accountVatsim = data == null || data.vatsimCid == null ? "" : data.vatsimCid;
+            if (forceAll) _accountCaret = 0;
         }
 
         async Task LoadAccounts()
@@ -3049,8 +3149,8 @@ namespace AkiEFB.Bridge
             try
             {
                 string json = await Task.Run(() => AccountRequest(null));
-                if (_exit || _accountsDirty || _accountFocus >= 0) return;
-                ApplyAccounts(json);
+                if (_exit) return;
+                ApplyAccounts(json, false);
                 _accountsLoaded = true;
                 Invalidate();
             }
@@ -3065,19 +3165,37 @@ namespace AkiEFB.Bridge
             _accountsMessage = "Saving…";
             _accountsOk = false;
             Invalidate();
+            bool hadLoaded = _accountsLoaded;
+            bool pilotDirty = _pilotDirty;
+            bool acarsDirty = _acarsDirty;
+            bool vatsimDirty = _vatsimDirty;
             string pilot = _accountPilot;
             string acars = _accountAcars;
+            string vatsim = _accountVatsim;
             try
             {
-                string body = "{\"simbriefPilotId\":\"" + pilot + "\",\"hoppieAcarsId\":\"" + acars + "\"}";
+                // If Save was clicked before initial GET finished, merge untouched fields
+                // from the service first so an unloaded SimBrief Pilot ID or VATSIM CID is never wiped.
+                if (!hadLoaded)
+                {
+                    string existingJson = await Task.Run(() => AccountRequest(null));
+                    if (_exit) return;
+                    AccountPayload existing = new JavaScriptSerializer().Deserialize<AccountPayload>(existingJson);
+                    if (!pilotDirty) pilot = existing == null || existing.simbriefPilotId == null ? "" : existing.simbriefPilotId;
+                    if (!acarsDirty) acars = existing == null || existing.hoppieAcarsId == null ? "" : existing.hoppieAcarsId;
+                    if (!vatsimDirty) vatsim = existing == null || existing.vatsimCid == null ? "" : existing.vatsimCid;
+                }
+                string body = new JavaScriptSerializer().Serialize(new Dictionary<string, string> { { "simbriefPilotId", pilot }, { "hoppieAcarsId", acars }, { "vatsimCid", vatsim } });
                 string json = await Task.Run(() => AccountRequest(body));
                 if (_exit) return;
-                ApplyAccounts(json);
+                ApplyAccounts(json, true);
                 _accountsLoaded = true;
-                _accountsDirty = false;
+                _pilotDirty = false;
+                _acarsDirty = false;
+                _vatsimDirty = false;
                 _accountFocus = -1;
                 _accountsOk = true;
-                _accountsMessage = pilot.Length == 0 && acars.Length == 0 ? "Both IDs cleared" : "Saved";
+                _accountsMessage = pilot.Length == 0 && acars.Length == 0 && vatsim.Length == 0 ? "Account IDs cleared" : "Saved";
             }
             catch (Exception ex)
             {
@@ -3143,6 +3261,10 @@ namespace AkiEFB.Bridge
                 case Keys.V:
                     if (!e.Control) { base.OnKeyDown(e); return; }
                     PasteAccount(field);
+                    break;
+                case Keys.C:
+                    if (!e.Control) { base.OnKeyDown(e); return; }
+                    try { if (value.Length > 0) Clipboard.SetText(value); } catch (Exception) { }
                     break;
                 case Keys.A:
                     if (!e.Control) { base.OnKeyDown(e); return; }
@@ -3663,6 +3785,7 @@ namespace AkiEFB.Bridge
                 if (s.Browse.Contains(p)) return 14;
                 if (AccountField(0).Contains(p)) return 16;
                 if (AccountField(1).Contains(p)) return 17;
+                if (AccountField(2).Contains(p)) return 25;
                 if (SaveAccountsButton().Contains(p)) return 18;
                 if (SimulatorField().Contains(p)) return 7;
                 if (TestButton().Contains(p)) return 12;
@@ -3697,7 +3820,7 @@ namespace AkiEFB.Bridge
             {
                 _hover = h;
                 Cursor = (h == 0 && e.Y < 46 * _s) ? Cursors.SizeAll
-                    : (h == 16 || h == 17) ? Cursors.IBeam
+                    : (h == 16 || h == 17 || h == 25) ? Cursors.IBeam
                     : (h == 0 ? Cursors.Default : Cursors.Hand);
                 StartAnim();
             }
@@ -3728,9 +3851,10 @@ namespace AkiEFB.Bridge
             _pressed = 0;
             Point logical = Logical(e);
             bool onTarget = pressed != 0 && pressed == Hit(logical);
-            if (onTarget && (pressed == 16 || pressed == 17))
+            if (onTarget && (pressed == 16 || pressed == 17 || pressed == 25))
             {
-                using (Graphics g = CreateGraphics()) FocusAccount(pressed - 16, Content(logical), g);
+                int fieldIndex = pressed == 25 ? 2 : pressed - 16;
+                using (Graphics g = CreateGraphics()) FocusAccount(fieldIndex, Content(logical), g);
             }
             else
             {
@@ -3773,7 +3897,10 @@ namespace AkiEFB.Bridge
                     catch (Exception ex) { _message = ex.Message; Invalidate(); }
                     break;
                 case 6:
-                    using (var updates = new UpdateForm(_root, _nodeExe, _night, InstallUpdate)) updates.ShowDialog(this);
+                    if (_updateDialogOpen) return;
+                    _updateDialogOpen = true;
+                    try { using (var updates = new UpdateForm(_root, _nodeExe, _night, InstallUpdate)) updates.ShowDialog(this); }
+                    finally { _updateDialogOpen = false; }
                     break;
                 case 7:
                     if (!SimulatorSelectable()) return;

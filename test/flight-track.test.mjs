@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,7 +97,6 @@ test('FlightTrack caps total stored points and round-trips through serialize/res
 
 test('HTTP /api/flight-track restores recovered track segments and supports POST /api/flight-track/clear', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'akiefb-track-http-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const sessionFile = path.join(dir, 'flight-session.json');
   const settingsFile = path.join(dir, 'settings.json');
   await fs.writeFile(settingsFile, JSON.stringify({ simulator: 'xplane' }));
@@ -145,9 +145,15 @@ test('HTTP /api/flight-track restores recovered track segments and supports POST
       AKIEFB_SESSION_FILE: sessionFile,
       AKIEFB_SETTINGS_FILE: settingsFile,
     },
+    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => { try { child.kill(); } catch {} });
+  const closed = once(child, 'close');
+  t.after(async () => {
+    try { child.kill(); } catch {}
+    await closed.catch(() => {});
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
 
   const port = await new Promise((resolve, reject) => {
     let out = '';

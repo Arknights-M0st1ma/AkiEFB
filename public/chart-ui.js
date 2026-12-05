@@ -11,6 +11,13 @@ import {
 import { procedureName } from '/clearance-procedures.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
+import {
+  VATSIM_PREFS_EVENT,
+  createTrafficPoller,
+  formatTrafficAltitude,
+  getTrafficPrefs,
+  setTrafficPrefs,
+} from '/vatsim-client.js';
 
 const $ = id => document.getElementById(id);
 const panel = $('chart-view');
@@ -19,7 +26,6 @@ const routePanel = $('chart-route');
 const layerToggle = $('chart-layers-toggle');
 const layerCount = $('chart-layers-count');
 const routeToggle = $('chart-route-toggle');
-const presetSelect = $('chart-preset');
 const presetButtons = [...layerPanel.querySelectorAll('[data-preset]')];
 const followToggle = $('chart-follow');
 const trackToggle = $('chart-track');
@@ -39,6 +45,8 @@ const routeWeather = createChartWeather($('chart-weather'));
 const checkboxes = [...layerPanel.querySelectorAll('.chart-layer-grid input')];
 const rwyFilterInput = $('chart-rwy-filter');
 const rwyFilterBadge = $('chart-rwy-badge');
+const trafficToggle = $('chart-traffic-toggle');
+const trafficDetailToggle = $('chart-traffic-detail');
 const settingsPresetSelect = $('settings-chart-preset');
 const settingsRwyFilter = $('settings-runway-filter');
 const settingsRwyMode = $('settings-runway-mode');
@@ -46,6 +54,8 @@ const settingsRwyBadge = $('settings-runway-badge');
 const settingsMapSua = $('settings-map-sua');
 const settingsMapTrack = $('settings-map-track');
 const settingsMapRings = $('settings-map-rings');
+const settingsMapTraffic = $('settings-map-traffic');
+const settingsMapTrafficDetail = $('settings-map-traffic-detail');
 const settingsResetMap = $('settings-reset-map');
 const settingsSysState = $('settings-sys-state');
 let activePreset = 'high', latestAirac = null;
@@ -67,7 +77,6 @@ const map = createChartMap({
 });
 map.setPreset(activePreset);
 panel.dataset.vfr = String(CHART_PRESETS[activePreset].vfrLand);
-presetSelect.value = activePreset;
 for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
 
 function symbolIcon(name) {
@@ -149,6 +158,7 @@ function syncTrack(summary) {
   if (!summary) return;
   clearTrackButton.disabled = summary.count === 0 || trackClearBusy;
   if (summary.count === 0) {
+    resetClearTrackConfirm();
     if (trackCount !== 0 || trackVersion !== summary.version) {
       trackVersion = summary.version;
       trackSeq = 0;
@@ -180,8 +190,25 @@ function setTrackVisible(visible) {
   try { localStorage.setItem('akiefb-chart-track-visible', String(showTrack)); } catch { /* Session-only. */ }
 }
 
+let clearTrackConfirmTimer = null;
+function resetClearTrackConfirm() {
+  clearTimeout(clearTrackConfirmTimer);
+  clearTrackConfirmTimer = null;
+  if (!clearTrackButton) return;
+  delete clearTrackButton.dataset.confirm;
+  clearTrackButton.textContent = 'Clear Track';
+}
+
 clearTrackButton.onclick = async () => {
   if (trackClearBusy || clearTrackButton.disabled) return;
+  if (clearTrackButton.dataset.confirm !== 'true') {
+    clearTrackButton.dataset.confirm = 'true';
+    clearTrackButton.textContent = 'Confirm Clear Track';
+    clearTimeout(clearTrackConfirmTimer);
+    clearTrackConfirmTimer = setTimeout(resetClearTrackConfirm, 4000);
+    return;
+  }
+  resetClearTrackConfirm();
   trackClearBusy = true;
   clearTrackButton.disabled = true;
   try {
@@ -282,9 +309,67 @@ if (settingsResetMap) {
     setTrackVisible(true);
     setRingsVisible(true);
     setRunwayFilter(true, 'auto');
+    setTrafficPrefs({ enabled: true, detailed: false });
     if (settingsSysState) settingsSysState.textContent = 'Map defaults restored.';
   };
 }
+
+let trafficAnimTimer = null;
+const trafficPoller = createTrafficPoller({
+  getBounds: () => map.getBounds(),
+  getCallsign: () => plan?.flight?.airline?.callsign || plan?.flight?.number || '',
+  limit: 350,
+  onUpdate(tracker) {
+    renderTrafficFrame(tracker);
+    syncTrafficAnim();
+  },
+});
+
+function renderTrafficFrame(tracker = trafficPoller.tracker) {
+  const { enabled: trafficOn, detailed } = getTrafficPrefs();
+  map.setTraffic(trafficOn ? tracker.sample(Date.now()) : [], detailed);
+}
+
+function syncTrafficAnim() {
+  const shouldRun = !panel.hidden && getTrafficPrefs().enabled && trafficPoller.tracker.hasMotion();
+  if (shouldRun && !trafficAnimTimer) {
+    trafficAnimTimer = setInterval(() => {
+      if (panel.hidden || !getTrafficPrefs().enabled) {
+        clearInterval(trafficAnimTimer);
+        trafficAnimTimer = null;
+        return;
+      }
+      renderTrafficFrame();
+    }, 200);
+  } else if (!shouldRun && trafficAnimTimer) {
+    clearInterval(trafficAnimTimer);
+    trafficAnimTimer = null;
+  }
+}
+
+function syncTrafficControls() {
+  const { enabled: trafficOn, detailed } = getTrafficPrefs();
+  if (trafficToggle) trafficToggle.checked = trafficOn;
+  if (trafficDetailToggle) {
+    trafficDetailToggle.checked = detailed;
+    trafficDetailToggle.disabled = !trafficOn;
+  }
+  if (settingsMapTraffic) settingsMapTraffic.checked = trafficOn;
+  if (settingsMapTrafficDetail) {
+    settingsMapTrafficDetail.checked = detailed;
+    settingsMapTrafficDetail.disabled = !trafficOn;
+  }
+  trafficPoller.setActive(!panel.hidden && trafficOn);
+  renderTrafficFrame();
+  syncTrafficAnim();
+}
+
+if (trafficToggle) trafficToggle.onchange = () => setTrafficPrefs({ enabled: trafficToggle.checked });
+if (trafficDetailToggle) trafficDetailToggle.onchange = () => setTrafficPrefs({ detailed: trafficDetailToggle.checked });
+if (settingsMapTraffic) settingsMapTraffic.onchange = () => setTrafficPrefs({ enabled: settingsMapTraffic.checked });
+if (settingsMapTrafficDetail) settingsMapTrafficDetail.onchange = () => setTrafficPrefs({ detailed: settingsMapTrafficDetail.checked });
+document.addEventListener(VATSIM_PREFS_EVENT, syncTrafficControls);
+syncTrafficControls();
 
 function updateAircraft() {
   if (panel.hidden) return;
@@ -345,6 +430,21 @@ function showInspectCard(feature) {
     title = feature.ident;
     sub = meta.name || '';
     if (meta.freq) rows.push(['Frequency', `${meta.freq} kHz`]);
+    const coord = formatCoord(feature.lat, feature.lon);
+    if (coord) rows.push(['Position', coord]);
+  } else if (feature.kind === 'traffic') {
+    badge = 'VATSIM';
+    tone = 'traffic';
+    title = meta.callsign || feature.ident;
+    const depArr = meta.departure || meta.arrival ? `${meta.departure || '—'} → ${meta.arrival || '—'}` : '';
+    sub = [meta.aircraft, depArr].filter(Boolean).join(' · ') || 'VATSIM Pilot';
+    const altText = formatTrafficAltitude(meta.altitude);
+    const filed = meta.filedAltitude ? ` (Filed ${/^\d+$/u.test(meta.filedAltitude) && Number(meta.filedAltitude) >= 18000 ? 'FL' + Math.round(Number(meta.filedAltitude) / 100) : meta.filedAltitude})` : '';
+    rows.push(['Altitude', `${altText}${filed}`]);
+    rows.push(['Speed / Hdg', `${meta.groundspeed ?? 0} kt · ${String(meta.heading ?? 0).padStart(3, '0')}°`]);
+    if (meta.transponder) rows.push(['Squawk', meta.transponder]);
+    if (meta.cid) rows.push(['Pilot', meta.name ? `${meta.name} (${meta.cid})` : `CID ${meta.cid}`]);
+    if (meta.route) rows.push(['Route', meta.route.length > 96 ? meta.route.slice(0, 96) + '…' : meta.route]);
     const coord = formatCoord(feature.lat, feature.lon);
     if (coord) rows.push(['Position', coord]);
   } else if (feature.kind === 'ils') {
@@ -431,6 +531,7 @@ if (inspectClose) inspectClose.onclick = () => closeInspectCard(true);
 function openLayers(open) {
   layerPanel.hidden = !open;
   layerToggle.setAttribute('aria-expanded', String(open));
+  if (!open) resetClearTrackConfirm();
 }
 function openRoute(open) {
   routeOpen = open;
@@ -657,6 +758,7 @@ const CORE_CHART_LAYERS = new Set(['high', 'low', 'airports', 'fixes', 'vor', 'n
 
 function scheduleLayers(bounds) {
   if (panel.hidden) return;
+  trafficPoller.scheduleViewportRefresh();
   clearTimeout(timer);
   controller?.abort();
   if (!enabled.size) {
@@ -737,11 +839,16 @@ export function refreshChart() {
     fitPending = false;
     map.fit();
   } else map.refresh();
+  trafficPoller.setActive(true);
+  renderTrafficFrame();
+  syncTrafficAnim();
 }
 
 export function suspendChart() {
   clearTimeout(timer);
   controller?.abort();
+  trafficPoller.setActive(false);
+  if (trafficAnimTimer) { clearInterval(trafficAnimTimer); trafficAnimTimer = null; }
   routeWeather.show(false);
   for (const entry of Object.values(terminals)) {
     entry.request?.abort();
@@ -802,7 +909,6 @@ function updateLayers() {
   activePreset = matchChartPreset(enabled);
   const vfr = activePreset === 'vfr';
   panel.dataset.vfr = String(vfr);
-  presetSelect.value = activePreset;
   if (settingsPresetSelect) settingsPresetSelect.value = activePreset;
   if (settingsMapSua) settingsMapSua.checked = enabled.has('sua');
   for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
@@ -811,11 +917,8 @@ function updateLayers() {
   map.refresh();
 }
 layerPanel.onchange = event => {
-  if (event.target === rwyFilterInput) return;
+  if (event.target === rwyFilterInput || event.target === trafficToggle || event.target === trafficDetailToggle) return;
   updateLayers();
-};
-presetSelect.onchange = () => {
-  if (Object.hasOwn(CHART_PRESETS, presetSelect.value)) applyPreset(presetSelect.value);
 };
 for (const btn of presetButtons) {
   btn.onclick = () => applyPreset(btn.dataset.preset);

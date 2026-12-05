@@ -53,8 +53,9 @@ test('release notes run newest first', () => {
 test('the launcher posts the account keys the service validates', () => {
   const request = bridge.split('\n').find(line => line.includes('string body =') && line.includes('simbriefPilotId'));
   assert.ok(request, 'the launcher no longer builds a settings request');
-  assert.ok(request.includes('hoppieAcarsId'), 'the request must carry both IDs');
-  for (const key of ['simbriefPilotId', 'hoppieAcarsId']) {
+  assert.ok(request.includes('hoppieAcarsId'), 'the request must carry Hoppie ACARS ID');
+  assert.ok(request.includes('vatsimCid'), 'the request must carry VATSIM CID');
+  for (const key of ['simbriefPilotId', 'hoppieAcarsId', 'vatsimCid']) {
     assert.ok(service.includes(`'${key}'`), `the service no longer accepts ${key}`);
   }
 });

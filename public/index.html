@@ -148,6 +148,23 @@
         </div>
       </div>
     </div>
+    <div id="cabin-strip" class="cabin-strip" aria-label="Announcement queue and schedule">
+      <div class="cabin-slot" data-slot="previous">
+        <span class="cabin-slot-k">Previous</span>
+        <strong id="cabin-prev-name">—</strong>
+        <small id="cabin-prev-meta">None played</small>
+      </div>
+      <div id="cabin-now-slot" class="cabin-slot" data-slot="now" data-state="idle">
+        <span class="cabin-slot-k">Now Playing</span>
+        <strong id="cabin-now-name">Standby</strong>
+        <small id="cabin-now-meta">No active audio</small>
+      </div>
+      <div id="cabin-next-slot" class="cabin-slot" data-slot="next" data-state="idle">
+        <span class="cabin-slot-k">Up Next</span>
+        <strong id="cabin-next-name">—</strong>
+        <small id="cabin-next-trigger"></small>
+      </div>
+    </div>
     <div id="cabin-events" class="cabin-events"></div>
   </div>
 </section>
@@ -382,6 +399,13 @@
             <label><input type="checkbox" value="sua"><i class="chart-key sua"></i><span>P / R / D</span></label>
           </div>
         </div>
+        <div class="chart-layer-group">
+          <span class="chart-layer-heading">VATSIM Traffic</span>
+          <div class="chart-layer-grid">
+            <label><input id="chart-traffic-toggle" type="checkbox" checked><i class="chart-key traffic"></i><span>Traffic</span></label>
+            <label><input id="chart-traffic-detail" type="checkbox"><i class="chart-key traffic-detail"></i><span>Detailed</span></label>
+          </div>
+        </div>
         <div class="chart-layer-group chart-layer-filter-row">
           <label class="chart-rwy-toggle">
             <input id="chart-rwy-filter" type="checkbox" checked>
@@ -389,18 +413,13 @@
             <small id="chart-rwy-badge" class="chart-rwy-badge">Auto</small>
           </label>
         </div>
+        <div class="chart-layer-group chart-layer-actions">
+          <button id="chart-track-clear" class="chart-clear-track-btn" type="button" title="Clear recorded flight track" disabled>Clear Track</button>
+        </div>
       </div>
     </div>
-    <select id="chart-preset" class="chart-preset-select" aria-label="Chart preset">
-      <option value="high">High Enroute</option>
-      <option value="low">Low Enroute</option>
-      <option value="terminal">Terminal</option>
-      <option value="vfr">VFR</option>
-      <option value="custom" hidden>Custom</option>
-    </select>
     <button id="chart-airport" type="button">Airport</button>
     <button id="chart-track" type="button" aria-pressed="true" title="Show or hide historical flight track">Track</button>
-    <button id="chart-track-clear" type="button" title="Clear recorded flight track" disabled>Clear Track</button>
     <button id="chart-rings" type="button" aria-pressed="true" title="Show or hide aircraft range rings">Rings</button>
   </div>
   <button id="chart-route-toggle" class="chart-route-toggle" type="button" aria-controls="chart-route" aria-expanded="false">
@@ -472,6 +491,8 @@
         <input id="gm-stand" placeholder="A21" autocomplete="off" autocapitalize="characters" spellcheck="false">
         <button>Find</button>
       </form>
+      <button id="gm-traffic" type="button" aria-pressed="true" title="Show or hide VATSIM traffic">Traffic</button>
+      <button id="gm-traffic-detail" type="button" aria-pressed="false" title="Toggle detailed VATSIM traffic labels">Detail</button>
     </div>
     <div class="gm-status">
       <p id="gm-stand-state" role="status" hidden></p>
@@ -488,6 +509,17 @@
     <button id="gm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
   </div>
   <p id="gm-empty" class="gm-empty" role="status">Select an airport to show its map.</p>
+  <aside id="gm-inspect" class="gm-inspect" role="region" aria-label="Traffic details" hidden>
+    <header class="gm-inspect-head">
+      <span class="gm-inspect-badge">VATSIM</span>
+      <div class="gm-inspect-titles">
+        <strong id="gm-inspect-title"></strong>
+        <small id="gm-inspect-sub"></small>
+      </div>
+      <button id="gm-inspect-close" class="gm-inspect-close" type="button" aria-label="Close traffic details">×</button>
+    </header>
+    <dl id="gm-inspect-rows" class="gm-inspect-rows"></dl>
+  </aside>
   <footer class="gm-footer" id="gm-info" hidden>
     <h1 id="gm-state"></h1>
     <div class="gm-credits">
@@ -766,6 +798,7 @@
             <dl class="settings-kv">
               <div><dt>SimBrief Pilot ID</dt><dd id="settings-simbrief-id">—</dd></div>
               <div><dt>Hoppie ACARS</dt><dd id="settings-hoppie-state">—</dd></div>
+              <div><dt>VATSIM CID</dt><dd id="settings-vatsim-cid">—</dd></div>
             </dl>
             <p class="settings-help">Managed in AkiEFB Launcher → Settings → Accounts.</p>
             <p id="settings-message" role="status"></p>
@@ -839,6 +872,14 @@
             <label class="settings-switch">
               <span>Aircraft range rings</span>
               <input id="settings-map-rings" type="checkbox" checked>
+            </label>
+            <label class="settings-switch">
+              <span>VATSIM live traffic</span>
+              <input id="settings-map-traffic" type="checkbox" checked>
+            </label>
+            <label class="settings-switch">
+              <span>Detailed traffic labels</span>
+              <input id="settings-map-traffic-detail" type="checkbox">
             </label>
           </div>
         </section>

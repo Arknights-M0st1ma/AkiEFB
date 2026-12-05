@@ -1,6 +1,7 @@
 // Canvas airport map with local geometry, runways, stands and own aircraft.
 import { bindMapGestures } from '/map-gestures.js';
 import { paletteFor } from '/map-palette.js';
+import { formatTrafficLabel } from '/vatsim-client.js';
 import {
   REF_ZOOM, alongLine, createFrame, findStand, fitView, metersPerPixel, placeLabels, ringCenter, runwayOutline, standIdent, taxiwayName,
 } from '/ground-model.js';
@@ -18,16 +19,19 @@ const textStyles = colors => ({
   hotspot: { font: `700 11px ${FONT}`, color: colors.labelHotspot },
   stand: { font: `400 11px ${FONT}`, color: colors.labelStand, fill: colors.labelStandFill, edge: colors.labelStandEdge },
   selected: { font: `700 13px ${FONT}`, color: colors.labelSelected, fill: colors.labelSelectedFill, edge: colors.labelSelectedEdge },
-  aircraft: { font: `700 11px ${FONT}`, color: colors.labelAircraft },
+  aircraft: { font: `700 12px ${FONT}`, color: colors.labelAircraft },
 });
 const MIN_ZOOM = { runway: 11.5, taxiway: 14.25, terminal: 14.4, hotspot: 14.4, apron: 15.4, deicing: 15.4, stand: 14.6, standDot: 13.8 };
 // Unit airliner, nose up, one aircraft length tall.
 const AIRCRAFT = new Path2D('M0 -.5L.06 -.38L.06 -.1L.5 .08L.5 .15L.06 .06L.05 .32L.18 .42L.18 .47L0 .43L-.18 .47L-.18 .42L-.05 .32L-.06 .06L-.5 .15L-.5 .08L-.06 -.1L-.06 -.38Z');
+// Minimalist directional chevron arrow for VATSIM traffic targets.
+const TRAFFIC_ARROW = new Path2D('M0 -.5L.38 .42L0 .18L-.38 .42Z');
 
-export function createGroundMap({ box, canvas, onUserMove }) {
+export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
   const context = canvas.getContext('2d');
   let view = null, frame = null, data = null, groups = [], labels = [], bounds = null;
   let selectedStand = null, touchdown = null, aircraft = null, following = false, needsFit = false;
+  let trafficList = [], trafficDetailed = false, trafficHits = [], inspectedTrafficKey = null;
   let width = 0, height = 0, ratio = 1;
   const measured = new Map();
 
@@ -319,7 +323,6 @@ export function createGroundMap({ box, canvas, onUserMove }) {
         priority: selected ? -1 : label.priority,
       });
     }
-    if (aircraft) drawAircraft(screen, colors, styles);
     if (selectedStand) {
       const [x, y] = screen(...frame.toLocal(selectedStand.lat, selectedStand.lon));
       context.strokeStyle = colors.selected; context.lineWidth = 1.5;
@@ -362,31 +365,128 @@ export function createGroundMap({ box, canvas, onUserMove }) {
       context.fillText(text, 0, 0);
       context.restore();
     }
+    // Draw live VATSIM traffic above airport labels and beneath ownship.
+    drawTraffic(screen, colors);
+    // Draw ownship above airport labels and traffic so nothing obscures the user's aircraft.
+    if (aircraft) drawAircraft(screen, colors, styles);
+  }
+
+  function drawTraffic(screen, colors) {
+    trafficHits = [];
+    if (!trafficList.length) return;
+    const labelFont = `700 10.5px ${FONT}`;
+    const detailFont = `500 9.5px "EFB Mono", monospace`;
+    for (const pilot of trafficList) {
+      const [x, y] = screen(...frame.toLocal(pilot.lat, pilot.lon));
+      if (x < -70 || y < -70 || x > width + 70 || y > height + 70) continue;
+      const size = Math.max(16, Math.min(34, 30 / metersPerPixel(pilot.lat, view.zoom)));
+      const key = `${pilot.cid}:${pilot.callsign}`;
+      if (inspectedTrafficKey === key) {
+        context.save();
+        context.beginPath();
+        context.arc(x, y, Math.max(13, size * 0.62), 0, Math.PI * 2);
+        context.strokeStyle = colors.trafficBody;
+        context.lineWidth = 1.8;
+        context.stroke();
+        context.restore();
+      }
+      context.save();
+      context.translate(x, y);
+      context.rotate((pilot.heading ?? 0) * Math.PI / 180);
+      context.scale(size, size);
+      context.lineJoin = 'miter';
+      context.miterLimit = 3;
+      context.fillStyle = colors.trafficBody;
+      context.fill(TRAFFIC_ARROW);
+      context.strokeStyle = colors.trafficOutline;
+      context.lineWidth = 0.9 / size;
+      context.stroke(TRAFFIC_ARROW);
+      context.restore();
+
+      trafficHits.push({ x, y, radius: Math.max(16, size * 0.65), key, pilot });
+
+      if (view.zoom >= 13.2) {
+        const { primary, details } = formatTrafficLabel(pilot, trafficDetailed, { surface: true });
+        context.save();
+        context.font = labelFont;
+        let boxW = context.measureText(primary).width;
+        if (details.length) {
+          context.font = detailFont;
+          for (const line of details) boxW = Math.max(boxW, context.measureText(line).width);
+        }
+        const padX = 5, padY = 3, lineH = 11.5;
+        const totalW = Math.ceil(boxW + padX * 2);
+        const totalH = Math.ceil(12.5 + details.length * lineH + padY * 2);
+        const bx = Math.round(x + size * 0.42 + 5);
+        const by = Math.round(y - totalH / 2);
+        context.fillStyle = colors.labelTrafficFill;
+        context.strokeStyle = colors.labelTrafficEdge;
+        context.lineWidth = 1;
+        context.fillRect(bx, by, totalW, totalH);
+        context.strokeRect(bx, by, totalW, totalH);
+        context.textAlign = 'left';
+        context.textBaseline = 'top';
+        context.fillStyle = colors.labelTraffic;
+        context.font = labelFont;
+        context.fillText(primary, bx + padX, by + padY);
+        if (details.length) {
+          context.font = detailFont;
+          details.forEach((line, idx) => {
+            context.fillText(line, bx + padX, by + padY + 12.5 + idx * lineH);
+          });
+        }
+        context.restore();
+      }
+    }
   }
 
   function drawAircraft(screen, colors, styles) {
     const [x, y] = screen(...frame.toLocal(aircraft.lat, aircraft.lon));
-    if (x < -60 || y < -60 || x > width + 60 || y > height + 60) return;
-    // True to scale when zoomed in (about 40 m long), never smaller than a readable symbol.
-    const size = Math.max(20, 40 / metersPerPixel(aircraft.lat, view.zoom));
+    if (x < -90 || y < -90 || x > width + 90 || y > height + 90) return;
+    // True to scale when zoomed in (~52 m airliner), with a prominent 30 px minimum floor.
+    const size = Math.max(30, 52 / metersPerPixel(aircraft.lat, view.zoom));
+    const haloRadius = Math.max(20, size * 0.66);
+
+    // Subtle locator halo ring so ownship stands out immediately against runways and aprons.
+    context.save();
+    context.fillStyle = colors.aircraftHalo;
+    context.beginPath();
+    context.arc(x, y, haloRadius, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = colors.aircraftBody;
+    context.globalAlpha = 0.55;
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.restore();
+
     context.save();
     context.translate(x, y);
     context.rotate((aircraft.headingTrue ?? 0) * Math.PI / 180);
     context.scale(size, size);
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    // High-contrast outer casing separates ownship cleanly from dark runways and white markings.
+    context.strokeStyle = colors.aircraftCasing;
+    context.lineWidth = 4.4 / size;
+    context.stroke(AIRCRAFT);
     context.fillStyle = colors.aircraftBody;
+    context.fill(AIRCRAFT);
     context.strokeStyle = colors.aircraftOutline;
     context.lineWidth = 1.5 / size;
-    context.fill(AIRCRAFT);
     context.stroke(AIRCRAFT);
     context.restore();
+
     if (aircraft.label) {
       context.font = styles.aircraft.font;
       context.textAlign = 'left';
       context.textBaseline = 'middle';
-      context.lineWidth = 3; context.strokeStyle = colors.halo;
-      context.strokeText(aircraft.label, x + size * .45 + 4, y + size * .45);
+      context.lineWidth = 3.5;
+      context.strokeStyle = colors.halo;
+      const lx = x + haloRadius * 0.72 + 6;
+      const ly = y + haloRadius * 0.72;
+      context.strokeText(aircraft.label, lx, ly);
       context.fillStyle = styles.aircraft.color;
-      context.fillText(aircraft.label, x + size * .45 + 4, y + size * .45);
+      context.fillText(aircraft.label, lx, ly);
     }
   }
 
@@ -394,6 +494,16 @@ export function createGroundMap({ box, canvas, onUserMove }) {
     minZoom: 11, maxZoom: 21.5,
     getView: () => data && view ? view : null,
     drawView(next) { view = next; following = false; draw(); onUserMove?.(); },
+    onTap(x, y) {
+      let best = null, bestDist = Infinity;
+      for (const hit of trafficHits) {
+        const d = Math.hypot(x - hit.x, y - hit.y);
+        if (d <= hit.radius && d < bestDist) { bestDist = d; best = hit; }
+      }
+      inspectedTrafficKey = best?.key ?? null;
+      draw();
+      onInspect?.(best?.pilot ?? null);
+    },
   });
 
   function setView(next) { gestures.finish(); view = next; needsFit = false; draw(); }
@@ -426,6 +536,16 @@ export function createGroundMap({ box, canvas, onUserMove }) {
       aircraft = next;
       if (aircraft && following && frame && !gestures.active) view = { lat: aircraft.lat, lon: aircraft.lon, zoom: Math.max(view?.zoom ?? 16, 15.5) };
       if (!gestures.active) draw();
+    },
+    setTraffic(list, detailed = trafficDetailed) {
+      trafficList = Array.isArray(list) ? list : [];
+      trafficDetailed = Boolean(detailed);
+      if (data && !gestures.active) draw();
+    },
+    clearInspection() {
+      if (inspectedTrafficKey === null) return;
+      inspectedTrafficKey = null;
+      if (data) draw();
     },
     follow(on) {
       following = Boolean(on && aircraft);

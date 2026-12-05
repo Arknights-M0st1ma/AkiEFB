@@ -90,16 +90,31 @@ export class Cabin {
     this.musicVolume = defaultMusicVolume;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
     this.queue = [];
+    this.previous = null;
     this.fadingMusic = new Set();
   }
   file(id) { return join(this.root, this.pack, 'audio', id + '.mp3'); }
   events(pack = this.pack) {
     return cabinRules[pack].map(([id]) => id).filter(id => existsSync(join(this.root, pack, 'audio', id + '.mp3')));
   }
+  upcoming(available = this.events()) {
+    if (this.queue.length) return { id: this.queue[0].id, trigger: 'Queued · plays next', queued: true };
+    if (this.flight?.finished || !available.length) return null;
+    return this.rules.nextUpcoming(new Set(available), {
+      out: Boolean(this.flight?.out),
+      doorsClosed: Boolean(this.flight?.doorsClosed),
+      airborne: Boolean(this.flight?.airborne),
+      currentId: this.current?.id ?? null,
+    });
+  }
   state() {
+    const events = this.events();
     return {
       pack: this.pack, packs: Object.entries(cabinPackNames).map(([id, name]) => ({ id, name })),
-      events: this.events(), auto: this.auto, current: this.current?.id ?? null,
+      events, auto: this.auto,
+      previous: this.previous ?? null,
+      current: this.current?.id ?? null,
+      next: this.upcoming(events),
       queued: this.queue.map(item => item.id), error: this.error ?? null,
       volume: this.volume, musicVolume: this.musicVolume,
       available: this.availableMusic(),
@@ -120,6 +135,7 @@ export class Cabin {
           this.stopMusic();
           this.pack = body.pack;
           this.auto = false;
+          this.previous = null;
           this.rules = new CabinRules(cabinRules[this.pack], this.random);
           if (this.flight) this.updateMusic(this.snapshot, cabinSample(this.snapshot));
         }
@@ -210,12 +226,14 @@ export class Cabin {
     this.stop();
     this.stopMusic();
     this.flight = null;
+    this.previous = null;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
   }
   serialize() {
     return {
       pack: this.pack,
       auto: this.auto,
+      previous: this.previous ?? null,
       flightKey: this.flightKey ?? null,
       simulator: this.simulator ?? null,
       flight: this.flight ? {
@@ -241,6 +259,7 @@ export class Cabin {
     }
     this.flightKey = typeof saved.flightKey === 'string' ? saved.flightKey : (snapshot?.live?.flightKey ?? null);
     this.simulator = typeof saved.simulator === 'string' ? saved.simulator : (snapshot?.simulator ?? null);
+    this.previous = typeof saved.previous === 'string' ? saved.previous : null;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
     if (saved.rules) this.rules.restore(saved.rules);
     if (saved.flight && typeof saved.flight === 'object') {
@@ -400,7 +419,10 @@ export class Cabin {
       await this.play(this.file(id), controller.signal, {
         masterVolume: this.volume, setVolume: update => { current.setVolume = update; },
       });
-      if (!controller.signal.aborted && rules === this.rules) rules.complete(id);
+      if (!controller.signal.aborted && rules === this.rules) {
+        this.previous = id;
+        rules.complete(id);
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         this.error = error.message;

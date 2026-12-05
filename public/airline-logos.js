@@ -4,7 +4,7 @@
 export const pngLogos = Object.freeze(['ADO', 'SKY']);
 
 export const nightLogos = Object.freeze([
-  'AFR', 'BAW', 'CCA', 'CPA', 'CSN', 'DAL', 'DLH', 'FIN', 'JAL', 'KLM', 'SIA',
+  'AFL', 'AFR', 'BAW', 'CCA', 'CPA', 'CSN', 'DAL', 'DLH', 'FIN', 'JAL', 'KLM', 'SIA',
 ]);
 
 /** Path of the mark for a SimBrief ICAO airline code, or null when there is none. */

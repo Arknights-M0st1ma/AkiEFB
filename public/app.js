@@ -199,7 +199,10 @@ function render(p) {
   const d=t.offBlockUnix == null ? null : new Date(t.offBlockUnix*1000);
   text('day',d?.getUTCDate()); text('month',d?.toLocaleDateString('en-GB',{timeZone:'UTC',weekday:'short'}));
   text('from',f.origin);text('to',f.destination);text('from-iata',f.originIata);text('to-iata',f.destinationIata);text('offblock',utc(t.offBlockUnix)+'Z');text('onblock',utc(t.onBlockUnix)+'Z');text('departure-local',formatLocalTime(t.offBlockUnix,f.originTimeZone));text('arrival-local',formatLocalTime(t.onBlockUnix,f.destinationTimeZone));
-  text('duration',hhmm(t.enrouteSeconds));text('block-header',hhmm(t.onBlockUnix != null && t.offBlockUnix != null ? t.onBlockUnix-t.offBlockUnix : null));text('unit-label',`× 1,000 ${unit}`);text('unit-full',`× 1,000 ${unit}`);
+  const planBlockSec = t.estimatedBlockSeconds
+    ?? (t.estimatedOnBlockUnix != null && t.estimatedOffBlockUnix != null ? t.estimatedOnBlockUnix - t.estimatedOffBlockUnix : null)
+    ?? (t.onBlockUnix != null && t.offBlockUnix != null ? t.onBlockUnix - t.offBlockUnix : null);
+  text('duration',hhmm(t.enrouteSeconds));text('block-header',hhmm(planBlockSec));text('unit-label',`× 1,000 ${unit}`);text('unit-full',`× 1,000 ${unit}`);
   const massSuffix=unit==='KG'?'T':unit==='LB'?'klb':'';
   text('final-fuel',mass(fuel.ramp));text('final-fuel-unit',massSuffix);text('alternate',f.alternate);text('load-zfw',mass(weights.zeroFuel));text('load-zfw-unit',massSuffix);text('release',p.release);
   text('cruise',f.cruiseAltitudeFt == null ? null : `FL${f.cruiseAltitudeFt/100}`);text('airac',p.airac);
@@ -300,6 +303,7 @@ $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
         const b = await r.json();
         text('settings-simbrief-id', b.simbriefPilotId || 'Not set');
         text('settings-hoppie-state', b.hoppieAcarsId ? 'Configured' : 'Not set');
+        text('settings-vatsim-cid', b.vatsimCid || 'Not set');
       }
     } catch { /* Keep previous readout. */ }
     try {
@@ -367,7 +371,20 @@ function showView(view, airportRole) {
 }
 const bottomNav = document.querySelector('.bottom-nav');
 bottomNav.querySelector('[data-view="overview"]').after(bottomNav.querySelector('[data-view="chart"]'));
-document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>showView(button.dataset.view));
+function isAircraftOnGround() {
+  const { snapshot, fresh } = currentLive();
+  return Boolean(fresh && snapshot?.latest?.onGround === true);
+}
+document.querySelectorAll('[data-view]').forEach(button => {
+  button.onclick = () => {
+    const target = button.dataset.view;
+    if (target === 'chart' && activeView !== 'chart' && activeView !== 'ground' && isAircraftOnGround()) {
+      openGround({ autoGround: true });
+      return;
+    }
+    showView(target);
+  };
+});
 $('fmc-open').onclick=()=>showView('fmc');
 $('fmc-back').onclick=()=>showView('overview');
 $('otp-open').onclick=()=>showView('otp');

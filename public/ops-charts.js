@@ -23,6 +23,24 @@ function channels(landing) {
 
 export const hasOpsTraces = landing => Boolean(landing && channels(landing).length);
 
+/**
+ * ICAO Annex 14 Table 5-1 aiming point & touchdown zone marking distances (meters past landing threshold)
+ * based on Landing Distance Available (LDA).
+ */
+export function icaoRunwayMarkings(lengthM) {
+  const lda = finite(lengthM) && lengthM > 0 ? lengthM : 3000;
+  if (lda >= 2400) {
+    return { aimingM: 400, aimingLenM: 55, tdz: [150, 300, 600, 750, 900].filter(d => d < lda) };
+  }
+  if (lda >= 1200) {
+    return { aimingM: 300, aimingLenM: 45, tdz: [150, 450, 600, 750, 900].filter(d => d < lda) };
+  }
+  if (lda >= 800) {
+    return { aimingM: 250, aimingLenM: 30, tdz: [150, 450].filter(d => d < lda) };
+  }
+  return { aimingM: 150, aimingLenM: 30, tdz: [] };
+}
+
 function scaleTicks(points) {
   const values = points.map(point => point.value);
   const low = Math.min(...values);
