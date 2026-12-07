@@ -35,7 +35,13 @@
   <div class="date-cell"><b id="day">—</b><small id="month">—</small></div>
   <div class="flight-route"><div><b id="from">—</b><span id="offblock">—</span><small id="from-iata" class="airport-iata">—</small><small id="departure-local">—</small></div><span class="plane"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg></span><div><b id="to">—</b><span id="onblock">—</span><small id="to-iata" class="airport-iata">—</small><small id="arrival-local">—</small></div></div>
   <div class="header-times"><div><small>Flight time</small><b id="duration">—</b></div><div><small>Block time</small><b id="block-header">—</b></div></div>
-  <button class="notepad-button" id="notepad-open">Notepad <span>⌁</span></button>
+  <div class="topbar-mid">
+    <button id="icing-pill" class="icing-pill" type="button" role="status" aria-live="polite" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6 4.9 18M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M4.5 9.5 7 12l-2.5 2.5M19.5 9.5 17 12l2.5 2.5"/></svg>
+      <span id="icing-pill-text"></span>
+    </button>
+    <button class="notepad-button" id="notepad-open">Notepad <span>⌁</span></button>
+  </div>
   <div class="header-actions"><button id="refresh" class="icon-button" aria-label="SimBrief flight setup" title="Import a flight plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 12a7.5 7.5 0 1 1-2-6"/></svg></button>
   <span id="data-state" class="connection" role="status" title="SimBrief">○</span>
   <span class="sim-status" title="X-Plane disconnected"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M6 12h12M12 6v12"/></svg></span>
@@ -363,11 +369,21 @@
     </div>
   </div>
   <div class="chart-toolbar">
+    <div class="map-mode-switch" role="group" aria-label="Map mode">
+      <button id="chart-mode-enroute" class="map-mode-btn" type="button" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>
+        <span>ENROUTE</span>
+      </button>
+      <button id="chart-airport" class="map-mode-btn" type="button" aria-pressed="false" title="Switch to Airport Ground Map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3 5 21M17.5 3 19 21M12 5v2.5M12 10.5v3M12 16.5V20"/></svg>
+        <span>AIRPORT MAP</span>
+      </button>
+    </div>
     <div class="chart-layers">
       <button id="chart-layers-toggle" class="chart-layers-btn" type="button" aria-controls="chart-layers" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></svg>
         <span>Layers</span>
-        <span id="chart-layers-count" class="chart-layers-count">5</span>
+        <span id="chart-layers-count" class="chart-layers-count">6</span>
       </button>
       <div id="chart-layers" class="chart-layer-list" role="group" aria-label="Map layers" hidden>
         <div class="chart-preset-grid" role="group" aria-label="Chart style presets">
@@ -400,10 +416,9 @@
           </div>
         </div>
         <div class="chart-layer-group">
-          <span class="chart-layer-heading">VATSIM Traffic</span>
+          <span class="chart-layer-heading">Weather</span>
           <div class="chart-layer-grid">
-            <label><input id="chart-traffic-toggle" type="checkbox" checked><i class="chart-key traffic"></i><span>Traffic</span></label>
-            <label><input id="chart-traffic-detail" type="checkbox"><i class="chart-key traffic-detail"></i><span>Detailed</span></label>
+            <label><input id="chart-sigwx-toggle" type="checkbox" checked><i class="chart-key sigwx"></i><span>SIGWX</span></label>
           </div>
         </div>
         <div class="chart-layer-group chart-layer-filter-row">
@@ -418,7 +433,6 @@
         </div>
       </div>
     </div>
-    <button id="chart-airport" type="button">Airport</button>
     <button id="chart-track" type="button" aria-pressed="true" title="Show or hide historical flight track">Track</button>
     <button id="chart-rings" type="button" aria-pressed="true" title="Show or hide aircraft range rings">Rings</button>
   </div>
@@ -467,6 +481,14 @@
     <dl id="chart-inspect-rows" class="chart-inspect-rows"></dl>
     <div id="chart-inspect-actions" class="chart-inspect-actions" hidden></div>
   </aside>
+  <div id="chart-traffic-widget" class="chart-traffic-widget" role="group" aria-label="VATSIM traffic controls">
+    <button id="chart-traffic-pill" class="chart-traffic-btn" type="button" aria-pressed="true" title="Toggle live VATSIM traffic">
+      <svg class="chart-traffic-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 13.8 8 10.6 2.5 13.8Z"/></svg>
+      <span>VATSIM</span>
+      <span id="chart-traffic-count" class="chart-traffic-count">0</span>
+    </button>
+    <button id="chart-traffic-detail-pill" class="chart-traffic-detail-btn" type="button" aria-pressed="false" title="Switch between compact and detailed traffic labels">Compact</button>
+  </div>
   <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
 </section>
@@ -478,7 +500,16 @@
   </div>
   <header class="gm-toolbar">
     <div class="gm-airports">
-      <button id="gm-chart" type="button" aria-label="Back to enroute map">‹ Map</button>
+      <div class="map-mode-switch" role="group" aria-label="Map mode">
+        <button id="gm-chart" class="map-mode-btn" type="button" aria-pressed="false" aria-label="Switch to Enroute map">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>
+          <span>ENROUTE</span>
+        </button>
+        <button id="gm-mode-airport" class="map-mode-btn" type="button" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3 5 21M17.5 3 19 21M12 5v2.5M12 10.5v3M12 16.5V20"/></svg>
+          <span>AIRPORT MAP</span>
+        </button>
+      </div>
       <div id="gm-stations" class="gm-stations" role="group" aria-label="Flight airports"></div>
       <form id="gm-airport-form" class="gm-field">
         <input id="gm-icao" aria-label="Airport ICAO" placeholder="ICAO" maxlength="4" pattern="[A-Za-z0-9]{4}" autocomplete="off" autocapitalize="characters" required>
@@ -491,6 +522,7 @@
         <input id="gm-stand" placeholder="A21" autocomplete="off" autocapitalize="characters" spellcheck="false">
         <button>Find</button>
       </form>
+      <button id="gm-track" type="button" aria-pressed="true" title="Show or hide historical flight track">Track</button>
       <button id="gm-traffic" type="button" aria-pressed="true" title="Show or hide VATSIM traffic">Traffic</button>
       <button id="gm-traffic-detail" type="button" aria-pressed="false" title="Toggle detailed VATSIM traffic labels">Detail</button>
     </div>
@@ -694,9 +726,15 @@
 </section>
 <section id="ops-view" class="ops-view" aria-labelledby="ops-title" hidden>
   <header class="ops-head">
-    <h1 id="ops-title">Flight Conclusion</h1>
-    <p id="ops-state" role="status">Loading flight conclusion…</p>
+    <button type="button" id="ops-back" class="ops-back" hidden>‹ History</button>
+    <h1 id="ops-title">Flight History</h1>
+    <p id="ops-state" role="status">Loading flight history…</p>
+    <button type="button" id="ops-delete" class="ops-delete" hidden>Delete</button>
   </header>
+  <div id="ops-history" class="ops-history" hidden>
+    <div id="ops-history-list" class="ops-history-grid" role="list" aria-label="Saved flight reports"></div>
+    <p id="ops-history-empty" class="ops-history-empty" hidden>No saved flight reports yet.</p>
+  </div>
   <div id="ops-report" hidden>
     <section class="flight-card" aria-label="Flight">
       <div class="flight-top">
@@ -741,6 +779,16 @@
         </section>
       </div>
       <section id="ops-analysis" class="analysis" aria-labelledby="ops-approach-title">
+        <section id="ops-track-section" class="ops-track-section" aria-labelledby="ops-track-title" hidden>
+          <div class="ops-track-head">
+            <h2 id="ops-track-title">Flight track</h2>
+            <span class="ops-track-key"><i class="flown"></i>Flown &nbsp; <i class="planned"></i>Plan</span>
+          </div>
+          <div class="ops-track-frame">
+            <svg id="ops-track-base" class="ops-track-base" aria-hidden="true"></svg>
+            <svg id="ops-track-overlay" class="ops-track-overlay" role="img" aria-label="Flight track preview map"></svg>
+          </div>
+        </section>
         <h2 id="ops-approach-title">Approach</h2>
         <p id="ops-trace-key" class="trace-key"></p>
         <p id="ops-trace-state" class="ops-note"></p>
@@ -825,6 +873,13 @@
             </dl>
             <button type="button" class="secondary settings-action" id="settings-open-efficiency">Connection &amp; Efficiency…</button>
           </div>
+          <div class="settings-section">
+            <h3>Weather Advisories</h3>
+            <label class="settings-switch">
+              <span>Auto-popup Ice Conditions advisory</span>
+              <input id="settings-icing-popup" type="checkbox" checked>
+            </label>
+          </div>
         </section>
 
         <section id="settings-pane-map" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-map" hidden>
@@ -864,6 +919,10 @@
             <label class="settings-switch">
               <span>Special-use airspace (P / R / D)</span>
               <input id="settings-map-sua" type="checkbox">
+            </label>
+            <label class="settings-switch">
+              <span>Significant weather (SIGWX)</span>
+              <input id="settings-map-sigwx" type="checkbox" checked>
             </label>
             <label class="settings-switch">
               <span>Historical flight track</span>
@@ -948,6 +1007,10 @@
     <button type="button" class="primary" id="flight-fetch" hidden>Retry</button>
     <button type="button" class="primary" id="flight-confirm" aria-describedby="flight-confirm-prompt" hidden>Confirm flight</button>
   </div>
+  <section class="flight-recent" id="flight-recent" aria-label="Recent saved OFPs" hidden>
+    <h3>Recent Saved OFPs</h3>
+    <div class="flight-recent-list" id="flight-recent-list" role="list"></div>
+  </section>
 </dialog>
 <dialog id="flight-recovery-dialog" aria-labelledby="flight-recovery-title">
   <div class="dialog-heading"><h2 id="flight-recovery-title">Resume flight</h2><span id="recovery-age" class="recovery-age"></span></div>
@@ -1009,6 +1072,45 @@
     </section>
   </div>
   <div class="oooi-progress" aria-hidden="true"><i id="metar-progress"></i></div>
+</dialog>
+<dialog id="icing-dialog" aria-labelledby="icing-dialog-title" aria-describedby="icing-dialog-banner">
+  <div class="icing-modal-accent" aria-hidden="true"></div>
+  <svg class="icing-watermark" viewBox="0 0 120 120" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M60 8v104M15 34l90 52M105 34 15 86"/>
+      <path d="M51 17 60 26 69 17M51 103 60 94 69 103M53 31 60 38 67 31M53 89 60 82 67 89"/>
+      <path d="M18 46 30 43 27 31M93 89 90 77 102 74M32 52 41 49 38 40M82 80 79 71 88 68"/>
+      <path d="M93 31 90 43 102 46M18 74 30 77 27 89M82 40 79 49 88 52M32 68 41 71 38 80"/>
+      <polygon points="60,46 72,53 72,67 60,74 48,67 48,53"/>
+    </g>
+  </svg>
+  <div class="icing-modal-body">
+    <header class="icing-modal-head">
+      <h2 id="icing-dialog-title">⚠️ ICE CONDITIONS ADVISORY</h2>
+      <span id="icing-modal-phase" class="icing-phase-badge">IN FLIGHT</span>
+      <button type="button" class="icon-button" id="icing-dialog-close" aria-label="Dismiss advisory">×</button>
+    </header>
+    <div id="icing-dialog-banner" class="icing-modal-banner">
+      <p id="icing-banner-summary"></p>
+    </div>
+    <dl id="icing-telemetry-grid" class="icing-telemetry-grid" aria-label="Environmental telemetry">
+      <div class="icing-metric"><dt>Flight Phase</dt><dd id="icing-m-phase">—</dd></div>
+      <div class="icing-metric"><dt>OAT / SAT</dt><dd id="icing-m-oat">—</dd></div>
+      <div class="icing-metric"><dt>TAT</dt><dd id="icing-m-tat">—</dd></div>
+      <div class="icing-metric"><dt>Visible Moisture</dt><dd id="icing-m-moisture">—</dd></div>
+      <div class="icing-metric" id="icing-m-surface-cell"><dt>Ground Surface</dt><dd id="icing-m-surface">—</dd></div>
+      <div class="icing-metric"><dt>Visibility</dt><dd id="icing-m-vis">—</dd></div>
+    </dl>
+    <div class="icing-modal-footer">
+      <label class="icing-mute-toggle">
+        <input id="icing-mute-flight" type="checkbox">
+        <span>Mute popups for this flight</span>
+      </label>
+      <div class="icing-modal-actions">
+        <button type="button" class="icing-ack-btn" id="icing-ack">Acknowledge</button>
+      </div>
+    </div>
+  </div>
 </dialog>
 <dialog id="crew-dialog"><form id="crew-form"><div class="dialog-heading"><h2>Crew</h2><button type="button" class="icon-button" id="crew-close" aria-label="Close Crew">×</button></div><label>Captain · CAPT<input id="crew-captain" maxlength="32" autocomplete="off" spellcheck="false"></label><label>First officer · FO<input id="crew-first-officer" maxlength="32" autocomplete="off" spellcheck="false"></label><label>Relief pilot · REL<input id="crew-relief" maxlength="32" autocomplete="off" spellcheck="false"></label><p class="settings-help">Shown on the DASH Crew card. Leave a name blank to hide that seat. Names are saved on the AkiEFB PC, so every device shows the same crew.</p><p id="crew-message" role="status"></p><button class="primary" type="submit">Save</button><button id="crew-reset" class="secondary" type="button">Restore default names</button></form></dialog>
 <dialog id="notepad-dialog"><div class="dialog-heading"><h2>Notepad</h2><button class="icon-button" id="close-notepad" aria-label="Close Notepad">×</button></div><textarea id="notepad" aria-label="Flight notes" spellcheck="false"></textarea><small id="note-state" role="status"></small></dialog>

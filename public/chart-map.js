@@ -6,17 +6,23 @@ import { formatTrafficLabel, isTrafficOnGround } from '/vatsim-client.js';
 import {
   aircraftRunwayProfile,
   airportVisibleForFilter,
+  airwayLabelDetails,
   chartLod,
   drawAirwayArrow,
+  drawCatHatchPolygon,
   drawHoldingPattern,
   drawIcaoAirport,
   drawIcaoNdb,
   drawIcaoVor,
   drawIcaoWaypoint,
   drawMoraCell,
+  drawScallopedPolygon,
+  drawSigwxCatCallout,
+  drawSigwxCbCallout,
+  drawSigwxJetStream,
+  drawSigwxTropopauseBox,
   drawTocTodMarker,
   formatAirspaceLimits,
-  formatAirwayMea,
   placeChartLabels,
   pointInPolygon,
   pointToSegmentDist,
@@ -24,6 +30,7 @@ import {
   sampleArcLeg,
   suaCategory,
 } from '/chart-symbology.js';
+import { formatIcaoFl } from '/sigwx-model.js';
 
 const WORLD = { lat: 29, lon: 120, zoom: 3 };
 const MIN_ZOOM = 1, MAX_ZOOM = 12;
@@ -67,12 +74,13 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
   const drawBase = createChartBasemap(base);
   let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, inspected = null, layers = {}, enabled = new Set();
   let preset = 'high';
-  let width = 0, height = 0, center, labelCandidates, routeCorridor, hitFeatures;
+  let width = 0, height = 0, center, labelCandidates, routeCorridor, hitFeatures, sigwxCallouts;
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
   let trafficList = [], trafficDetailed = false;
+  let sigwxBundle = null, showSigwx = true;
 
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
@@ -194,6 +202,221 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
   }
+  function polygonCentroidAndBounds(pts) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, sumX = 0, sumY = 0;
+    for (const [px, py] of pts) {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      sumX += px;
+      sumY += py;
+    }
+    return { bounds: [minX, minY, maxX, maxY], cx: sumX / pts.length, cy: sumY / pts.length };
+  }
+  function pickCalloutAnchor(pts, cx, cy, halfW, halfH, usedBoxes) {
+    const candidates = [[cx, cy]];
+    // Also consider points inset 55% from centroid toward each polygon vertex to step clear of route lines.
+    for (const [vx, vy] of pts) {
+      candidates.push([cx + (vx - cx) * 0.52, cy + (vy - cy) * 0.52]);
+    }
+    let best = null, bestScore = -Infinity;
+    for (const [ax, ay] of candidates) {
+      if (ax < halfW + 12 || ax > width - halfW - 12 || ay < halfH + 46 || ay > height - halfH - 46) continue;
+      let minRouteDist = 999;
+      for (const [x0, y0, x1, y1] of routeCorridor) {
+        const d = pointToSegmentDist(ax, ay, x0, y0, x1, y1);
+        if (d < minRouteDist) minRouteDist = d;
+      }
+      const overlaps = usedBoxes.some(b =>
+        ax + halfW + 4 > b.x0 && ax - halfW - 4 < b.x1 && ay + halfH + 4 > b.y0 && ay - halfH - 4 < b.y1);
+      const score = Math.min(minRouteDist, 70) - (overlaps ? 120 : 0);
+      if (score > bestScore) { bestScore = score; best = [ax, ay]; }
+    }
+    return best;
+  }
+  function drawSigwx(colorFn, water, boxBg) {
+    if (!showSigwx || !sigwxBundle) return;
+    const { cbAreas = [], catAreas = [], jetStreams = [], tropopause = [], otherHazards = [] } = sigwxBundle;
+
+    // 1. CAT (Clear Air Turbulence) — dashed light-slate outline + subtle 45° diagonal hatch.
+    const catColor = colorFn('sigwx-cat') || colorFn('sigwx-turb') || '#c8d6e6';
+    for (const cat of catAreas) {
+      const at = sequence(cat.ring);
+      if (at.length < 3) continue;
+      const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
+      if (b[2] < -20 || b[0] > width + 20 || b[3] < -20 || b[1] > height + 20) continue;
+      drawCatHatchPolygon(ctx, at, catColor);
+      hitFeatures.polygons.push({
+        ring: at,
+        bounds: b,
+        area: Math.max(1, (b[2] - b[0]) * (b[3] - b[1])),
+        feature: { kind: 'sigwx', meta: cat },
+      });
+      if ((b[2] - b[0]) >= 34 && (b[3] - b[1]) >= 24) {
+        sigwxCallouts.push({
+          type: 'cat', pts: at, cx, cy, halfW: 22, halfH: 22, color: catColor, boxBg,
+          meta: cat,
+          params: { severity: cat.severity, topFl: formatIcaoFl(cat.topFl), baseFl: formatIcaoFl(cat.baseFl) },
+        });
+      }
+    }
+
+    // 2. CB (Cumulonimbus / Convective) — scalloped cloud-edge vector border.
+    const cbColor = colorFn('sigwx-conv') || '#ff769c';
+    for (const cb of cbAreas) {
+      const at = sequence(cb.ring);
+      if (at.length < 3) continue;
+      const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
+      if (b[2] < -20 || b[0] > width + 20 || b[3] < -20 || b[1] > height + 20) continue;
+      drawScallopedPolygon(ctx, at, cbColor, { fillAlpha: 0.12, scallopSpan: 18 });
+      hitFeatures.polygons.push({
+        ring: at,
+        bounds: b,
+        area: Math.max(1, (b[2] - b[0]) * (b[3] - b[1])),
+        feature: { kind: 'sigwx', meta: cb },
+      });
+      if ((b[2] - b[0]) >= 36 && (b[3] - b[1]) >= 30) {
+        sigwxCallouts.push({
+          type: 'cb', pts: at, cx, cy, halfW: 24, halfH: 26, color: cbColor, boxBg,
+          meta: cb,
+          params: {
+            coverage: cb.coverage || 'OCNL',
+            cloudType: cb.cloudType || 'CB',
+            topFl: formatIcaoFl(cb.topFl),
+            baseFl: formatIcaoFl(cb.baseFl),
+          },
+        });
+      }
+    }
+
+    // 3. Other OFP SIGMET hazards (ICE, VA) inside route corridor.
+    for (const haz of otherHazards) {
+      const at = sequence(haz.ring);
+      if (at.length < 3) continue;
+      const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
+      if (b[2] < -20 || b[0] > width + 20 || b[3] < -20 || b[1] > height + 20) continue;
+      const hColor = haz.kind === 'icing' ? (colorFn('sigwx-ice') || '#58d0ff')
+        : haz.kind === 'volcanic' ? (colorFn('sigwx-va') || '#d38cff')
+          : (colorFn('sigwx-ifr') || '#9fb0e8');
+      const outline = new Path2D();
+      addLine(outline, at);
+      outline.closePath();
+      ctx.save();
+      ctx.fillStyle = hColor;
+      ctx.globalAlpha = 0.11;
+      ctx.fill(outline, 'evenodd');
+      ctx.strokeStyle = hColor;
+      ctx.lineWidth = 1.45;
+      ctx.setLineDash([4, 3]);
+      ctx.globalAlpha = 0.88;
+      ctx.stroke(outline);
+      ctx.setLineDash([]);
+      ctx.restore();
+      hitFeatures.polygons.push({
+        ring: at,
+        bounds: b,
+        area: Math.max(1, (b[2] - b[0]) * (b[3] - b[1])),
+        feature: { kind: 'sigwx', meta: haz },
+      });
+      if ((b[2] - b[0]) >= 30 && (b[3] - b[1]) >= 22 && cx > 32 && cx < width - 32 && cy > 50 && cy < height - 44) {
+        addLabel('sigwx', haz.hazard || 'SIGWX', [cx, cy], hColor, 2.3, 120, {
+          boxed: true,
+          compact: true,
+          details: [formatIcaoFl(haz.topFl) !== 'XXX' ? `FL${formatIcaoFl(haz.topFl)}` : ''].filter(Boolean),
+        });
+      }
+    }
+
+    // 4. Jet Streams — smooth core curves with arrowheads and ICAO wind barbs (50/10/5 kt).
+    const jetColor = colorFn('sigwx-jet') || '#7cc7ff';
+    for (const jet of jetStreams) {
+      const pts = sequence(jet.points);
+      if (pts.length < 2) continue;
+      const barbs = (jet.barbs ?? []).map(b => {
+        const [bx, by] = screen(wrapNear(b.lon, view.lon), b.lat);
+        return { ...b, x: bx, y: by };
+      }).filter(b => b.x > -30 && b.x < width + 30 && b.y > -30 && b.y < height + 30);
+      // Pass fl: null here; FL tag is placed cleanly on the foreground callout pass with collision avoidance.
+      drawSigwxJetStream(ctx, pts, barbs, { fl: null, maxSpeedKt: null }, jetColor, water, boxBg, monoFont);
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        if (Math.max(x0, x1) >= 0 && Math.min(x0, x1) <= width && Math.max(y0, y1) >= 0 && Math.min(y0, y1) <= height) {
+          hitFeatures.segments.push({ x0, y0, x1, y1, feature: { kind: 'sigwx', meta: { ...jet, kind: 'jet', source: 'SimBrief OFP Jet Stream' } } });
+        }
+      }
+      const tagText = jet.fl ? `FL${String(jet.fl).padStart(3, '0')}` : jet.maxSpeedKt ? `${jet.maxSpeedKt}KT` : '';
+      if (tagText) {
+        const idx = Math.max(1, Math.min(pts.length - 2, Math.floor(pts.length * 0.35)));
+        sigwxCallouts.push({
+          type: 'jet', pts, cx: pts[idx][0], cy: pts[idx][1] - 14, halfW: 24, halfH: 10, color: jetColor, boxBg,
+          meta: { ...jet, kind: 'jet', source: 'SimBrief OFP Jet Stream' },
+          tagText,
+        });
+      }
+    }
+
+    // 5. Tropopause Height Callouts — scheduled on foreground pass with obstacle avoidance.
+    const tropoColor = colorFn('sigwx-tropo') || '#b7cbe0';
+    for (const tr of tropopause) {
+      const [tx, ty] = screen(wrapNear(tr.lon, view.lon), tr.lat);
+      if (tx < 26 || tx > width - 26 || ty < 48 || ty > height - 48) continue;
+      sigwxCallouts.push({
+        type: 'tropo', pts: [[tx, ty]], cx: tx, cy: ty, halfW: 18, halfH: 10, color: tropoColor, boxBg,
+        meta: { ...tr, kind: 'tropopause', source: 'SimBrief OFP Tropopause' },
+        fl: tr.fl, lon: tr.lon, lat: tr.lat,
+      });
+    }
+  }
+  function layoutSigwxCallouts(obstacles) {
+    const placed = [];
+    for (const item of sigwxCallouts) {
+      const anchor = item.type === 'cb' || item.type === 'cat'
+        ? pickCalloutAnchor(item.pts, item.cx, item.cy, item.halfW, item.halfH, obstacles)
+        : (obstacles.some(b => item.cx + item.halfW + 4 > b.x0 && item.cx - item.halfW - 4 < b.x1 && item.cy + item.halfH + 4 > b.y0 && item.cy - item.halfH - 4 < b.y1)
+          ? null : [item.cx, item.cy]);
+      if (!anchor) continue;
+      const [ax, ay] = anchor;
+      obstacles.push({ x0: ax - item.halfW - 3, y0: ay - item.halfH - 3, x1: ax + item.halfW + 3, y1: ay + item.halfH + 3 });
+      hitFeatures.points.push({
+        x: ax, y: ay, priority: 1.35,
+        feature: { kind: 'sigwx', lon: item.lon, lat: item.lat, meta: item.meta },
+      });
+      placed.push({ ...item, ax, ay });
+    }
+    return placed;
+  }
+  function drawSigwxCallouts(placed) {
+    for (const item of placed) {
+      if (item.type === 'cb') {
+        drawSigwxCbCallout(ctx, item.ax, item.ay, item.params, item.color, item.boxBg, chartFont, monoFont);
+      } else if (item.type === 'cat') {
+        drawSigwxCatCallout(ctx, item.ax, item.ay, item.params, item.color, item.boxBg, monoFont);
+      } else if (item.type === 'tropo') {
+        drawSigwxTropopauseBox(ctx, item.ax, item.ay, item.fl, item.color, item.boxBg, monoFont);
+      } else if (item.type === 'jet') {
+        ctx.save();
+        ctx.font = `700 10px ${monoFont}`;
+        const tw = ctx.measureText(item.tagText).width;
+        const bw = Math.ceil(tw + 10), bh = 16;
+        const bx = Math.round(item.ax - bw / 2), by = Math.round(item.ay - bh / 2);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 3);
+        else ctx.rect(bx, by, bw, bh);
+        ctx.fillStyle = item.boxBg;
+        ctx.globalAlpha = 0.94;
+        ctx.fill();
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 1.05;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = item.color;
+        ctx.fillText(item.tagText, item.ax, item.ay + 0.5);
+        ctx.restore();
+      }
+    }
+  }
   function drawAirways(kind, color, seen, lod) {
     if (kind === 'high' && !lod.showHighAirways) return;
     if (kind === 'low' && !lod.showLowAirways) return;
@@ -222,11 +445,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         arrows.push([x, y, nextX, nextY, meta.dir]);
       }
       if (lod.showAirwayLabels && segLen >= 26) {
-        const details = [];
-        if (lod.showAirwayMea && meta?.minAlt) {
-          const mea = formatAirwayMea(meta.minAlt);
-          if (mea) details.push(mea);
-        }
+        const details = airwayLabelDetails(kind, meta, { showMea: lod.showAirwayMea });
         addLabel(kind, ident, [(x + nextX) / 2, (y + nextY) / 2], color, 4.2, 130, {
           boxed: true, compact: true, details,
         });
@@ -722,7 +941,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         const tail = pts.at(-1);
         const dLat = Math.abs(aircraft.lat - tail[1]);
         const dLon = Math.abs(wrapNear(aircraft.lon, tail[0]) - tail[0]);
-        if ((dLat > 1e-5 || dLon > 1e-5) && dLat < 0.2 && dLon < 0.2) {
+        if ((dLat > 1e-6 || dLon > 1e-6) && dLat < 0.2 && dLon < 0.2) {
           extended = [...pts, [aircraft.lon, aircraft.lat]];
         }
       }
@@ -861,10 +1080,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
 
     labelCandidates = [];
     routeCorridor = [];
+    sigwxCallouts = [];
     hitFeatures = { points: [], segments: [], polygons: [] };
     grid(color('grid'));
     if (enabled.has('mora')) drawMora(color('mora'), color('mora-high'), water, lod);
     for (const kind of ['fir', 'acc', 'tma', 'ctr', 'sua']) if (enabled.has(kind)) drawAirspace(kind, color, lod);
+    drawSigwx(color, water, boxBg);
     const seen = new Set();
     for (const layer of ['high', 'low']) if (enabled.has(layer)) drawAirways(layer, color(layer), seen, lod);
     if (enabled.has('holdings')) drawHoldings(color('holding'), water, lod, nmPerPixel);
@@ -897,7 +1118,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       }
     }
 
-    // Reserve aircraft icon box as an obstacle so labels never cover the aircraft.
+    // Reserve aircraft icon box and placed SIGWX callout boxes as obstacles so chart labels never collide with them.
     const obstacles = [];
     if (aircraft) {
       const [ax, ay] = screen(wrapNear(aircraft.lon, view.lon), aircraft.lat);
@@ -905,6 +1126,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
         obstacles.push({ x0: ax - 18, y0: ay - 18, x1: ax + 18, y1: ay + 18 });
       }
     }
+    const placedSigwxCallouts = layoutSigwxCallouts(obstacles);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -980,6 +1202,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       }
     }
 
+    drawSigwxCallouts(placedSigwxCallouts);
     drawAircraft(color('aircraft'), water);
     const power = 10 ** Math.floor(Math.log10(nmPerPixel * 70));
     const distance = [5, 2, 1].map(n => n * power).find(n => n <= nmPerPixel * 70) ?? power;
@@ -1147,6 +1370,16 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     setTraffic(list, detailed = trafficDetailed) {
       trafficList = Array.isArray(list) ? list : [];
       trafficDetailed = Boolean(detailed);
+      draw();
+    },
+    setSigwx(bundle) {
+      sigwxBundle = bundle && typeof bundle === 'object' ? bundle : null;
+      draw();
+    },
+    setShowSigwx(visible) {
+      const next = Boolean(visible);
+      if (next === showSigwx) return;
+      showSigwx = next;
       draw();
     },
     getBounds() {

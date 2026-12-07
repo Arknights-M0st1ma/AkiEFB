@@ -1,4 +1,4 @@
-import { isOutMovement } from './flight-events.mjs';
+import { OutDetector } from './flight-events.mjs';
 export const flightKey = p => `${p.flight.airline.callsign ?? p.flight.number}:${p.planned.times.offBlockUnix}`;
 const finite = Number.isFinite;
 export function distanceNm(lat1, lon1, lat2, lon2) {
@@ -19,6 +19,7 @@ export class EfficiencyTracker {
     this.references = { taxiMinutes: references.taxiMinutes ?? null, asmaMinutes: references.asmaMinutes ?? null, source: references.source?.trim() ?? '', origin: plan.flight.origin, destination: plan.flight.destination, departureRunway: plan.flight.departureRunway, arrivalRunway: plan.flight.arrivalRunway };
     this.elapsed = 0;
     this.out = this.takeoff = this.landing = this.touchdownCandidate = this.asmaEntry = null;
+    this.outDetector = new OutDetector();
     this.previous = null;
     this.invalidReason = null;
     this.fuelInvalid = false;
@@ -62,6 +63,7 @@ export class EfficiencyTracker {
     this.initialized = Boolean(saved.initialized || this.out || this.takeoff || this.landing || this.elapsed > 0);
     this.restoredSimTimeSec = finite(saved.lastSimTimeSec) ? saved.lastSimTimeSec : null;
     this.previous = null;
+    this.outDetector.reset();
     this.touchdownCandidate = null;
   }
   invalidate(reason) { this.invalidReason ||= reason; this.phase = 'INCOMPLETE'; }
@@ -69,6 +71,7 @@ export class EfficiencyTracker {
     if (this.invalidReason || s?.paused || s?.replay) throw new Error('Record is invalid or the simulator is paused. Start a new record.');
     if (!s || !s.onGround || this.takeoff) throw new Error('OUT can only be marked on the ground before takeoff');
     this.out = { time: this.elapsed, fuelKg: s.fuelKg, source: 'manual' };
+    this.outDetector.reset();
     this.phase = 'TAXI';
   }
   update(s) {
@@ -85,22 +88,26 @@ export class EfficiencyTracker {
       this.restoredSimTimeSec = null;
     }
     this.previous = { ...s };
-    if (this.invalidReason || s.paused || s.replay) return;
+    if (this.invalidReason || s.paused || s.replay) { this.outDetector.clearRoll(); return; }
     if (!this.initialized) {
       this.initialized = true;
       if (!s.onGround) this.invalidate('Start recording on the ground before takeoff');
       const f = this.plan.flight;
       if (finite(f.originLatitude) && finite(f.originLongitude) && distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude)>10) this.invalidate('Aircraft position does not match the planned departure airport');
       if (finite(f.destinationLatitude) && finite(f.destinationLongitude)) this.seenOutsideAsma=distanceNm(s.latitude,s.longitude,f.destinationLatitude,f.destinationLongitude)>40;
+      if (!this.invalidReason) this.outDetector.update(s, sample => ({ time: this.elapsed, fuelKg: sample.fuelKg, source: 'movement' }));
       return;
     }
     if (!prev) {
       // First sample after session restoration: establish baseline without spurious ground/air edge transitions.
       return;
     }
-    if (!this.out && isOutMovement(s)) {
-      this.out = { time: this.elapsed, fuelKg: s.fuelKg, source: 'movement' };
-      this.phase = 'TAXI';
+    if (!this.out) {
+      const detected = this.outDetector.update(s, sample => ({ time: this.elapsed, fuelKg: sample.fuelKg, source: 'movement' }));
+      if (detected) {
+        this.out = detected;
+        this.phase = 'TAXI';
+      }
     }
     if (prev.onGround && !s.onGround && !this.takeoff) {
       if (!this.out) { this.invalidate('OUT was missed. The taxi-out record is incomplete.'); return; }

@@ -3,7 +3,7 @@
 export const CHART_PRESETS = Object.freeze({
   high: {
     label: 'High Enroute',
-    layers: ['high', 'airports', 'vor', 'fir', 'acc', 'mora'],
+    layers: ['airports', 'vor', 'mora', 'fir', 'acc'],
     vfrLand: false,
   },
   low: {
@@ -22,6 +22,21 @@ export const CHART_PRESETS = Object.freeze({
     vfrLand: true,
   },
 });
+
+export const DEFAULT_MAP_PRESET = 'high';
+
+/** Fresh default Enroute MAP layer & overlay configuration when no user override is stored. */
+export function createDefaultMapState() {
+  return {
+    preset: DEFAULT_MAP_PRESET,
+    layers: [...CHART_PRESETS[DEFAULT_MAP_PRESET].layers],
+    sigwx: true,
+    track: true,
+    rings: true,
+    runwayFilter: true,
+    runwayFilterMode: 'auto',
+  };
+}
 
 export function matchChartPreset(enabledSet) {
   for (const [id, preset] of Object.entries(CHART_PRESETS)) {
@@ -438,6 +453,17 @@ export function formatAirwayMea(minAlt, maxAlt = null) {
   return `${lo}–${hi}`;
 }
 
+/**
+ * Build secondary label lines for an airway badge on the enroute map.
+ * High airways show only the clean airway identifier (no MEA text) to keep enroute charts uncluttered;
+ * low airways may still include MEA when zoomed in.
+ */
+export function airwayLabelDetails(kind, meta, { showMea = false } = {}) {
+  if (kind === 'high' || !showMea || !meta?.minAlt) return [];
+  const mea = formatAirwayMea(meta.minAlt);
+  return mea ? [mea] : [];
+}
+
 export function suaCategory(type) {
   const t = String(type ?? '').toUpperCase();
   if (t === 'P') return { code: 'P', label: 'Prohibited', style: 'p' };
@@ -723,4 +749,383 @@ export function airportVisibleForFilter(ident, meta, {
     if (len !== null) return len >= 5000 || ils;
   }
   return true;
+}
+
+// -------------------------------------------------- ICAO High/Mid-Level SIGWX Vector Symbology
+
+function polygonSignedArea(points) {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[(i + 1) % points.length];
+    area += x0 * y1 - x1 * y0;
+  }
+  return area / 2;
+}
+
+/**
+ * Draw an ICAO cumulonimbus (CB) area using outward-convex scalloped cloud-edge arcs
+ * with subtle translucent fill and crisp cloud border.
+ */
+export function drawScallopedPolygon(ctx, points, color, { fillAlpha = 0.12, scallopSpan = 18 } = {}) {
+  if (!Array.isArray(points) || points.length < 3) return;
+  // In screen coordinates (+x right, +y down), signed area > 0 is clockwise; outward normal of edge (dx, dy) is (dy, -dx) for CW and (-dy, dx) for CCW.
+  const cw = polygonSignedArea(points) >= 0;
+  const outSign = cw ? 1 : -1;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 0; i < points.length; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[(i + 1) % points.length];
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) continue;
+    const count = Math.max(1, Math.round(len / scallopSpan));
+    const nx = (dy / len) * outSign;
+    const ny = (-dx / len) * outSign;
+    const bulge = Math.min(11, Math.max(4.5, (len / count) * 0.46));
+    for (let k = 0; k < count; k++) {
+      const t0 = k / count, t1 = (k + 1) / count, tm = (t0 + t1) / 2;
+      const cx = x0 + dx * tm + nx * bulge;
+      const cy = y0 + dy * tm + ny * bulge;
+      const ex = x0 + dx * t1;
+      const ey = y0 + dy * t1;
+      ctx.quadraticCurveTo(cx, cy, ex, ey);
+    }
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = fillAlpha;
+  ctx.fill('evenodd');
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.lineJoin = 'round';
+  ctx.globalAlpha = 0.9;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw an ICAO Clear Air Turbulence (CAT) area with crisp dashed perimeter and subtle
+ * 45-degree diagonal hatch fill clipped inside the polygon.
+ */
+export function drawCatHatchPolygon(ctx, points, color, { fillAlpha = 0.06, hatchAlpha = 0.22, hatchStep = 9 } = {}) {
+  if (!Array.isArray(points) || points.length < 3) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [px, py] of points) {
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+  const tracePoly = () => {
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  tracePoly();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = fillAlpha;
+  ctx.fill('evenodd');
+
+  ctx.save();
+  tracePoly();
+  ctx.clip('evenodd');
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.9;
+  ctx.globalAlpha = hatchAlpha;
+  ctx.beginPath();
+  const h = maxY - minY;
+  for (let x = minX - h; x <= maxX + hatchStep; x += hatchStep) {
+    ctx.moveTo(x, maxY);
+    ctx.lineTo(x + h, minY);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  tracePoly();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.45;
+  ctx.setLineDash([7, 4]);
+  ctx.globalAlpha = 0.88;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+/**
+ * Draw a standard ICAO stacked CB callout box (e.g. OCNL / CB / 480 / ─── / XXX).
+ */
+export function drawSigwxCbCallout(ctx, x, y, { coverage = 'OCNL', cloudType = 'CB', topFl = 'XXX', baseFl = 'XXX' }, color, boxBg, font, monoFont) {
+  ctx.save();
+  const headFont = `700 9.5px ${font}`;
+  const numFont = `700 10px ${monoFont}`;
+  ctx.font = headFont;
+  const w1 = ctx.measureText(coverage).width;
+  const w2 = ctx.measureText(cloudType).width;
+  ctx.font = numFont;
+  const w3 = Math.max(ctx.measureText(topFl).width, ctx.measureText(baseFl).width);
+  const bw = Math.ceil(Math.max(w1, w2, w3) + 12);
+  const bh = 49;
+  const bx = Math.round(x - bw / 2);
+  const by = Math.round(y - bh / 2);
+
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 3.5);
+  else ctx.rect(bx, by, bw, bh);
+  ctx.fillStyle = boxBg;
+  ctx.globalAlpha = 0.93;
+  ctx.fill();
+  ctx.globalAlpha = 0.92;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.font = headFont;
+  ctx.fillText(coverage, x, by + 8.5);
+  ctx.fillText(cloudType, x, by + 18.5);
+  ctx.font = numFont;
+  ctx.fillText(topFl, x, by + 29);
+  ctx.beginPath();
+  ctx.moveTo(bx + 5, by + 35);
+  ctx.lineTo(bx + bw - 5, by + 35);
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  ctx.fillText(baseFl, x, by + 42.5);
+  ctx.restore();
+}
+
+/**
+ * Draw a standard ICAO CAT callout box with vector turbulence chevron (^ MOD or ^^ SEV)
+ * stacked above flight level bounds (topFl / ─── / baseFl).
+ */
+export function drawSigwxCatCallout(ctx, x, y, { severity = 'moderate', topFl = 'XXX', baseFl = 'XXX' }, color, boxBg, monoFont) {
+  ctx.save();
+  const numFont = `700 10px ${monoFont}`;
+  ctx.font = numFont;
+  const numW = Math.max(ctx.measureText(topFl).width, ctx.measureText(baseFl).width, 22);
+  const bw = Math.ceil(numW + 14);
+  const bh = 42;
+  const bx = Math.round(x - bw / 2);
+  const by = Math.round(y - bh / 2);
+
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 3.5);
+  else ctx.rect(bx, by, bw, bh);
+  ctx.fillStyle = boxBg;
+  ctx.globalAlpha = 0.93;
+  ctx.fill();
+  ctx.globalAlpha = 0.92;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  // Vector ICAO turbulence chevron symbol (^ moderate, ^^ severe).
+  const symY = by + 10.5;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - 7, symY + 2.5);
+  ctx.lineTo(x, symY - 3.5);
+  ctx.lineTo(x + 7, symY + 2.5);
+  if (severity === 'severe') {
+    ctx.moveTo(x - 5.5, symY - 1.5);
+    ctx.lineTo(x, symY - 6.5);
+    ctx.lineTo(x + 5.5, symY - 1.5);
+  }
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.font = numFont;
+  ctx.fillText(topFl, x, by + 22);
+  ctx.beginPath();
+  ctx.moveTo(bx + 5, by + 28);
+  ctx.lineTo(bx + bw - 5, by + 28);
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+  ctx.fillText(baseFl, x, by + 35);
+  ctx.restore();
+}
+
+/**
+ * Draw an authentic WMO / ICAO wind barb (50 kt filled triangles, 10 kt full ticks, 5 kt half tick).
+ * Staff points into the wind origin (`windFromDeg`).
+ */
+export function drawIcaoWindBarb(ctx, x, y, windFromDeg, speedKt, color, { southernHemisphere = false, scale = 1 } = {}) {
+  if (!Number.isFinite(windFromDeg) || !Number.isFinite(speedKt) || speedKt < 3) return;
+  const rounded = Math.round(speedKt / 5) * 5;
+  const pennants = Math.floor(rounded / 50);
+  const fullBarbs = Math.floor((rounded % 50) / 10);
+  const halfBarbs = Math.floor((rounded % 10) / 5);
+
+  ctx.save();
+  ctx.translate(x, y);
+  // Rotate so -Y points toward `windFromDeg`.
+  ctx.rotate((windFromDeg * Math.PI) / 180);
+  ctx.scale(scale, scale);
+
+  const side = southernHemisphere ? -1 : 1; // Northern hemisphere: barbs on left (-X when looking downwind = +X looking into wind)
+  const staffLen = Math.max(24, 14 + pennants * 6.5 + (fullBarbs + halfBarbs) * 3.8);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Staff from origin (0, 0) outward to (0, -staffLen)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -staffLen);
+  ctx.stroke();
+
+  let cursor = -staffLen;
+  const barbLen = 9.5;
+  for (let p = 0; p < pennants; p++) {
+    ctx.beginPath();
+    ctx.moveTo(0, cursor);
+    ctx.lineTo(side * barbLen, cursor - 2.2);
+    ctx.lineTo(0, cursor + 4.8);
+    ctx.closePath();
+    ctx.fill();
+    cursor += 6.4;
+  }
+  if (pennants > 0 && (fullBarbs > 0 || halfBarbs > 0)) cursor += 1.6;
+  for (let b = 0; b < fullBarbs; b++) {
+    ctx.beginPath();
+    ctx.moveTo(0, cursor);
+    ctx.lineTo(side * barbLen, cursor - 2.6);
+    ctx.stroke();
+    cursor += 3.8;
+  }
+  if (halfBarbs > 0) {
+    ctx.beginPath();
+    ctx.moveTo(0, cursor);
+    ctx.lineTo(side * (barbLen * 0.52), cursor - 1.4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw an ICAO Jet Stream core curve with smooth spline, downwind arrowheads,
+ * ICAO wind barbs (50/10/5 kt), and inline flight-level callout tags.
+ */
+export function drawSigwxJetStream(ctx, points, barbs, { fl = null, maxSpeedKt = null }, color, water, boxBg, monoFont) {
+  if (!Array.isArray(points) || points.length < 2) return;
+  ctx.save();
+  const traceJet = () => {
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    if (points.length === 2) {
+      ctx.lineTo(points[1][0], points[1][1]);
+    } else {
+      for (let i = 1; i < points.length - 1; i++) {
+        const mx = (points[i][0] + points[i + 1][0]) / 2;
+        const my = (points[i][1] + points[i + 1][1]) / 2;
+        ctx.quadraticCurveTo(points[i][0], points[i][1], mx, my);
+      }
+      const last = points.at(-1);
+      ctx.lineTo(last[0], last[1]);
+    }
+  };
+
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceJet();
+  ctx.strokeStyle = water;
+  ctx.lineWidth = 4.6;
+  ctx.globalAlpha = 0.72;
+  ctx.stroke();
+  traceJet();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.3;
+  ctx.globalAlpha = 0.92;
+  ctx.stroke();
+
+  // Draw crisp filled arrowhead at downwind end of jet core.
+  const pPrev = points[points.length - 2];
+  const pEnd = points[points.length - 1];
+  const headAngle = Math.atan2(pEnd[1] - pPrev[1], pEnd[0] - pPrev[0]);
+  ctx.save();
+  ctx.translate(pEnd[0], pEnd[1]);
+  ctx.rotate(headAngle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(5, 0);
+  ctx.lineTo(-7, -4.5);
+  ctx.lineTo(-4.5, 0);
+  ctx.lineTo(-7, 4.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Draw ICAO wind barbs and FL tag along the jet stream.
+  for (const barb of barbs ?? []) {
+    drawIcaoWindBarb(ctx, barb.x, barb.y, barb.directionDeg, barb.speedKt, color, {
+      southernHemisphere: barb.lat < 0,
+      scale: 0.92,
+    });
+  }
+
+  const midPt = points[Math.floor(points.length / 2)];
+  const tagText = fl ? `FL${String(fl).padStart(3, '0')}` : maxSpeedKt ? `${maxSpeedKt}KT` : '';
+  if (midPt && tagText) {
+    ctx.font = `700 10px ${monoFont}`;
+    const tw = ctx.measureText(tagText).width;
+    const bw = Math.ceil(tw + 10);
+    const bh = 16;
+    const bx = Math.round(midPt[0] - bw / 2);
+    const by = Math.round(midPt[1] - bh / 2);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 3);
+    else ctx.rect(bx, by, bw, bh);
+    ctx.fillStyle = boxBg;
+    ctx.globalAlpha = 0.94;
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.fillText(tagText, midPt[0], midPt[1] + 0.5);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw a standard ICAO boxed 3-digit Tropopause height callout (e.g. [440]).
+ */
+export function drawSigwxTropopauseBox(ctx, x, y, fl, color, boxBg, monoFont) {
+  if (!Number.isFinite(fl)) return;
+  const text = String(Math.round(fl)).padStart(3, '0');
+  ctx.save();
+  ctx.font = `700 10px ${monoFont}`;
+  const tw = ctx.measureText(text).width;
+  const bw = Math.ceil(tw + 10);
+  const bh = 16;
+  const bx = Math.round(x - bw / 2);
+  const by = Math.round(y - bh / 2);
+  ctx.fillStyle = boxBg;
+  ctx.globalAlpha = 0.92;
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.05;
+  ctx.strokeRect(bx, by, bw, bh);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y + 0.5);
+  ctx.restore();
 }

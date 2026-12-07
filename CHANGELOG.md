@@ -2,6 +2,33 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.11.0] - 2026-12-07
+
+### Added
+- **Finnair (`FIN`) Branding & Nordic Day/Night Themes (+ Carrier Theme Polish)**:
+  - Updated Finnair (`FIN`) branding with official corporate navy (`#0B1560`) and crisp Nordic white Day/Night UI palettes, updated [FIN.svg](public/logos/FIN.svg), and new Windows Bridge launcher icons (`FIN.png` / `FIN-night.png`).
+  - Added Bridge launcher icons and refined Day/Night themes for British Airways (`BAW`), United (`UAL`), Delta (`DAL`), and Juneyao Air (`DKH`).
+- **Detailed Airport Ground Charts (`EFHK` & `LFPG`)**:
+  - Added bundled high-resolution OpenStreetMap-derived airport ground layouts for **Helsinki-Vantaa (`EFHK`)** (18 aprons, 70 taxiway groups, 14 terminal/hangar structures, 177 stands) and **Paris Charles de Gaulle (`LFPG`)** (53 aprons, 191 taxiway groups, 51 terminal/hangar structures, 669 stands).
+- **New Cabin Audio Packs (`Cathay Pacific (Regional)` & `Finnair`)**:
+  - Added **Cathay Pacific (Regional)** and **Finnair** to the Cabin PA engine, online GitHub `cabin-packs` release catalog, EFB PA selector, and Windows Bridge Voice Packs tab.
+  - Added randomized distinct 2-of-4 boarding/deplaning music selection per flight for the **Finnair** pack with full session persistence.
+- **Environmental Icing Conditions Weather Advisory**:
+  - Added an objective FCOM environmental icing detector (`src/icing-detector.mjs`) consuming simulator OAT/SAT, TAT, cloud, precipitation, visibility, and ground surface contamination telemetry (`src/xplane.mjs` & `tools/msfs/AkiEFBMSFS.cpp`).
+  - Added a frosted ice-blue topbar `#icing-pill` and an automatic **ICE CONDITIONS ADVISORY** warning modal (`#icing-dialog`) with subtle snowflake watermark and full Original, Day, and Night theme support.
+- **Local AppData Persistence, OPS Flight History & Recent OFPs**:
+  - Added persistent OS AppData storage (`%LOCALAPPDATA%\AkiEFB\` on Windows with cross-platform fallback) via local REST APIs so saved records survive restarts and updates.
+  - Automatically archives completed **OPS Conclusion** reports (OOOI times, fuel burn, landing analysis, efficiency summary, and downsampled flight track) with a Day/Night **Flight History List** UI and offline SVG track map on the **OPS** page.
+  - Added a rolling 5-flight **Recent OFPs** cache in the Flight Setup dialog for instant offline/repeat loading.
+- **ICAO SIGWX Overlays on MAP**:
+  - Added vector ICAO SIGWX weather overlays (SIGMETs, CB, CAT, jet streams, tropopause) sourced from OFP and AWC feeds.
+
+### Changed
+- **Cleaner Enroute MAP Startup Defaults & Prominent Airport Map Switcher**:
+  - Updated initial MAP filter defaults to a clean startup set (`Airports`, `VOR/DME`, `Grid MORA`, `FIR`, `ACC/CTA`, and `SIGWX` ON; other airways, fixes, holdings, and lower airspaces OFF by default).
+  - Upgraded the `ENROUTE | AIRPORT MAP` toggle into a prominent segmented pill switcher on the MAP toolbar.
+  - Removed minimum enroute altitude (MEA) text from High Airway map labels so badges display clean airway identifiers only.
+
 ## [0.10.0] - 2026-12-05
 
 ### Added

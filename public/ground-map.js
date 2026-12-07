@@ -31,6 +31,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
   const context = canvas.getContext('2d');
   let view = null, frame = null, data = null, groups = [], labels = [], bounds = null;
   let selectedStand = null, touchdown = null, aircraft = null, following = false, needsFit = false;
+  let trackSegments = [], showTrack = true;
   let trafficList = [], trafficDetailed = false, trafficHits = [], inspectedTrafficKey = null;
   let width = 0, height = 0, ratio = 1;
   const measured = new Map();
@@ -338,6 +339,8 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       context.strokeStyle = colors.halo; context.lineWidth = 3;
       context.strokeText('TD', x + 11, y); context.fillStyle = colors.selected; context.fillText('TD', x + 11, y);
     }
+    // Draw historical flight track above taxiway/runway surfaces and beneath labels/traffic/ownship.
+    drawTrack(screen, colors);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     for (const label of placeLabels(candidates, measure, { width, height, margin: 2 })) {
@@ -369,6 +372,47 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     drawTraffic(screen, colors);
     // Draw ownship above airport labels and traffic so nothing obscures the user's aircraft.
     if (aircraft) drawAircraft(screen, colors, styles);
+  }
+
+  function drawTrack(screen, colors) {
+    if (!showTrack || !trackSegments.length) return;
+    const trail = new Path2D();
+    let hasLine = false;
+    for (let s = 0; s < trackSegments.length; s++) {
+      const seg = trackSegments[s];
+      if (!seg?.length) continue;
+      let pts = seg;
+      const isLast = s === trackSegments.length - 1;
+      if (isLast && aircraft && Number.isFinite(aircraft.lon) && Number.isFinite(aircraft.lat)) {
+        const tail = seg.at(-1);
+        const dLat = Math.abs(aircraft.lat - tail[1]);
+        const dLon = Math.abs(aircraft.lon - tail[0]);
+        if ((dLat > 1e-6 || dLon > 1e-6) && dLat < 0.2 && dLon < 0.2) {
+          pts = [...seg, [aircraft.lon, aircraft.lat]];
+        }
+      }
+      if (pts.length < 2) continue;
+      let started = false;
+      for (const [lon, lat] of pts) {
+        const [x, y] = screen(...frame.toLocal(lat, lon));
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (!started) { trail.moveTo(x, y); started = true; }
+        else trail.lineTo(x, y);
+      }
+      if (started) hasLine = true;
+    }
+    if (!hasLine) return;
+    context.save();
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.setLineDash([]);
+    context.strokeStyle = colors.trackCasing;
+    context.lineWidth = 5.4;
+    context.stroke(trail);
+    context.strokeStyle = colors.track;
+    context.lineWidth = 2.8;
+    context.stroke(trail);
+    context.restore();
   }
 
   function drawTraffic(screen, colors) {
@@ -536,6 +580,22 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       aircraft = next;
       if (aircraft && following && frame && !gestures.active) view = { lat: aircraft.lat, lon: aircraft.lon, zoom: Math.max(view?.zoom ?? 16, 15.5) };
       if (!gestures.active) draw();
+    },
+    setTrack(segments) {
+      trackSegments = Array.isArray(segments) ? segments.map(seg => seg.slice()) : [];
+      if (data && !gestures.active) draw();
+    },
+    appendTrackPoint(point, segmentBreak = false) {
+      if (!Array.isArray(point) || point.length < 2) return;
+      if (segmentBreak || !trackSegments.length) trackSegments.push([point]);
+      else trackSegments.at(-1).push(point);
+      if (data && !gestures.active) draw();
+    },
+    setShowTrack(visible) {
+      const next = Boolean(visible);
+      if (next === showTrack) return;
+      showTrack = next;
+      if (data && !gestures.active) draw();
     },
     setTraffic(list, detailed = trafficDetailed) {
       trafficList = Array.isArray(list) ? list : [];

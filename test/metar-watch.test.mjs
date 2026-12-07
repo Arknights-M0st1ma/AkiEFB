@@ -21,12 +21,22 @@ test('a changed departure report is announced while the aircraft is on the groun
   assert.equal(hit?.role, 'departure');
 });
 
-test('a departure change after take-off stays silent, and is not replayed on landing', () => {
+test('a departure change after take-off stays silent, including after landing', () => {
   const watch = new MetarWatch();
   observe(watch);
   assert.equal(observe(watch, { report: report('METAR B'), onGround: false }), null);
-  // The airborne change was recorded, so a later ground update is a new change again.
-  assert.equal(observe(watch, { report: report('METAR C'), onGround: true })?.icao, 'VHHH');
+  // Once airborne, departure METAR updates remain permanently suppressed even after landing.
+  assert.equal(observe(watch, { report: report('METAR C'), onGround: true }), null);
+});
+
+test('departure METAR alerts are suppressed when departed or far from origin after reload', () => {
+  const afterLanding = new MetarWatch();
+  observe(afterLanding, { departed: true });
+  assert.equal(observe(afterLanding, { report: report('METAR B'), onGround: true, departed: true }), null);
+
+  const atDestination = new MetarWatch();
+  observe(atDestination, { originRangeNm: 450 });
+  assert.equal(observe(atDestination, { report: report('METAR B'), onGround: true, originRangeNm: 450 }), null);
 });
 
 test('arrival reports speak only inside the watch range', () => {

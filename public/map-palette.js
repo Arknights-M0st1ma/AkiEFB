@@ -23,6 +23,7 @@ export const DARK = {
   labelAircraft: '#8fd2ff', halo: '#162027',
   selectedHalo: 'rgba(255,212,126,.24)', touchdownFill: '#18232b',
   aircraftBody: '#29b6ff', aircraftOutline: '#061529', aircraftCasing: '#ffffff', aircraftHalo: 'rgba(41,182,255,.26)',
+  track: '#4be3c8', trackCasing: 'rgba(12,20,28,.75)',
   trafficBody: '#f7b84b', trafficOutline: 'rgba(12,18,26,.55)',
   labelTraffic: '#ffd88a', labelTrafficFill: 'rgba(34,26,14,.92)', labelTrafficEdge: '#b8832c',
 };
@@ -50,6 +51,7 @@ export const LIGHT = {
   labelAircraft: '#0b4ea8', halo: '#ffffff',
   selectedHalo: 'rgba(180,105,10,.24)', touchdownFill: '#ffffff',
   aircraftBody: '#0068e6', aircraftOutline: '#061a38', aircraftCasing: '#ffffff', aircraftHalo: 'rgba(0,104,230,.20)',
+  track: '#008272', trackCasing: 'rgba(255,255,255,.85)',
   trafficBody: '#d97706', trafficOutline: 'rgba(20,14,4,.48)',
   labelTraffic: '#7c3f00', labelTrafficFill: 'rgba(255,250,240,.94)', labelTrafficEdge: '#d98a2b',
 };

@@ -3,7 +3,7 @@
 // polling and the card.
 import { currentLive } from '/efficiency-ui.js';
 import { distanceNm } from '/navlog-model.js';
-import { MetarWatch, metarTime } from '/metar-watch.js';
+import { DEPARTURE_RANGE_NM, MetarWatch, metarTime } from '/metar-watch.js';
 
 const $ = id => document.getElementById(id);
 const REFRESH_MS = 60_000;
@@ -67,12 +67,26 @@ export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (..
     try {
       const { snapshot } = currentLive();
       const live = snapshot?.latest ?? null;
+      const events = snapshot?.live?.events ?? null;
+      const departed = Boolean(events?.off || events?.on || events?.in);
+      const originRange = live && Number.isFinite(live.latitude) && Number.isFinite(live.longitude)
+        ? distanceNm(
+          { latitude: live.latitude, longitude: live.longitude },
+          { latitude: path.originLatitude, longitude: path.originLongitude })
+        : null;
+      const watchDeparture = !departed && live?.onGround !== false
+        && !(Number.isFinite(originRange) && originRange > DEPARTURE_RANGE_NM);
       const [departure, arrival] = await Promise.all([
-        readMetar(path.origin),
+        watchDeparture ? readMetar(path.origin) : Promise.resolve(null),
         path.destination ? readMetar(path.destination) : Promise.resolve(null),
       ]);
       const departureHit = watch.observe({
-        role: 'departure', icao: path.origin, report: departure, onGround: live?.onGround === true,
+        role: 'departure',
+        icao: path.origin,
+        report: departure,
+        onGround: live?.onGround === true,
+        departed,
+        originRangeNm: originRange,
       });
       if (departureHit) show(departureHit);
       if (path.destination) {

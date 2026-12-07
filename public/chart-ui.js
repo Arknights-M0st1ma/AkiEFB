@@ -2,6 +2,7 @@ import { aircraftSymbols, createChartMap, procedureLimits } from '/chart-map.js'
 import {
   CHART_PRESETS,
   aircraftRunwayProfile,
+  createDefaultMapState,
   formatAirspaceLimits,
   formatAirwayMea,
   formatCoord,
@@ -11,11 +12,13 @@ import {
 import { procedureName } from '/clearance-procedures.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
+import { buildOfpSigwx, formatIcaoFl } from '/sigwx-model.js';
 import {
   VATSIM_PREFS_EVENT,
   createTrafficPoller,
   formatTrafficAltitude,
   getTrafficPrefs,
+  isTrafficOnGround,
   setTrafficPrefs,
 } from '/vatsim-client.js';
 
@@ -42,30 +45,43 @@ const inspectRows = $('chart-inspect-rows');
 const inspectActions = $('chart-inspect-actions');
 const inspectClose = $('chart-inspect-close');
 const routeWeather = createChartWeather($('chart-weather'));
-const checkboxes = [...layerPanel.querySelectorAll('.chart-layer-grid input')];
+const checkboxes = [...layerPanel.querySelectorAll('.chart-layer-grid input[value]')];
 const rwyFilterInput = $('chart-rwy-filter');
 const rwyFilterBadge = $('chart-rwy-badge');
-const trafficToggle = $('chart-traffic-toggle');
-const trafficDetailToggle = $('chart-traffic-detail');
+const sigwxToggle = $('chart-sigwx-toggle');
+const trafficPill = $('chart-traffic-pill');
+const trafficCountBadge = $('chart-traffic-count');
+const trafficDetailPill = $('chart-traffic-detail-pill');
 const settingsPresetSelect = $('settings-chart-preset');
 const settingsRwyFilter = $('settings-runway-filter');
 const settingsRwyMode = $('settings-runway-mode');
 const settingsRwyBadge = $('settings-runway-badge');
 const settingsMapSua = $('settings-map-sua');
+const settingsMapSigwx = $('settings-map-sigwx');
 const settingsMapTrack = $('settings-map-track');
 const settingsMapRings = $('settings-map-rings');
 const settingsMapTraffic = $('settings-map-traffic');
 const settingsMapTrafficDetail = $('settings-map-traffic-detail');
 const settingsResetMap = $('settings-reset-map');
 const settingsSysState = $('settings-sys-state');
-let activePreset = 'high', latestAirac = null;
+const defaultMapState = createDefaultMapState();
+let activePreset = defaultMapState.preset, latestAirac = null;
 try {
   const savedPreset = localStorage.getItem('akiefb-chart-preset');
   if (Object.hasOwn(CHART_PRESETS, savedPreset)) activePreset = savedPreset;
 } catch { /* Keep default High Enroute preset. */ }
 let enabled = new Set(CHART_PRESETS[activePreset].layers);
+let showSigwx = defaultMapState.sigwx;
+try {
+  const savedSigwx = localStorage.getItem('akiefb-chart-sigwx');
+  if (savedSigwx === 'false') showSigwx = false;
+  else if (savedSigwx === 'true') showSigwx = true;
+} catch { /* Default SIGWX on. */ }
 for (const input of checkboxes) input.checked = enabled.has(input.value);
-if (layerCount) layerCount.textContent = String(enabled.size);
+function syncLayerCount() {
+  if (layerCount) layerCount.textContent = String(enabled.size + (showSigwx ? 1 : 0));
+}
+syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let terminals = {};
 let data = {}, lastQuery, timer, controller;
@@ -182,13 +198,19 @@ trackToggle.onclick = () => {
   setTrackVisible(!showTrack);
 };
 
-function setTrackVisible(visible) {
+function setTrackVisible(visible, broadcast = true) {
   showTrack = Boolean(visible);
   trackToggle.setAttribute('aria-pressed', String(showTrack));
   if (settingsMapTrack) settingsMapTrack.checked = showTrack;
   map.setShowTrack(showTrack);
-  try { localStorage.setItem('akiefb-chart-track-visible', String(showTrack)); } catch { /* Session-only. */ }
+  if (broadcast) {
+    try { localStorage.setItem('akiefb-chart-track-visible', String(showTrack)); } catch { /* Session-only. */ }
+    document.dispatchEvent(new CustomEvent('akiefb:track-prefs', { detail: { visible: showTrack } }));
+  }
 }
+document.addEventListener('akiefb:track-prefs', event => {
+  if (typeof event.detail?.visible === 'boolean') setTrackVisible(event.detail.visible, false);
+});
 
 let clearTrackConfirmTimer = null;
 function resetClearTrackConfirm() {
@@ -305,14 +327,35 @@ if (settingsMapSua) {
 }
 if (settingsResetMap) {
   settingsResetMap.onclick = () => {
-    applyPreset('high');
-    setTrackVisible(true);
-    setRingsVisible(true);
-    setRunwayFilter(true, 'auto');
+    const defaults = createDefaultMapState();
+    applyPreset(defaults.preset);
+    setTrackVisible(defaults.track);
+    setRingsVisible(defaults.rings);
+    setSigwxVisible(defaults.sigwx);
+    setRunwayFilter(defaults.runwayFilter, defaults.runwayFilterMode);
     setTrafficPrefs({ enabled: true, detailed: false });
     if (settingsSysState) settingsSysState.textContent = 'Map defaults restored.';
   };
 }
+
+function syncOfpSigwx() {
+  map.setSigwx(plan ? buildOfpSigwx(plan) : null);
+}
+
+function setSigwxVisible(visible, persist = true) {
+  showSigwx = Boolean(visible);
+  if (sigwxToggle) sigwxToggle.checked = showSigwx;
+  if (settingsMapSigwx) settingsMapSigwx.checked = showSigwx;
+  syncLayerCount();
+  map.setShowSigwx(showSigwx);
+  if (persist) {
+    try { localStorage.setItem('akiefb-chart-sigwx', String(showSigwx)); } catch { /* Session-only. */ }
+  }
+  if (showSigwx) syncOfpSigwx();
+}
+if (sigwxToggle) sigwxToggle.onchange = () => setSigwxVisible(sigwxToggle.checked);
+if (settingsMapSigwx) settingsMapSigwx.onchange = () => setSigwxVisible(settingsMapSigwx.checked);
+setSigwxVisible(showSigwx, false);
 
 let trafficAnimTimer = null;
 const trafficPoller = createTrafficPoller({
@@ -327,7 +370,13 @@ const trafficPoller = createTrafficPoller({
 
 function renderTrafficFrame(tracker = trafficPoller.tracker) {
   const { enabled: trafficOn, detailed } = getTrafficPrefs();
-  map.setTraffic(trafficOn ? tracker.sample(Date.now()) : [], detailed);
+  const pilots = trafficOn ? tracker.sample(Date.now()) : [];
+  map.setTraffic(pilots, detailed);
+  if (trafficCountBadge) {
+    const airborneCount = trafficOn ? pilots.filter(p => !isTrafficOnGround(p)).length : 0;
+    trafficCountBadge.textContent = String(airborneCount);
+    trafficCountBadge.hidden = !trafficOn;
+  }
 }
 
 function syncTrafficAnim() {
@@ -349,10 +398,11 @@ function syncTrafficAnim() {
 
 function syncTrafficControls() {
   const { enabled: trafficOn, detailed } = getTrafficPrefs();
-  if (trafficToggle) trafficToggle.checked = trafficOn;
-  if (trafficDetailToggle) {
-    trafficDetailToggle.checked = detailed;
-    trafficDetailToggle.disabled = !trafficOn;
+  if (trafficPill) trafficPill.setAttribute('aria-pressed', String(trafficOn));
+  if (trafficDetailPill) {
+    trafficDetailPill.setAttribute('aria-pressed', String(detailed));
+    trafficDetailPill.textContent = detailed ? 'Detailed' : 'Compact';
+    trafficDetailPill.disabled = !trafficOn;
   }
   if (settingsMapTraffic) settingsMapTraffic.checked = trafficOn;
   if (settingsMapTrafficDetail) {
@@ -364,8 +414,8 @@ function syncTrafficControls() {
   syncTrafficAnim();
 }
 
-if (trafficToggle) trafficToggle.onchange = () => setTrafficPrefs({ enabled: trafficToggle.checked });
-if (trafficDetailToggle) trafficDetailToggle.onchange = () => setTrafficPrefs({ detailed: trafficDetailToggle.checked });
+if (trafficPill) trafficPill.onclick = () => setTrafficPrefs({ enabled: !getTrafficPrefs().enabled });
+if (trafficDetailPill) trafficDetailPill.onclick = () => setTrafficPrefs({ detailed: !getTrafficPrefs().detailed });
 if (settingsMapTraffic) settingsMapTraffic.onchange = () => setTrafficPrefs({ enabled: settingsMapTraffic.checked });
 if (settingsMapTrafficDetail) settingsMapTrafficDetail.onchange = () => setTrafficPrefs({ detailed: settingsMapTrafficDetail.checked });
 document.addEventListener(VATSIM_PREFS_EVENT, syncTrafficControls);
@@ -479,6 +529,41 @@ function showInspectCard(feature) {
     rows.push(['Flow', meta.dir === 'F' || meta.dir === 'B' ? 'One-way' : 'Bidirectional']);
     const band = formatAirwayMea(meta.minAlt, meta.maxAlt);
     if (band) rows.push(['MEA / Band', band]);
+  } else if (feature.kind === 'sigwx') {
+    badge = 'SIGWX';
+    tone = 'sigwx';
+    if (meta.kind === 'jet') {
+      title = meta.fl ? `Jet Stream · FL${String(meta.fl).padStart(3, '0')}` : 'Jet Stream Core';
+      sub = meta.source || 'SimBrief OFP';
+      if (Number.isFinite(meta.maxSpeedKt)) rows.push(['Core wind', `${String(meta.directionDeg ?? 0).padStart(3, '0')}° / ${meta.maxSpeedKt} kt`]);
+      if (Number.isFinite(meta.fl)) rows.push(['Max wind level', `FL${String(meta.fl).padStart(3, '0')}`]);
+      if (Number.isFinite(meta.flowDeg)) rows.push(['Axis flow', `${String(meta.flowDeg).padStart(3, '0')}° T`]);
+    } else if (meta.kind === 'tropopause') {
+      title = `Tropopause · FL${String(meta.fl).padStart(3, '0')}`;
+      sub = meta.ident ? `Near ${meta.ident} · SimBrief OFP` : 'SimBrief OFP';
+      if (Number.isFinite(meta.tropopauseFt)) rows.push(['Height', `${meta.tropopauseFt.toLocaleString('en-US')} ft`]);
+      if (Number.isFinite(meta.oatC)) rows.push(['Route OAT', `${meta.oatC}°C`]);
+    } else {
+      const tag = meta.kind === 'cb'
+        ? `${meta.coverage || 'OCNL'} ${meta.cloudType || 'CB'}`
+        : meta.kind === 'cat'
+          ? `${meta.severity === 'severe' ? 'SEV' : 'MOD'} CAT`
+          : (meta.hazard || 'SIGWX');
+      title = [tag, meta.series].filter(Boolean).join(' · ');
+      sub = [meta.fir, meta.source].filter(Boolean).join(' · ') || 'SimBrief OFP';
+      const top = formatIcaoFl(meta.topFl), base = formatIcaoFl(meta.baseFl);
+      rows.push(['Levels', `FL${top} / ${base === 'XXX' ? 'XXX' : 'FL' + base}`]);
+      if (meta.waypoints) rows.push(['Segment', meta.waypoints]);
+      if (meta.maxShear) rows.push(['Wind shear', `Index ${meta.maxShear}`]);
+      const fmtUtc = iso => {
+        const ms = Date.parse(iso ?? '');
+        return Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 16) + 'Z' : '';
+      };
+      const valid = [fmtUtc(meta.validFrom), fmtUtc(meta.validTo)].filter(Boolean).join(' – ');
+      if (valid) rows.push(['Valid', valid]);
+      if (meta.movement) rows.push(['Movement', meta.movement]);
+      if (meta.rawText) rows.push(['Advisory', meta.rawText.length > 160 ? meta.rawText.slice(0, 160) + '…' : meta.rawText]);
+    }
   } else if (feature.kind === 'airspace') {
     const sua = feature.layer === 'sua' ? suaCategory(feature.type) : null;
     badge = sua ? sua.code : feature.layer.toUpperCase();
@@ -821,6 +906,7 @@ export function setChartPlan(next, departure, arrival) {
   if (next === plan) return;
   plan = next;
   syncAirportFilter();
+  syncOfpSigwx();
   baseRoute = routePoints(plan);
   $('chart-empty').textContent = plan ? 'No route coordinates in this flight plan' : 'No active flight plan';
   fitPending = true;
@@ -842,6 +928,7 @@ export function refreshChart() {
   trafficPoller.setActive(true);
   renderTrafficFrame();
   syncTrafficAnim();
+  if (showSigwx) syncOfpSigwx();
 }
 
 export function suspendChart() {
@@ -905,7 +992,7 @@ function applyPreset(id) {
 }
 function updateLayers() {
   enabled = new Set(checkboxes.filter(input => input.checked).map(input => input.value));
-  if (layerCount) layerCount.textContent = String(enabled.size);
+  syncLayerCount();
   activePreset = matchChartPreset(enabled);
   const vfr = activePreset === 'vfr';
   panel.dataset.vfr = String(vfr);
@@ -917,7 +1004,7 @@ function updateLayers() {
   map.refresh();
 }
 layerPanel.onchange = event => {
-  if (event.target === rwyFilterInput || event.target === trafficToggle || event.target === trafficDetailToggle) return;
+  if (event.target === rwyFilterInput || event.target === sigwxToggle) return;
   updateLayers();
 };
 for (const btn of presetButtons) {

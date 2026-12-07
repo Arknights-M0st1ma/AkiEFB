@@ -1,4 +1,4 @@
-import { currentLive } from '/efficiency-ui.js';
+import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { departureClearance } from '/departure-ui.js';
 import { arrivalClearance } from '/arrival-ui.js';
 import { createGroundMap } from '/ground-map.js';
@@ -28,6 +28,7 @@ const map = createGroundMap({
   onInspect: showTrafficInspect,
 });
 
+const gmTrackToggle = $('gm-track');
 const gmTrafficToggle = $('gm-traffic');
 const gmTrafficDetailToggle = $('gm-traffic-detail');
 const gmInspect = $('gm-inspect');
@@ -119,6 +120,64 @@ function syncGroundTrafficControls() {
   gmTrafficPoller.setActive(visible() && Boolean(data?.airport) && enabled);
   renderGroundTraffic();
   syncGroundTrafficAnim();
+}
+
+let gmShowTrack = true;
+try {
+  if (localStorage.getItem('akiefb-chart-track-visible') === 'false') gmShowTrack = false;
+} catch { /* Default to showing track. */ }
+let gmTrackVersion = null, gmTrackSeq = 0, gmTrackCount = 0, gmTrackLoading = false;
+
+function applyGroundTrackVisible(on, broadcast = false) {
+  gmShowTrack = Boolean(on);
+  if (gmTrackToggle) gmTrackToggle.setAttribute('aria-pressed', String(gmShowTrack));
+  map.setShowTrack(gmShowTrack);
+  if (broadcast) {
+    try { localStorage.setItem('akiefb-chart-track-visible', String(gmShowTrack)); } catch { /* Session-only. */ }
+    document.dispatchEvent(new CustomEvent('akiefb:track-prefs', { detail: { visible: gmShowTrack } }));
+  }
+}
+if (gmTrackToggle) gmTrackToggle.onclick = () => applyGroundTrackVisible(!gmShowTrack, true);
+document.addEventListener('akiefb:track-prefs', event => {
+  if (typeof event.detail?.visible === 'boolean') applyGroundTrackVisible(event.detail.visible, false);
+});
+applyGroundTrackVisible(gmShowTrack, false);
+
+async function loadGroundTrack() {
+  if (gmTrackLoading) return;
+  gmTrackLoading = true;
+  try {
+    const response = await fetch('/api/flight-track', { cache: 'no-store' });
+    if (!response.ok) return;
+    const result = await response.json();
+    gmTrackVersion = result.version ?? null;
+    gmTrackSeq = result.seq ?? 0;
+    gmTrackCount = result.count ?? 0;
+    map.setTrack(result.segments ?? []);
+  } catch { /* Retry on next telemetry sync. */ }
+  finally { gmTrackLoading = false; }
+}
+
+function syncGroundTrack(summary) {
+  if (!summary) return;
+  if (summary.count === 0) {
+    if (gmTrackCount !== 0 || gmTrackVersion !== summary.version) {
+      gmTrackVersion = summary.version;
+      gmTrackSeq = 0;
+      gmTrackCount = 0;
+      map.setTrack([]);
+    }
+    return;
+  }
+  if (gmTrackVersion !== summary.version || summary.count < gmTrackCount || summary.seq > gmTrackSeq + 1) {
+    void loadGroundTrack();
+    return;
+  }
+  if (summary.seq === gmTrackSeq + 1 && summary.last) {
+    gmTrackSeq = summary.seq;
+    gmTrackCount = summary.count;
+    map.appendTrackPoint(summary.last, Boolean(summary.break));
+  }
 }
 
 if (gmTrafficToggle) gmTrafficToggle.onclick = () => setTrafficPrefs({ enabled: !getTrafficPrefs().enabled });
@@ -287,6 +346,8 @@ function selectStation(station, marker = null) {
 }
 
 function updateAircraft() {
+  const { snapshot } = currentLive();
+  syncGroundTrack(snapshot?.track);
   const aircraft = liveAircraft();
   const follow = $('gm-follow');
   follow.disabled = !aircraft || data?.status !== 'ready';
@@ -297,6 +358,7 @@ function updateAircraft() {
   }
   follow.setAttribute('aria-pressed', String(!follow.disabled && map.following));
 }
+document.addEventListener(TELEMETRY_EVENT, () => { if (visible()) updateAircraft(); });
 
 $('gm-stations').onclick = event => {
   const button = event.target.closest('button[data-icao]');
@@ -333,6 +395,7 @@ setInterval(() => {
 
 export function refreshGround(airportRole) {
   syncGroundTrafficControls();
+  if (gmTrackVersion === null) void loadGroundTrack();
   if (airportRole?.autoGround) {
     const near = defaultStation();
     if (near && (near.icao !== airport || !autoPicked)) {

@@ -3,6 +3,114 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { weatherFetch } from './weather-fetch.mjs';
 
+function parseFlFeet(value) {
+  if (Number.isFinite(value)) return value;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toUpperCase();
+  if (!trimmed || trimmed === 'SFC' || trimmed === 'GND') return 0;
+  const fl = trimmed.match(/^(?:FL)?(\d{2,3})$/u);
+  if (fl) return Number(fl[1]) * 100;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : null;
+}
+
+export function sigwxCategory(hazard) {
+  const h = String(hazard ?? '').trim().toUpperCase();
+  if (/^(TS|CONVECTIVE|EMBD|OBSC|FRQ|SQL)/u.test(h)) return 'convective';
+  if (/^(TC|TROPICAL)/u.test(h)) return 'cyclone';
+  if (/^(VA|VOLCANIC)/u.test(h)) return 'volcanic';
+  if (/^(TURB|MTW|LLWS)/u.test(h)) return 'turbulence';
+  if (/^(ICE|ICING|FZLVL|M_FZLVL)/u.test(h)) return 'icing';
+  return 'ifr';
+}
+
+export function normalizeSigwxFeatures({ isigmet = [], airsigmet = [], gairmet = [] } = {}) {
+  const out = [];
+  const validGeometry = g => g && ['Polygon', 'MultiPolygon', 'LineString'].includes(g.type) && Array.isArray(g.coordinates);
+
+  for (const feature of isigmet) {
+    if (!validGeometry(feature?.geometry)) continue;
+    const p = feature.properties ?? {};
+    const hazard = String(p.hazard ?? '').trim().toUpperCase();
+    if (!hazard) continue;
+    const move = [p.dir, p.spd ? `${p.spd} kt` : ''].filter(Boolean).join(' ');
+    out.push({
+      id: `isig:${p.firId ?? p.icaoId ?? ''}:${p.seriesId ?? ''}:${p.validTimeFrom ?? ''}:${out.length}`,
+      source: 'ISIGMET',
+      category: sigwxCategory(hazard),
+      hazard,
+      qualifier: p.qualifier ? String(p.qualifier).trim() : '',
+      fir: p.firName || p.firId || p.icaoId || '',
+      series: p.seriesId ? String(p.seriesId) : '',
+      baseFt: parseFlFeet(p.base),
+      topFt: parseFlFeet(p.top),
+      validFrom: p.validTimeFrom ?? null,
+      validTo: p.validTimeTo ?? null,
+      movement: move || null,
+      rawText: p.rawSigmet ? String(p.rawSigmet).trim() : '',
+      geometry: feature.geometry,
+    });
+  }
+
+  for (const feature of airsigmet) {
+    if (!validGeometry(feature?.geometry)) continue;
+    const p = feature.properties ?? {};
+    const hazard = String(p.hazard ?? '').trim().toUpperCase();
+    if (!hazard) continue;
+    const move = Number.isFinite(p.movementDir) && Number.isFinite(p.movementSpd)
+      ? `${String(p.movementDir).padStart(3, '0')}° ${p.movementSpd} kt`
+      : null;
+    out.push({
+      id: `asig:${p.icaoId ?? ''}:${p.seriesId ?? p.alphaChar ?? ''}:${p.validTimeFrom ?? ''}:${out.length}`,
+      source: p.airSigmetType || 'SIGMET',
+      category: sigwxCategory(hazard),
+      hazard: hazard === 'CONVECTIVE' ? 'TS' : hazard,
+      qualifier: hazard === 'CONVECTIVE' ? 'CONVECTIVE' : '',
+      fir: p.icaoId || 'CONUS',
+      series: p.seriesId ? String(p.seriesId) : '',
+      baseFt: parseFlFeet(p.altitudeLow1 ?? p.altitudeLow2),
+      topFt: parseFlFeet(p.altitudeHi1 ?? p.altitudeHi2),
+      validFrom: p.validTimeFrom ?? null,
+      validTo: p.validTimeTo ?? null,
+      movement: move,
+      rawText: p.rawAirSigmet ? String(p.rawAirSigmet).trim() : '',
+      geometry: feature.geometry,
+    });
+  }
+
+  // Keep only the nearest active forecast hour from G-AIRMET so stacked 0/3/6/9/12h polygons don't clutter the chart.
+  const forecasts = gairmet
+    .map(f => Number(f?.properties?.forecast))
+    .filter(Number.isFinite);
+  const nearestForecast = forecasts.length ? Math.min(...forecasts) : null;
+  for (const feature of gairmet) {
+    if (!validGeometry(feature?.geometry)) continue;
+    const p = feature.properties ?? {};
+    if (nearestForecast != null && Number.isFinite(Number(p.forecast)) && Number(p.forecast) !== nearestForecast) continue;
+    const hazard = String(p.hazard ?? '').trim().toUpperCase();
+    if (!hazard) continue;
+    const levelFt = parseFlFeet(p.level);
+    out.push({
+      id: `gair:${p.product ?? ''}:${hazard}:${p.tag ?? ''}:${out.length}`,
+      source: 'G-AIRMET',
+      category: sigwxCategory(hazard),
+      hazard,
+      qualifier: p.due_to ? String(p.due_to).trim() : (p.product ? String(p.product) : ''),
+      fir: 'CONUS',
+      series: p.tag ? String(p.tag) : '',
+      baseFt: levelFt ?? parseFlFeet(p.base),
+      topFt: levelFt ?? parseFlFeet(p.top),
+      validFrom: p.validTime ?? p.issueTime ?? null,
+      validTo: null,
+      movement: null,
+      rawText: [p.product, hazard, p.due_to].filter(Boolean).join(' · '),
+      geometry: feature.geometry,
+    });
+  }
+
+  return out;
+}
+
 export function createWxData({ fetcher = weatherFetch, directory = fileURLToPath(new URL('../.local/wx/', import.meta.url)) } = {}) {
   const cache = new Map();
   async function cached(key, ttl, load) {
@@ -44,6 +152,30 @@ export function createWxData({ fetcher = weatherFetch, directory = fileURLToPath
         const data = await read('https://aviationweather.gov/api/data/isigmet?format=geojson');
         if (data?.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Invalid SIGMET response');
         return { features: data.features, source: 'NOAA AWC' };
+      });
+    },
+    sigwx() {
+      return cached('sigwx', 300_000, async () => {
+        const readFeatures = async url => {
+          const data = await read(url);
+          if (Array.isArray(data)) return [];
+          if (data?.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Invalid SIGWX response');
+          return data.features;
+        };
+        const results = await Promise.allSettled([
+          readFeatures('https://aviationweather.gov/api/data/isigmet?format=geojson'),
+          readFeatures('https://aviationweather.gov/api/data/airsigmet?format=geojson'),
+          readFeatures('https://aviationweather.gov/api/data/gairmet?format=geojson'),
+        ]);
+        if (results.every(r => r.status === 'rejected')) {
+          throw results[0].reason ?? new Error('SIGWX provider unavailable');
+        }
+        const features = normalizeSigwxFeatures({
+          isigmet: results[0].status === 'fulfilled' ? results[0].value : [],
+          airsigmet: results[1].status === 'fulfilled' ? results[1].value : [],
+          gairmet: results[2].status === 'fulfilled' ? results[2].value : [],
+        });
+        return { features, source: 'NOAA AWC SIGWX' };
       });
     },
     grid({ south, north, west, east }) {

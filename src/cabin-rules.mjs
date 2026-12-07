@@ -114,6 +114,20 @@ export const cabinRules = {
     prepareLanding,
     ['final_approach', approach], landed, ['gate_arrival', atGate],
   ],
+  'cathay-pacific-regional': [
+    boardingStarted,
+    cabinCheck,
+    ['captain_welcome', { after: 'cabin_check', delay: 5, beforeOut: true, trigger: '5s after cabin check' }],
+    doorsClosed,
+    departureWelcome,
+    safetyDemo,
+    ['pre_takeoff', takeoff],
+    ['cruise_cabin', cruise],
+    ['arrival_briefing', arrivalBriefing],
+    prepareLanding,
+    landed,
+    ['gate_arrival', atGate],
+  ],
   // The Lufthansa pack follows the Lufthansa short-haul sequence: the safety briefing runs
   // while passengers board, while door closure and interphone calls remain manual cues
   // because the simulator does not report doors or crew seating.
@@ -134,6 +148,17 @@ export const cabinRules = {
     ['final_approach', approach],
     landed,
     ['gate_arrival', atGate],
+  ],
+  'finnair': [
+    boardingStarted,
+    doorsClosed,
+    ['safety_demo', atOut],
+    ['pre_takeoff', takeoff],
+    afterTakeoff,
+    ['arrival_briefing', arrivalBriefing],
+    ['landing_seatbelt', atTenThousandAgl],
+    ['final_approach', approach],
+    landed,
   ],
 };
 

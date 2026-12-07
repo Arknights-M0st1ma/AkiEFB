@@ -30,6 +30,7 @@ import { airlineLogoPath } from '../public/airline-logos.js';
 import { restorePlanUnits } from '../public/plan-units.js';
 import { enrichNavlog } from '../src/navlog-metadata.mjs';
 import { buildSessionSnapshot, createFlightSessionStore, recoverySummary } from '../src/flight-session.mjs';
+import { createAppDataStore, downsampleTrackSegments, compactPlannedRoute } from '../src/appdata-store.mjs';
 
 // Use configured proxy variables when available; preserve certificate validation.
 http.setGlobalProxyFromEnv?.();
@@ -86,6 +87,7 @@ let simulator = simulators.xplane;
 const bridgeId = randomUUID(), flightPreviews = new Map();
 let activeFlight = null;
 const conclusionFile = new URL('../.local/flight-conclusion.json', import.meta.url);
+const appData = createAppDataStore();
 let lastConclusion = null, ops = null, conclusionSave = Promise.resolve();
 try {
   const report = JSON.parse(await readFile(conclusionFile, 'utf8'));
@@ -182,9 +184,37 @@ function touchdownLocation(contact, plan) {
 }
 
 function recordConclusion(report) {
-  if (report.landing) report.landing.location = touchdownLocation(report.landing.contacts[0], activeFlight.plan);
+  const plan = activeFlight?.plan ?? null;
+  if (report.landing && plan) report.landing.location = touchdownLocation(report.landing.contacts[0], plan);
+  if (plan?.flight) {
+    if (Number.isFinite(plan.flight.originLatitude) && Number.isFinite(plan.flight.originLongitude)) {
+      report.flight.originLatitude = plan.flight.originLatitude;
+      report.flight.originLongitude = plan.flight.originLongitude;
+    }
+    if (Number.isFinite(plan.flight.destinationLatitude) && Number.isFinite(plan.flight.destinationLongitude)) {
+      report.flight.destinationLatitude = plan.flight.destinationLatitude;
+      report.flight.destinationLongitude = plan.flight.destinationLongitude;
+    }
+  }
+  const eff = simulator.tracker?.result?.() ?? null;
+  if (eff) {
+    report.efficiency = {
+      taxiMinutes: eff.taxiMinutes ?? null,
+      taxiExtraMinutes: eff.taxiExtraMinutes ?? null,
+      asmaMinutes: eff.asmaMinutes ?? null,
+      asmaExtraMinutes: eff.asmaExtraMinutes ?? null,
+      actualTripKg: eff.actualTripKg ?? null,
+      plannedTripKg: eff.plannedTripKg ?? null,
+      fuelDeltaKg: eff.fuelDeltaKg ?? null,
+    };
+  }
+  report.track = {
+    segments: downsampleTrackSegments(simulator.track?.segments ?? []),
+    plannedRoute: plan ? compactPlannedRoute(plan) : [],
+  };
   lastConclusion = report;
   void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+  void appData.saveOpsReport(report).catch(error => console.warn('OPS history save failed:', error.message));
   const json = JSON.stringify(report);
   conclusionSave = conclusionSave.catch(() => {}).then(async () => {
     await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
@@ -653,7 +683,7 @@ const server = createServer(async (req, res) => {
         flightReply(res, 403, { error: 'Open the EFB from the desktop bridge address to import a flight.' }); return;
       }
       try {
-        const { action, pilotId: suppliedPilotId, id, automatic } = await jsonBody(req);
+        const { action, pilotId: suppliedPilotId, id, key, automatic } = await jsonBody(req);
         let result = null;
         if (action === 'fetch') {
           const pilotId = typeof suppliedPilotId === 'string' ? suppliedPilotId.trim() : storedPilotId();
@@ -669,10 +699,20 @@ const server = createServer(async (req, res) => {
           if (automatic === true && activeFlight) {
             flightReply(res, 200, flightSession()); return;
           }
+          void appData.saveOfp({ pilotId, plan }).catch(err => console.warn('OFP cache save failed:', err.message));
           const preview = { id: randomUUID(), pilotId, plan };
           flightPreviews.set(preview.id, preview);
           if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);
           result = { bridgeId, id: preview.id, flight: plan.flight, times: plan.planned.times };
+        } else if (action === 'load-saved') {
+          if (typeof key !== 'string' || !key.trim()) throw new Error('Select a saved OFP first.');
+          const saved = await appData.getSavedOfp(key.trim());
+          if (!saved) throw new Error('That saved OFP is no longer available.');
+          const restoredPlan = enrichNavlog(restorePlanUnits(saved.plan));
+          const preview = { id: randomUUID(), pilotId: saved.pilotId || storedPilotId(), plan: restoredPlan };
+          flightPreviews.set(preview.id, preview);
+          if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);
+          result = { bridgeId, id: preview.id, flight: restoredPlan.flight, times: restoredPlan.planned.times };
         } else if (action === 'confirm') {
           if (activeFlight && activeFlight.id === id) result = flightSession();
           else {
@@ -686,6 +726,7 @@ const server = createServer(async (req, res) => {
             if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
             else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });
             flightPreviews.delete(id);
+            void appData.saveOfp({ pilotId: preview.pilotId, plan: preview.plan }).catch(() => {});
             scheduleSessionSave(true);
             simulator.publish();
             result = flightSession(simulator.live === record ? record.events : {});
@@ -699,7 +740,40 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (url.pathname.startsWith('/api/ops/history/') && req.method === 'DELETE') {
+      const { origin, host } = req.headers;
+      if (origin && origin !== new URL(`http://${host}`).origin) {
+        res.writeHead(403, accessHeaders).end(JSON.stringify({ error: 'Forbidden' }));
+        return;
+      }
+      const reportId = decodeURIComponent(url.pathname.slice('/api/ops/history/'.length));
+      const outcome = await appData.deleteOpsReport(reportId);
+      if (lastConclusion?.id === reportId) lastConclusion = null;
+      if (ops?.report?.id === reportId) ops.report = null;
+      res.writeHead(200, accessHeaders).end(JSON.stringify(outcome));
+      return;
+    }
     if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+    if (url.pathname === '/api/ofp/recent') {
+      const ofps = await appData.listSavedOfps();
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ ofps }));
+      return;
+    }
+    if (url.pathname === '/api/ops/history') {
+      const reports = await appData.listOpsReports();
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ reports, ...opsState() }));
+      return;
+    }
+    if (url.pathname.startsWith('/api/ops/history/')) {
+      const reportId = decodeURIComponent(url.pathname.slice('/api/ops/history/'.length));
+      const report = await appData.getOpsReport(reportId);
+      if (!report) {
+        res.writeHead(404, accessHeaders).end(JSON.stringify({ error: 'Report not found' }));
+        return;
+      }
+      res.writeHead(200, accessHeaders).end(JSON.stringify({ report }));
+      return;
+    }
     if (url.pathname === '/api/ops') {
       res.writeHead(200, accessHeaders).end(JSON.stringify({ ...opsState(), report: visibleConclusion() }));
       return;
@@ -730,7 +804,7 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200, headers); res.end(body); return;
     }
-    if (url.pathname === '/api/wx-grid' || url.pathname === '/api/wx-sigmets') {
+    if (url.pathname === '/api/wx-grid' || url.pathname === '/api/wx-sigmets' || url.pathname === '/api/wx-sigwx') {
       let data;
       if (url.pathname === '/api/wx-grid') {
         const bounds = Object.fromEntries(['south', 'north', 'west', 'east'].map(key => {
@@ -743,6 +817,8 @@ const server = createServer(async (req, res) => {
           res.writeHead(400, {'Content-Type':'application/json'}); res.end(JSON.stringify({error:'Invalid weather bounds'})); return;
         }
         data = await wxData.grid(bounds);
+      } else if (url.pathname === '/api/wx-sigwx') {
+        data = await wxData.sigwx();
       } else data = await wxData.sigmets();
       res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
       res.end(JSON.stringify(data)); return;

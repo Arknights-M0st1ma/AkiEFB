@@ -3,6 +3,7 @@ import { EfficiencyTracker } from './efficiency.mjs';
 import { LiveFlight } from './live-flight.mjs';
 import { NavlogRecorder } from './navlog.mjs';
 import { FlightTrack } from './flight-track.mjs';
+import { IcingDetector } from './icing-detector.mjs';
 import { navlogSignature } from '../public/navlog-model.js';
 
 export class SimulatorService extends EventEmitter {
@@ -11,9 +12,10 @@ export class SimulatorService extends EventEmitter {
     this.simulator=simulator;this.navlogRecords=navlogRecords;
     this.connection='idle';this.error=null;this.latest=null;this.tracker=null;
     this.track=new FlightTrack();
+    this.icing=new IcingDetector();
     this.generation=0;this.timeSource='simulator';
   }
-  state() { return { simulator:this.simulator, navlog:this.navlog?.result() ?? null, timeSource:this.timeSource, connection: this.connection, transport:this.transport, error: this.error, latest: this.latest, efficiency: this.tracker?.result() ?? null, live:this.live?.result() ?? null, track:this.track.summary() }; }
+  state() { return { simulator:this.simulator, navlog:this.navlog?.result() ?? null, timeSource:this.timeSource, connection: this.connection, transport:this.transport, error: this.error, latest: this.latest, efficiency: this.tracker?.result() ?? null, live:this.live?.result() ?? null, track:this.track.summary(), icing:this.icing.result() }; }
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
     this.timeSource=source;this.live?.setTimeSource(source);this.publish();
@@ -70,7 +72,9 @@ export class SimulatorService extends EventEmitter {
   accept(s) {
     if(s.totalMassKg<=0)throw new Error('Aircraft weight is unavailable. Wait for the flight to load.');
     const first=this.connection!=='connected';
+    const prevIcingActive=this.icing.active;
     this.latest=s;this.connection='connected';this.error=null;
+    this.icing.update(s);
     this.live?.update(s);
     this.track.record(s);
     if(this.live)this.navlog?.update(s,this.live.result());
@@ -79,13 +83,14 @@ export class SimulatorService extends EventEmitter {
       if(!tracker.invalidReason)this.tracker=tracker;
     } else this.tracker?.update(s);
     this.emit('sample', s, this.live);
-    if(first || !this.lastPublished || Date.now()-this.lastPublished>=900){this.lastPublished=Date.now();this.publish();}
+    if(first || prevIcingActive!==this.icing.active || !this.lastPublished || Date.now()-this.lastPublished>=900){this.lastPublished=Date.now();this.publish();}
   }
   gap(reason) {
     this.tracker?.invalidate(reason);
     this.live?.gap();
     this.navlog?.gap();
     this.track.breakSegment();
+    this.icing.gap();
     this.emit('gap');
   }
   interrupt(reason) {
