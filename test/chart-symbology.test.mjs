@@ -2,10 +2,13 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import {
   CHART_PRESETS,
+  DEFAULT_MAP_PRESET,
   aircraftRunwayProfile,
   airportVisibleForFilter,
+  airwayLabelDetails,
   boxIntersectsSegment,
   chartLod,
+  createDefaultMapState,
   drawAirwayArrow,
   drawHoldingPattern,
   drawIcaoAirport,
@@ -37,6 +40,20 @@ test('CHART_PRESETS and matchChartPreset round-trip every built-in preset and cu
   assert.equal(matchChartPreset(new Set()), 'custom');
   assert.equal(CHART_PRESETS.vfr.vfrLand, true);
   assert.equal(CHART_PRESETS.high.vfrLand, false);
+});
+
+test('createDefaultMapState matches the clean initial MAP layer and SIGWX defaults', () => {
+  const state = createDefaultMapState();
+  assert.equal(state.preset, DEFAULT_MAP_PRESET);
+  assert.equal(state.sigwx, true);
+  const on = new Set(state.layers);
+  for (const expectedOn of ['airports', 'vor', 'mora', 'fir', 'acc']) {
+    assert.equal(on.has(expectedOn), true, `expected ${expectedOn} ON by default`);
+  }
+  for (const expectedOff of ['high', 'low', 'fixes', 'ndb', 'holdings', 'tma', 'ctr', 'sua']) {
+    assert.equal(on.has(expectedOff), false, `expected ${expectedOff} OFF by default`);
+  }
+  assert.equal(on.size, 5);
 });
 
 test('chartLod applies progressive detail thresholds and terminal zoom bias', () => {
@@ -154,6 +171,13 @@ test('Phase 2 formatters handle Grid MORA, vertical limits, airway MEA, SUA clas
   assert.equal(formatAirwayMea(29000), 'FL290');
   assert.equal(formatAirwayMea(8000, 18000), '8000–FL180');
   assert.equal(formatAirwayMea(0), null);
+
+  // High airway map badges omit MEA text to stay clean; low airways retain MEA when zoomed in.
+  assert.deepEqual(airwayLabelDetails('high', { minAlt: 29000 }, { showMea: true }), []);
+  assert.deepEqual(airwayLabelDetails('high', { minAlt: 18000 }, { showMea: true }), []);
+  assert.deepEqual(airwayLabelDetails('low', { minAlt: 8000 }, { showMea: true }), ['8000']);
+  assert.deepEqual(airwayLabelDetails('low', { minAlt: 8000 }, { showMea: false }), []);
+  assert.deepEqual(airwayLabelDetails('low', { minAlt: 0 }, { showMea: true }), []);
 
   assert.equal(suaCategory('P').label, 'Prohibited');
   assert.equal(suaCategory('R').style, 'r');

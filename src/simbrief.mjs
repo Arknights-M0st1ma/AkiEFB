@@ -2,6 +2,7 @@ import { request } from './network.mjs';
 import { airportTimeZone } from './airport-timezones.mjs';
 import { waypointTimeZone } from './navlog-metadata.mjs';
 import { ofpNotamBriefing } from '../public/notam-model.js';
+import { parseIcaoAltBand, parseIcaoMovement, parseIcaoPolygon } from '../public/sigwx-model.js';
 // Keep planned values separate from future simulator telemetry.
 const value = (v) => typeof v === 'string' || typeof v === 'number' ? String(v).trim() || null : null;
 const upper = (v) => value(v)?.toUpperCase() ?? null;
@@ -61,10 +62,66 @@ export function parseSimBrief(input, brands = {}) {
   const passengerUnitWeight = numeric(raw.weights?.pax_weight);
   // SimBrief returns one alternate as an object and several as an array.
   const alternates = records(raw.alternate).filter(airport => value(airport.icao_code));
+  const ofpSigmets = records(raw.sigmets?.sigmet).map(sig => {
+    const text = value(sig.text) ?? '';
+    const alt = parseIcaoAltBand(text);
+    const startSec = numeric(sig.start);
+    const endSec = numeric(sig.end);
+    return {
+      id: value(sig.id),
+      fir: upper(sig.fir),
+      firName: value(sig.fir_name),
+      hazard: upper(sig.hazard),
+      qualifier: upper(sig.qualifier),
+      validFrom: startSec != null ? new Date(startSec * 1000).toISOString() : null,
+      validTo: endSec != null ? new Date(endSec * 1000).toISOString() : null,
+      baseFl: alt.baseFl,
+      topFl: alt.topFl,
+      movement: parseIcaoMovement(text),
+      ring: parseIcaoPolygon(text),
+      text,
+    };
+  }).filter(sig => sig.hazard || sig.text);
+  const imgDir = value(raw.images?.directory);
+  const sigwxImg = records(raw.images?.map).find(m => /sigwx/iu.test(value(m?.name) ?? '') || /sigwx/iu.test(value(m?.link) ?? ''));
+  const sigwxChartUrl = imgDir && value(sigwxImg?.link) ? `${imgDir.replace(/\/?$/u, '/')}${value(sigwxImg.link)}` : null;
+
+  function fixWindProfile(fix) {
+    const levels = records(fix?.wind_data?.level)
+      .map(l => ({
+        altitudeFt: numeric(l.altitude),
+        directionDeg: numeric(l.wind_dir),
+        speedKt: numeric(l.wind_spd),
+      }))
+      .filter(l => l.altitudeFt != null && l.directionDeg != null && l.speedKt != null)
+      .sort((a, b) => a.altitudeFt - b.altitudeFt);
+    if (!levels.length) return { maxWind: null, verticalShearKtPer1kFt: null };
+    const maxWind = levels.reduce((best, l) => l.speedKt > best.speedKt ? l : best, levels[0]);
+    const cruiseAlt = numeric(fix.altitude_feet);
+    let maxShear = 0;
+    for (let i = 1; i < levels.length; i++) {
+      const a = levels[i - 1], b = levels[i];
+      const dAlt = (b.altitudeFt - a.altitudeFt) / 1000;
+      if (dAlt < 1) continue;
+      if (cruiseAlt != null && (b.altitudeFt < cruiseAlt - 8000 || a.altitudeFt > cruiseAlt + 8000)) continue;
+      const ax = a.speedKt * Math.sin(a.directionDeg * Math.PI / 180);
+      const ay = a.speedKt * Math.cos(a.directionDeg * Math.PI / 180);
+      const bx = b.speedKt * Math.sin(b.directionDeg * Math.PI / 180);
+      const by = b.speedKt * Math.cos(b.directionDeg * Math.PI / 180);
+      const shearPer1k = Math.hypot(bx - ax, by - ay) / dAlt;
+      if (shearPer1k > maxShear) maxShear = shearPer1k;
+    }
+    return {
+      maxWind: { altitudeFt: maxWind.altitudeFt, directionDeg: maxWind.directionDeg, speedKt: maxWind.speedKt },
+      verticalShearKtPer1kFt: maxShear > 0 ? Math.round(maxShear * 10) / 10 : null,
+    };
+  }
   return {
     source: 'simbrief',
     generatedUnix: numeric(raw.params?.time_generated),
     notamBriefing: ofpNotamBriefing(raw.text?.plan_html),
+    ofpSigmets,
+    sigwxChartUrl,
     airac: value(raw.params?.airac),
     release: value(raw.general?.release),
     atcFlightPlan: typeof raw.atc?.flightplan_text === 'string' && raw.atc.flightplan_text.trim()
@@ -190,31 +247,39 @@ export function parseSimBrief(input, brands = {}) {
         requiredFuelSeconds: enduranceSeconds != null && tankeringSeconds != null && extraSeconds != null
           ? Math.max(0, enduranceSeconds - tankeringSeconds - extraSeconds) : null,
       },
-      navlog: navlog.map(fix => ({
-        ident: value(fix.ident),
-        name: value(fix.name),
-        type: value(fix.type),
-        frequency: value(fix.frequency),
-        fir: value(fix.fir),
-        moraFt: numeric(fix.mora),
-        distanceNm: numeric(fix.distance),
-        trackMagDeg: numeric(fix.track_mag),
-        trueAirspeedKt: numeric(fix.true_airspeed),
-        groundSpeedKt: numeric(fix.groundspeed),
-        windDirectionDeg: numeric(fix.wind_dir),
-        windSpeedKt: numeric(fix.wind_spd),
-        timeLegSeconds: numeric(fix.time_leg),
-        minimumFuel: numeric(fix.fuel_min_onboard),
-        latitude: numeric(fix.pos_lat),
-        longitude: numeric(fix.pos_long),
-        timeZone: waypointTimeZone(numeric(fix.pos_lat),numeric(fix.pos_long)),
-        altitudeFt: numeric(fix.altitude_feet),
-        fuelRemaining: numeric(fix.fuel_plan_onboard),
-        // Accumulated enroute seconds measured from wheels off.
-        timeTotalSeconds: numeric(fix.time_total),
-        stage: value(fix.stage),
-        viaAirway: value(fix.via_airway),
-      })),
+      navlog: navlog.map(fix => {
+        const windProf = fixWindProfile(fix);
+        return {
+          ident: value(fix.ident),
+          name: value(fix.name),
+          type: value(fix.type),
+          frequency: value(fix.frequency),
+          fir: value(fix.fir),
+          moraFt: numeric(fix.mora),
+          distanceNm: numeric(fix.distance),
+          trackMagDeg: numeric(fix.track_mag),
+          trueAirspeedKt: numeric(fix.true_airspeed),
+          groundSpeedKt: numeric(fix.groundspeed),
+          windDirectionDeg: numeric(fix.wind_dir),
+          windSpeedKt: numeric(fix.wind_spd),
+          shear: numeric(fix.shear),
+          tropopauseFt: numeric(fix.tropopause_feet),
+          oatC: numeric(fix.oat),
+          maxWind: windProf.maxWind,
+          verticalShearKtPer1kFt: windProf.verticalShearKtPer1kFt,
+          timeLegSeconds: numeric(fix.time_leg),
+          minimumFuel: numeric(fix.fuel_min_onboard),
+          latitude: numeric(fix.pos_lat),
+          longitude: numeric(fix.pos_long),
+          timeZone: waypointTimeZone(numeric(fix.pos_lat),numeric(fix.pos_long)),
+          altitudeFt: numeric(fix.altitude_feet),
+          fuelRemaining: numeric(fix.fuel_plan_onboard),
+          // Accumulated enroute seconds measured from wheels off.
+          timeTotalSeconds: numeric(fix.time_total),
+          stage: value(fix.stage),
+          viaAirway: value(fix.via_airway),
+        };
+      }),
     },
     // Disconnected must not be represented as simulated zero values.
     actual: null,

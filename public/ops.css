@@ -22,8 +22,98 @@
   font-variant-numeric: tabular-nums;
 
   > * { max-width: 1200px; margin-inline: auto; }
-  .ops-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 14px; }
+  .ops-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 16px; }
   .ops-head h1 { font-size: 21px; }
+  .ops-back, .ops-delete {
+    min-height: 34px; padding: 0 12px; border: 1px solid var(--brand-border); border-radius: 7px;
+    background: var(--brand-raised); color: var(--brand-text); font: 600 13px/1 'EFB Sans', Arial, sans-serif;
+    cursor: pointer;
+  }
+  .ops-back { color: var(--brand-accent); }
+  .ops-back:hover, .ops-delete:hover { border-color: var(--brand-accent); }
+  .ops-delete { margin-left: auto; color: var(--brand-muted); }
+  .ops-delete[data-confirm="true"] {
+    background: color-mix(in srgb, var(--brand-danger) 18%, var(--brand-surface));
+    border-color: var(--brand-danger); color: var(--brand-danger);
+  }
+  .ops-history-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px;
+  }
+  .ops-history-card {
+    display: grid; gap: 10px; padding: 14px 16px; text-align: left; width: 100%;
+    border: 1px solid var(--brand-border); border-radius: 10px;
+    background: var(--brand-raised); color: var(--brand-text); cursor: pointer;
+    transition: border-color 140ms ease, transform 140ms ease;
+  }
+  .ops-history-card:hover { border-color: var(--brand-accent); transform: translateY(-1px); }
+  .ops-history-card:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
+  .ops-hc-top { display: flex; align-items: center; gap: 8px; }
+  .ops-hc-logo { width: 24px; height: 24px; object-fit: contain; flex: none; }
+  .ops-hc-logo:is([data-airline="ANA"], [data-airline="APJ"]) { width: 32px; object-fit: cover; }
+  :root:not([data-theme-tone="day"]) & .ops-hc-logo[data-airline="ANA"] { filter: brightness(0) invert(1); }
+  .ops-hc-callsign { font-size: 15px; font-weight: 700; }
+  .ops-hc-aircraft {
+    padding: 2px 6px; border-radius: 4px; border: 1px solid var(--brand-border);
+    background: var(--brand-surface); color: var(--brand-muted); font-size: 11.5px; font-weight: 600;
+  }
+  .ops-hc-date { margin-left: auto; color: var(--brand-muted); font-size: 12.5px; white-space: nowrap; }
+  .ops-hc-route { display: flex; align-items: baseline; gap: 8px; font-size: 22px; font-weight: 700; letter-spacing: .01em; line-height: 1.1; }
+  .ops-hc-arrow { color: var(--brand-accent); font-size: 16px; }
+  .ops-hc-badge {
+    margin-left: auto; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: color-mix(in srgb, var(--brand-accent) 16%, var(--brand-surface));
+    color: var(--brand-accent); border: 1px solid color-mix(in srgb, var(--brand-accent) 40%, var(--brand-border));
+  }
+  .ops-hc-stats {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 8px;
+    border-top: 1px solid var(--brand-border); font-size: 13px; color: var(--brand-muted);
+  }
+  .ops-hc-stats b { color: var(--brand-text); font-weight: 650; }
+  .ops-hc-rate[data-grade="good"] { color: var(--brand-positive); }
+  .ops-hc-rate[data-grade="warn"] { color: var(--brand-warning); }
+  .ops-hc-rate[data-grade="hard"] { color: var(--brand-danger); }
+  .ops-history-empty {
+    padding: 36px 20px; text-align: center; border: 1px dashed var(--brand-border);
+    border-radius: 10px; color: var(--brand-muted);
+  }
+  .ops-track-section { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--brand-border); }
+  .ops-track-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .ops-track-head h2 { margin-bottom: 0; }
+  .ops-track-key { font-size: 12px; color: var(--brand-muted); white-space: nowrap; }
+  .ops-track-key i { display: inline-block; width: 14px; vertical-align: 3px; margin-right: 4px; }
+  .ops-track-key .flown { border-top: 2.5px solid #4be3c8; }
+  .ops-track-key .planned { border-top: 1.5px dashed var(--brand-muted); }
+  .ops-track-frame {
+    --ops-map-water: #101b27;
+    --ops-map-land: #222e39;
+    --ops-map-shore: #45596a;
+    --ops-map-track: #4be3c8;
+    --ops-map-casing: #0d1620;
+    --ops-map-plan: #9ab2c8;
+    --ops-map-dot: #ffd47e;
+    position: relative; aspect-ratio: 600 / 230; width: 100%; overflow: hidden;
+    border: 1px solid var(--brand-border); border-radius: 8px; background: var(--ops-map-water);
+  }
+  [data-airline-theme][data-theme-tone="day"] & .ops-track-frame {
+    --ops-map-water: #d7e6ee;
+    --ops-map-land: #f3efe4;
+    --ops-map-shore: #96adb8;
+    --ops-map-track: #008272;
+    --ops-map-casing: #ffffff;
+    --ops-map-plan: #5c7185;
+    --ops-map-dot: #a84d12;
+  }
+  [data-airline-theme][data-theme-tone="day"] & .ops-track-key .flown { border-top-color: #008272; }
+  .ops-track-base, .ops-track-overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .ops-track-base { fill: var(--ops-map-land); stroke: var(--ops-map-shore); stroke-width: .18; }
+  .ops-track-plan { fill: none; stroke: var(--ops-map-plan); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
+  .ops-track-casing { fill: none; stroke: var(--ops-map-casing); stroke-width: 4.6; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
+  .ops-track-flown { fill: none; stroke: var(--ops-map-track); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .ops-track-dot-halo { fill: var(--ops-map-casing); opacity: .9; }
+  .ops-track-dot { fill: var(--ops-map-dot); }
+  .ops-track-label-halo { font: 700 12px 'EFB Sans', Arial, sans-serif; fill: none; stroke: var(--ops-map-casing); stroke-width: 3.5; stroke-linejoin: round; }
+  .ops-track-label { font: 700 12px 'EFB Sans', Arial, sans-serif; fill: var(--brand-text); }
+  [data-airline-theme][data-theme-tone="day"] & .ops-track-label { fill: #1b2a3a; }
   #ops-state, .ops-note { color: var(--brand-muted); font-size: 13px; }
   .ops-note { margin-top: 5px; }
   .ops-note:empty { display: none; }

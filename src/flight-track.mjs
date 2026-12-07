@@ -1,7 +1,10 @@
 import { distanceNm } from './efficiency.mjs';
 
-export const MAX_TRACK_POINTS = 4000;
-const GROUND_MIN_DIST_NM = 0.25;
+export const MAX_TRACK_POINTS = 6000;
+const ON_GROUND_MIN_DIST_NM = 0.015; // ~28 m for crisp taxiway trails
+const ON_GROUND_TURN_DEG = 8;
+const ON_GROUND_TURN_MIN_DIST_NM = 0.005; // ~9 m for smooth taxiway corners
+const LOW_ALT_MIN_DIST_NM = 0.25;
 const ENROUTE_MIN_DIST_NM = 1.0;
 const TURN_HEADING_DEG = 5;
 const TURN_MIN_DIST_NM = 0.05;
@@ -104,9 +107,12 @@ export class FlightTrack {
       return { segmentBreak: true, point: [lon, lat], version: this.version, seq: this.seq };
     }
 
-    const lowAlt = Boolean(sample.onGround) || (finite(sample.aglM) && sample.aglM < LOW_ALT_AGL_M);
-    const minDist = lowAlt ? GROUND_MIN_DIST_NM : ENROUTE_MIN_DIST_NM;
-    const turned = headingDelta(heading, this.lastHeading) >= TURN_HEADING_DEG && dist >= TURN_MIN_DIST_NM;
+    const onGround = Boolean(sample.onGround);
+    const lowAlt = !onGround && finite(sample.aglM) && sample.aglM < LOW_ALT_AGL_M;
+    const minDist = onGround ? ON_GROUND_MIN_DIST_NM : lowAlt ? LOW_ALT_MIN_DIST_NM : ENROUTE_MIN_DIST_NM;
+    const turnAngle = onGround ? ON_GROUND_TURN_DEG : TURN_HEADING_DEG;
+    const turnDist = onGround ? ON_GROUND_TURN_MIN_DIST_NM : TURN_MIN_DIST_NM;
+    const turned = headingDelta(heading, this.lastHeading) >= turnAngle && dist >= turnDist;
     if (dist < minDist && !turned) return null;
 
     if (this.segments.length === 0) this.segments.push([]);

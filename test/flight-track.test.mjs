@@ -31,19 +31,23 @@ test('FlightTrack downsamples by distance and heading changes across ground and 
   assert.ok(track.record(sample(22.3000, 113.9000, { onGround: true, aglM: 0, trueHeadingDeg: 70 })));
   assert.equal(track.pointCount, 1);
 
-  // Tiny movement on ground (< 0.25 NM) with same heading is skipped.
-  assert.equal(track.record(sample(22.3005, 113.9010, { onGround: true, aglM: 0, trueHeadingDeg: 71 })), null);
+  // Stationary / tiny jitter on ground (< 0.015 NM) with steady heading is skipped.
+  assert.equal(track.record(sample(22.30005, 113.90005, { onGround: true, aglM: 0, trueHeadingDeg: 71 })), null);
 
-  // Ground turn >= 5 deg with >= 0.05 NM movement records immediately.
-  assert.ok(track.record(sample(22.3012, 113.9015, { onGround: true, aglM: 0, trueHeadingDeg: 85 })));
+  // Ground taxi corner (>= 8 deg turn with >= 0.005 NM movement) records immediately.
+  assert.ok(track.record(sample(22.30012, 113.90015, { onGround: true, aglM: 0, trueHeadingDeg: 85 })));
   assert.equal(track.pointCount, 2);
+
+  // Straight ground taxi >= 0.015 NM (~28 m) records smoothly for taxiway trails.
+  assert.ok(track.record(sample(22.30040, 113.90045, { onGround: true, aglM: 0, trueHeadingDeg: 85 })));
+  assert.equal(track.pointCount, 3);
 
   // Enroute small movement (< 1 NM) with steady heading is skipped.
   assert.equal(track.record(sample(22.3050, 113.9050, { onGround: false, aglM: 6000, trueHeadingDeg: 86 })), null);
 
   // Enroute movement >= 1 NM records.
   assert.ok(track.record(sample(22.3300, 113.9200, { onGround: false, aglM: 6000, trueHeadingDeg: 86 })));
-  assert.equal(track.pointCount, 3);
+  assert.equal(track.pointCount, 4);
   assert.equal(track.segments.length, 1);
 });
 

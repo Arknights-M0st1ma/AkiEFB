@@ -19,6 +19,8 @@ const aircraftRefs = {
   verticalSpeedFpm: 'sim/cockpit2/gauges/indicators/vvi_fpm_pilot',
   gearHandle: 'sim/cockpit2/controls/gear_handle_down',
   landingLightsOn: 'sim/cockpit2/switches/landing_lights_switch',
+  beaconElectricalOn: 'sim/cockpit/electrical/beacon_lights_on',
+  beaconSwitchOn: 'sim/cockpit2/switches/beacon_on',
   engineN1: 'sim/flightmodel/engine/ENGN_N1_',
   engineRunning: 'sim/flightmodel/engine/ENGN_running',
   verticalVelocityMps: 'sim/flightmodel/position/local_vy',
@@ -28,14 +30,50 @@ const aircraftRefs = {
   windFromDeg: 'sim/weather/aircraft/wind_now_direction_degt',
   windSpeedMps: 'sim/weather/aircraft/wind_now_speed_msc',
   gearCompression: 'sim/flightmodel2/gear/tire_vertical_deflection_mtr',
+  oatC: 'sim/weather/aircraft/temperature_ambient_deg_c',
+  oatLegacyC: 'sim/weather/temperature_ambient_c',
+  tatC: 'sim/cockpit2/temperature/outside_air_LE_temp_degc',
+  xpPrecipRatio: 'sim/weather/aircraft/precipitation_on_aircraft_ratio',
+  visibilityM: 'sim/weather/visibility_reported_m',
+  xpRunwayFriction: 'sim/weather/region/runway_friction',
+  xpRunwayFrictionLegacy: 'sim/weather/runway_friction',
 };
 const arrayRefs = new Set(['engineN1', 'engineRunning', 'gearCompression', 'landingLightsOn']);
+const boolRefs = new Set(['beaconElectricalOn', 'beaconSwitchOn']);
 function setAircraftRef(values, key, value) {
   const valid = arrayRefs.has(key)
     ? Array.isArray(value) && value.length > 0 && value.every(Number.isFinite)
     : Number.isFinite(value);
   if (!valid) delete values[key];
-  else values[key] = key === 'landingLightsOn' ? value.some(ratio => ratio > 0) : value;
+  else if (key === 'landingLightsOn') values[key] = value.some(ratio => ratio > 0);
+  else if (boolRefs.has(key)) values[key] = value > 0;
+  else values[key] = value;
+}
+function finalizeBeacon(sample) {
+  if (typeof sample.beaconElectricalOn === 'boolean' || typeof sample.beaconSwitchOn === 'boolean') {
+    sample.beaconLightsOn = Boolean(sample.beaconElectricalOn || sample.beaconSwitchOn);
+  }
+}
+function finalizeEnvironment(sample) {
+  if (!Number.isFinite(sample.oatC) && Number.isFinite(sample.oatLegacyC)) {
+    sample.oatC = sample.oatLegacyC;
+  }
+  if (Number.isFinite(sample.xpPrecipRatio)) {
+    if (sample.xpPrecipRatio > 0.05) {
+      sample.precipState = Number.isFinite(sample.oatC) && sample.oatC <= 0 ? 8 : 4;
+    } else {
+      sample.precipState = 2;
+    }
+  }
+  const friction = Number.isFinite(sample.xpRunwayFriction)
+    ? sample.xpRunwayFriction
+    : (Number.isFinite(sample.xpRunwayFrictionLegacy) ? sample.xpRunwayFrictionLegacy : null);
+  if (friction != null) {
+    // X-Plane runway_friction: 0 = dry; >0 indicates wet/puddles/snow/ice/slush.
+    if (friction <= 0.05) sample.surfaceCondition = 0;
+    else if (Number.isFinite(sample.oatC) && sample.oatC <= 0) sample.surfaceCondition = friction >= 1.5 ? 2 : 3;
+    else sample.surfaceCondition = 1;
+  }
 }
 export class XPlaneService extends SimulatorService {
   constructor({ fetcher = fetch, pollMs = 1000, wsFactory = url => new WebSocket(url), navlogRecords = {} } = {}) {
@@ -97,6 +135,8 @@ export class XPlaneService extends SimulatorService {
       const s = Object.fromEntries(pairs);
       if (!Object.keys(DATAREFS).every(key=>Number.isFinite(s[key]))) throw new Error('X-Plane returned invalid values');
       for(const key of Object.keys(aircraftRefs))setAircraftRef(s,key,s[key]);
+      finalizeBeacon(s);
+      finalizeEnvironment(s);
       s.onGround=Boolean(s.onGround); s.paused=Boolean(s.paused); s.replay=Boolean(s.replay); s.receivedAtMs=Date.now();
       this.accept(s);
       if(generation===this.generation && this.wsFactory && Date.now()>=this.nextSocketTry)this.openSocket(generation);
@@ -137,6 +177,8 @@ export class XPlaneService extends SimulatorService {
         }
         if(!Object.keys(DATAREFS).every(k=>Number.isFinite(values[k]) || ['onGround','paused','replay'].includes(k) && typeof values[k]==='boolean'))throw new Error('Invalid telemetry');
         const s={...values,onGround:Boolean(values.onGround),paused:Boolean(values.paused),replay:Boolean(values.replay),receivedAtMs:Date.now()};
+        finalizeBeacon(s);
+        finalizeEnvironment(s);
         this.lastSocketMessage=Date.now();this.transport='WebSocket';this.accept(s);
       }catch {this.socketFailure(generation,'Invalid WebSocket data');}
     });

@@ -148,13 +148,14 @@ test('LiveFlight and EfficiencyTracker preserve OOOI and airborne tracking seaml
   const live1 = new LiveFlight(plan, 'simulator', 'xplane');
   const eff1 = new EfficiencyTracker(plan, { taxiMinutes: 12, source: 'Eurocontrol' });
 
-  // Ground -> OUT -> Takeoff (OFF) -> Climb
-  const s0 = makeSample(0, { onGround: true, parkingBrake: 1, groundSpeedMps: 0, fuelKg: 32000 });
-  const s1 = makeSample(20, { onGround: true, parkingBrake: 0, groundSpeedMps: 6, fuelKg: 31900 });
+  // Ground -> OUT (Beacon ON + dynamic brake 1 -> 0 + 2-frame roll) -> Takeoff (OFF) -> Climb
+  const s0 = makeSample(0, { onGround: true, parkingBrake: 1, beaconLightsOn: false, groundSpeedMps: 0, fuelKg: 32000 });
+  const s1 = makeSample(20, { onGround: true, parkingBrake: 0, beaconLightsOn: true, groundSpeedMps: 1.0, fuelKg: 31900 });
+  const s1b = makeSample(21, { onGround: true, parkingBrake: 0, beaconLightsOn: true, groundSpeedMps: 1.4, fuelKg: 31895 });
   const s2 = makeSample(120, { onGround: false, parkingBrake: 0, groundSpeedMps: 80, aglM: 100, elevationM: 110, fuelKg: 31500 });
   const s3 = makeSample(600, { onGround: false, latitude: 26.0, longitude: 122.0, aglM: 10000, elevationM: 10000, fuelKg: 28000 });
 
-  for (const s of [s0, s1, s2, s3]) {
+  for (const s of [s0, s1, s1b, s2, s3]) {
     live1.update(s);
     eff1.update(s);
   }

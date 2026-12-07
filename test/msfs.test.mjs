@@ -36,9 +36,11 @@ test('SimConnect samples drive the existing flight trackers and waiting clears l
   assert.equal(msfs.state().latest.landingLightsOn,undefined);
   assert.equal(msfs.state().live.zfwKg,10000);
   assert.equal(msfs.state().live.clockSource,'MSFS UTC + OFP date');
-  worker.send({...sample,simTimeSec:101,zuluTimeSec:1001,parkingBrake:0,groundSpeedMps:2,landingLightsOn:false});
+  worker.send({...sample,simTimeSec:101,zuluTimeSec:1001,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1,landingLightsOn:false});
+  worker.send({...sample,simTimeSec:102,zuluTimeSec:1002,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1.2,landingLightsOn:false});
   assert.equal(msfs.state().latest.landingLightsOn,false);
-  worker.send({...sample,simTimeSec:102,zuluTimeSec:1002,onGround:false,groundSpeedMps:60,landingLightsOn:true});
+  assert.equal(msfs.state().live.events.out.simTimeSec,101);
+  worker.send({...sample,simTimeSec:103,zuluTimeSec:1003,onGround:false,groundSpeedMps:60,landingLightsOn:true});
   assert.equal(msfs.state().latest.landingLightsOn,true);
   assert.equal(msfs.state().live.events.off.massKg,15000);
   worker.send({status:'waiting'});

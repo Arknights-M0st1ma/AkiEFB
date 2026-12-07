@@ -1,5 +1,5 @@
 import { distanceNm, flightKey } from './efficiency.mjs';
-import { enginesShutDown, isOutMovement } from './flight-events.mjs';
+import { OutDetector, enginesShutDown } from './flight-events.mjs';
 const finite=Number.isFinite;
 
 // Use the OFP date with UTC seconds from the simulator, then unwrap midnight.
@@ -30,10 +30,10 @@ export class LiveFlight {
     this.timeSource=timeSource;
     this.clockLabel=simulator==='msfs2024'?'MSFS UTC + OFP date':'XP UTC + OFP date';
     this.events={out:null,off:null,on:null,in:null};
-    this.previous=null;this.latest=null;this.onCandidate=null;this.armed=false;this.warning=null;
+    this.previous=null;this.latest=null;this.outDetector=new OutDetector();this.onCandidate=null;this.armed=false;this.warning=null;
   }
   gap() {
-    this.previous=null;this.onCandidate=null;
+    this.previous=null;this.outDetector.clearRoll();this.onCandidate=null;
     if(this.latest)this.warning='Events during the connection gap cannot be recovered';
   }
   setTimeSource(source) {
@@ -96,6 +96,7 @@ export class LiveFlight {
       };
     }
     this.previous = null;
+    this.outDetector.reset();
     this.onCandidate = null;
   }
   update(s) {
@@ -106,6 +107,7 @@ export class LiveFlight {
     if(this.unix==null){this.gap();this.warning='Simulator UTC changed or is unavailable. Start a new record.';return;}
     if(s.paused || s.replay) {
       this.previous={...s};
+      this.outDetector.clearRoll();
       if(s.replay || !s.onGround)this.onCandidate=null;
       return;
     }
@@ -114,7 +116,10 @@ export class LiveFlight {
     const originDistance=[f.originLatitude,f.originLongitude].every(finite)?distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude):null;
     if((!prev || prev.paused || prev.replay) && s.onGround && originDistance!=null && originDistance<10 && !this.events.off)this.armed=true;
     if(!this.armed)return;
-    if(!this.events.out && !this.events.off && isOutMovement(s))this.events.out=this.event(s,'inferred');
+    if(!this.events.out && !this.events.off) {
+      const outEvent=this.outDetector.update(s,sample=>this.event(sample,'inferred'));
+      if(outEvent) this.events.out=outEvent;
+    }
     if(!this.events.off && prev?.onGround && !prev.paused && !prev.replay && !s.onGround)this.events.off=this.event(s);
     if(!this.events.off || this.events.in)return;
     if(!s.onGround) {

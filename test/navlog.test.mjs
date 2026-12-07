@@ -117,6 +117,41 @@ test('continuous observed bypass marks SKIP, while an interruption leaves missin
   assert.equal(g.route.skipped[1],undefined);
 });
 
+test('standard 90-degree fly-by turn cutting inside corner sequences waypoint instead of marking bypassed/DCT',()=>{
+  // HH342 (22.0, 113.80) -> RAMEN (22.0, 114.00) -> HH381 (22.20, 114.00): ~11 NM east then 12 NM north (90 deg left turn).
+  const turnPlan={
+    flight:{airline:{callsign:'CPA888'},originLatitude:22.0,originLongitude:113.70,destinationLatitude:22.35,destinationLongitude:114.00},
+    planned:{weightUnit:'kg',times:{offBlockUnix:900,takeoffUnix:1000,enrouteSeconds:1200},fuel:{landing:6000},navlog:[
+      {ident:'HH342',latitude:22.0,longitude:113.80,timeTotalSeconds:100,fuelRemaining:9000},
+      {ident:'RAMEN',latitude:22.0,longitude:114.00,timeTotalSeconds:260,fuelRemaining:8500},
+      {ident:'HH381',latitude:22.20,longitude:114.00,timeTotalSeconds:420,fuelRemaining:8000},
+    ]},
+  };
+  const r=new NavlogRecorder(turnPlan);
+  const gsMps=280*1852/3600; // 280 kt groundspeed (~0.39 NM per 5s)
+  let t=0;
+  const step=(lat,lon)=>{
+    t+=5;
+    update(r,{simTimeSec:t,receivedAtMs:1000000+t*1000,onGround:false,paused:false,replay:false,latitude:lat,longitude:lon,fuelKg:9000-t*2,groundSpeedMps:gsMps});
+  };
+  // Pass HH342 heading east.
+  step(22.0,113.792);
+  step(22.0,113.806);
+  assert.ok(r.records[0]?.sensed,'HH342 sequenced');
+  // Fly east along leg, initiate standard fly-by turn ~3 NM before RAMEN, cutting ~1.8 NM inside the 90 deg corner.
+  for(const [lat,lon] of [
+    [22.0,113.820],[22.0,113.834],[22.0,113.848],[22.0,113.862],[22.0,113.876],
+    [22.0,113.890],[22.0,113.904],[22.0,113.918],[22.0,113.932],[22.0,113.946],
+    [22.004,113.958],[22.012,113.968],[22.022,113.978],[22.034,113.986],[22.047,113.993],[22.060,113.998],
+  ]) step(lat,lon);
+  assert.ok(r.records[1]?.sensed,'RAMEN sequenced via fly-by bisector capture');
+  assert.equal(r.route.skipped[1],undefined,'RAMEN must not be marked bypassed');
+  // Continue north through HH381.
+  for(let lat=22.072;lat<=22.212;lat+=0.012) step(lat,114.00);
+  assert.ok(r.records[2]?.sensed,'HH381 sequenced');
+  assert.equal(r.route.skipped[1],undefined,'RAMEN stays sequenced after HH381');
+});
+
 test('actual fuel, GS, TAS and weight use XP samples/records, never OFP speeds or predicted fuel',()=>{
   const row={index:1,groundSpeedKt:999,trueAirspeedKt:999,predictedFuel:999999};
   const latest={fuelKg:12000,totalMassKg:50000,groundSpeedMps:200,trueAirspeedKt:430};

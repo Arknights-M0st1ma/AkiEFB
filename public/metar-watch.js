@@ -2,6 +2,7 @@
 // the weather and hands in the report plus the flight context; nothing here touches
 // the DOM, so the rules can be tested directly.
 export const ARRIVAL_RANGE_NM = 150;
+export const DEPARTURE_RANGE_NM = 15;
 
 /** Raw text of a report, which is what changes between updates. */
 export function metarText(report) {
@@ -36,22 +37,29 @@ export function metarTime(report) {
 }
 
 export class MetarWatch {
-  constructor({ rangeNm = ARRIVAL_RANGE_NM } = {}) {
+  constructor({ rangeNm = ARRIVAL_RANGE_NM, departureRangeNm = DEPARTURE_RANGE_NM } = {}) {
     this.rangeNm = rangeNm;
+    this.departureRangeNm = departureRangeNm;
     this.seen = new Map();
+    this.departed = false;
   }
 
-  reset() { this.seen.clear(); }
+  reset() {
+    this.seen.clear();
+    this.departed = false;
+  }
 
   /**
    * Records the report for this airport and returns the change worth showing, with
    * the report that was showing before it. The first report for an airport is only
    * remembered, because arriving at a value is not an update.
    *
-   * A departure report matters while the aircraft is still on the ground; an arrival
-   * report matters once the aircraft is inside the watch range.
+   * A departure report matters only before takeoff while on the ground near the
+   * origin airport; once airborne or departed, departure updates stay silent even
+   * after landing. An arrival report matters once inside the watch range.
    */
-  observe({ role, icao, report, onGround, rangeNm }) {
+  observe({ role, icao, report, onGround, rangeNm, departed = false, originRangeNm = null }) {
+    if (departed === true || onGround === false) this.departed = true;
     const signature = metarSignature(report);
     if (!icao || !signature) return null;
     const key = `${role}:${icao}`;
@@ -59,7 +67,11 @@ export class MetarWatch {
     this.seen.set(key, { signature, report });
     if (!previous || previous.signature === signature) return null;
     const hit = { role, icao, report, previous: previous.report };
-    if (role === 'departure') return onGround === true ? hit : null;
+    if (role === 'departure') {
+      if (this.departed || departed === true || onGround !== true) return null;
+      if (Number.isFinite(originRangeNm) && originRangeNm > this.departureRangeNm) return null;
+      return hit;
+    }
     if (role === 'arrival') return Number.isFinite(rangeNm) && rangeNm <= this.rangeNm ? { ...hit, rangeNm } : null;
     return null;
   }

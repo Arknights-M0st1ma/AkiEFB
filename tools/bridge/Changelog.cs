@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.11.0", "7 Dec 2026", new string[]
+            {
+                "Finnair (FIN) Nordic Day/Night theme, logos, and Bridge icons",
+                "Detailed EFHK (Helsinki) and LFPG (Paris CDG) airport ground maps",
+                "Cathay Pacific (Regional) and Finnair cabin PA voice packs",
+                "Environmental Icing Conditions topbar advisory pill and modal",
+                "Local AppData OPS Flight History, SVG track map, and recent OFPs",
+                "ICAO SIGWX overlays, clean MAP defaults, and Airport Map switcher",
+            }),
             new ReleaseNote("0.10.0", "5 Dec 2026", new string[]
             {
                 "Live VATSIM traffic on MAP & Airport Map with CID self-filtering",
@@ -56,12 +65,6 @@ namespace AkiEFB
                 "Add Munich Airport (EDDM) offline OpenStreetMap ground layout",
                 "Add first-launch User Agreement dialog to the Windows launcher",
                 "Adopt MIT License for AkiEFB source code and portable builds",
-            }),
-            new ReleaseNote("0.7.6", "3 Dec 2026", new string[]
-            {
-                "Public update checks work without a GitHub token",
-                "Optional token remains supported for private or rate-limited use",
-                "Private manuals and voice packs keep independent GitHub sign-in",
             }),
         };
     }

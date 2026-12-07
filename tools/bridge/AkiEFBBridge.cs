@@ -339,7 +339,9 @@ namespace AkiEFB.Bridge
             AddCabinRow("hk-express", "HK Express", "HKE");
             AddCabinRow("china-eastern", "China Eastern", "CES");
             AddCabinRow("cathay-pacific", "Cathay Pacific", "CPA");
+            AddCabinRow("cathay-pacific-regional", "Cathay Pacific (Regional)", "CPA");
             AddCabinRow("lufthansa", "Lufthansa", "DLH");
+            AddCabinRow("finnair", "Finnair", "FIN");
 
             _cabinStatus = new Label { TextAlign = ContentAlignment.MiddleLeft, Text = "Loading voice packs…", AutoEllipsis = true };
             _cabinFolder = new CabinActionButton(this, "Open folder") { AccessibleName = "Open voice pack folder" };

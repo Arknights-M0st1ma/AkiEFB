@@ -1,6 +1,7 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { airlineLogoPath } from '/airline-logos.js';
 import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings } from '/ops-charts.js';
+import { renderOpsTrackMap } from '/ops-track.js';
 
 const $ = id => document.getElementById(id);
 const finite = Number.isFinite;
@@ -13,7 +14,8 @@ const phases = {
   'engine-data': 'Waiting for main engine telemetry to confirm shutdown.',
   complete: 'Completed flight',
 };
-let report = null, request = 0, statusKey = '';
+let report = null, history = [], selectedId = null, liveReportId = null, livePhase = 'idle';
+let request = 0, statusKey = '', deleteConfirmTimer = null;
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -187,6 +189,157 @@ function redraw() {
   drawOpsTraces($('ops-traces'), report?.landing);
 }
 
+function renderTrack(currentReport) {
+  const section = $('ops-track-section');
+  const geom = currentReport ? renderOpsTrackMap($('ops-track-base'), $('ops-track-overlay'), currentReport) : null;
+  section.hidden = !geom;
+}
+
+function landingGrade(rateFpm) {
+  if (!finite(rateFpm)) return '';
+  const abs = Math.abs(rateFpm);
+  if (abs <= 180) return 'good';
+  if (abs <= 300) return 'warn';
+  return 'hard';
+}
+
+function resetDeleteConfirm() {
+  clearTimeout(deleteConfirmTimer);
+  deleteConfirmTimer = null;
+  const btn = $('ops-delete');
+  if (!btn) return;
+  delete btn.dataset.confirm;
+  btn.textContent = 'Delete';
+}
+
+function renderHistoryList() {
+  const listEl = $('ops-history-list');
+  const emptyEl = $('ops-history-empty');
+  const tone = document.documentElement.dataset.themeTone ?? 'night';
+  emptyEl.hidden = history.length > 0;
+  listEl.replaceChildren(...history.map(item => {
+    const f = item.flight ?? {};
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'ops-history-card';
+    card.setAttribute('role', 'listitem');
+    card.dataset.reportId = item.id;
+
+    const top = element('div');
+    top.className = 'ops-hc-top';
+    const logoSrc = airlineLogoPath(f.airline, tone);
+    if (logoSrc) {
+      const img = document.createElement('img');
+      img.className = 'ops-hc-logo';
+      img.src = logoSrc;
+      img.alt = f.airline || '';
+      img.dataset.airline = f.airline || '';
+      img.onerror = () => { img.hidden = true; };
+      top.append(img);
+    }
+    const callsign = element('strong', f.number || `${f.origin || '—'}–${f.destination || '—'}`);
+    callsign.className = 'ops-hc-callsign';
+    top.append(callsign);
+    if (f.aircraft) {
+      const ac = element('span', f.aircraft);
+      ac.className = 'ops-hc-aircraft';
+      top.append(ac);
+    }
+    const ts = item.actual?.out ?? item.completedUnix;
+    const dt = element('time', finite(ts) ? date.format(new Date(ts * 1000)) : '—');
+    dt.className = 'ops-hc-date';
+    top.append(dt);
+
+    const route = element('div');
+    route.className = 'ops-hc-route';
+    const arrow = element('span', '→');
+    arrow.className = 'ops-hc-arrow';
+    route.append(element('span', f.origin || '—'), arrow, element('span', f.destination || '—'));
+    if (liveReportId && item.id === liveReportId) {
+      const badge = element('span', 'Latest');
+      badge.className = 'ops-hc-badge';
+      route.append(badge);
+    }
+
+    const stats = element('div');
+    stats.className = 'ops-hc-stats';
+    const blockSpan = element('span');
+    blockSpan.append('Block ', element('b', formatDurationSec(item.blockSec)));
+    stats.append(blockSpan);
+
+    const rateSpan = element('span');
+    const rateVal = element('b', finite(item.landingRateFpm) ? `${item.landingRateFpm} fpm` : '—');
+    rateVal.className = 'ops-hc-rate';
+    const grade = landingGrade(item.landingRateFpm);
+    if (grade) rateVal.dataset.grade = grade;
+    rateSpan.append('TD ', rateVal);
+    stats.append(rateSpan);
+
+    if (item.runway) {
+      const rwySpan = element('span');
+      rwySpan.append('RWY ', element('b', item.runway));
+      stats.append(rwySpan);
+    }
+
+    card.append(top, route, stats);
+    card.onclick = () => void openReport(item.id);
+    return card;
+  }));
+}
+
+function showListMode() {
+  selectedId = null;
+  report = null;
+  resetDeleteConfirm();
+  $('ops-back').hidden = true;
+  $('ops-delete').hidden = true;
+  $('ops-title').textContent = 'Flight History';
+  $('ops-state').textContent = livePhase === 'complete'
+    ? `${history.length} saved`
+    : (phases[livePhase] ?? phases.idle);
+  $('ops-history').hidden = false;
+  $('ops-report').hidden = true;
+  renderHistoryList();
+}
+
+function showDetailMode(detailReport) {
+  report = detailReport;
+  selectedId = detailReport.id;
+  resetDeleteConfirm();
+  $('ops-back').hidden = false;
+  $('ops-delete').hidden = false;
+  $('ops-title').textContent = 'Flight Conclusion';
+  $('ops-state').textContent = detailReport.flight?.number || '';
+  $('ops-history').hidden = true;
+  $('ops-report').hidden = false;
+  renderFlight();
+  renderTrack(detailReport);
+  renderLanding(detailReport.landing);
+}
+
+async function openReport(id) {
+  const reqId = ++request;
+  $('ops-state').textContent = 'Loading report…';
+  try {
+    const response = await fetch(`/api/ops/history/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (reqId !== request) return;
+    if (response.ok) {
+      const data = await response.json();
+      if (data.report) { showDetailMode(data.report); return; }
+    }
+    // Fallback to live /api/ops if the report was just recorded in memory.
+    const liveRes = await fetch('/api/ops', { cache: 'no-store' });
+    if (reqId !== request) return;
+    if (liveRes.ok) {
+      const liveData = await liveRes.json();
+      if (liveData.report?.id === id) { showDetailMode(liveData.report); return; }
+    }
+    showListMode();
+  } catch {
+    if (reqId === request) $('ops-state').textContent = 'Could not load that flight report.';
+  }
+}
+
 function renderLanding(landing) {
   const first = landing?.contacts[0], location = landing?.location;
   $('ops-metrics').hidden = !first;
@@ -286,21 +439,71 @@ export function opsTouchdown() {
 export async function refreshOps() {
   const id = ++request;
   try {
-    const response = await fetch('/api/ops', { cache: 'no-store' });
-    if (!response.ok) throw new Error('OPS is unavailable');
-    const data = await response.json();
+    const [histRes, liveRes] = await Promise.all([
+      fetch('/api/ops/history', { cache: 'no-store' }),
+      fetch('/api/ops', { cache: 'no-store' }),
+    ]);
+    if (!histRes.ok && !liveRes.ok) throw new Error('OPS is unavailable');
+    const histData = histRes.ok ? await histRes.json() : { reports: [] };
+    const liveData = liveRes.ok ? await liveRes.json() : { phase: 'idle', report: null };
     if (id !== request) return;
-    report = data.report;
-    $('ops-state').textContent = phases[data.phase] ?? phases.idle;
-    $('ops-report').hidden = !report;
-    if (!report) return;
-    renderFlight();
-    renderLanding(report.landing);
+
+    livePhase = liveData.phase ?? histData.phase ?? 'idle';
+    liveReportId = liveData.report?.id ?? histData.reportId ?? null;
+    history = Array.isArray(histData.reports) ? histData.reports : [];
+    // Include an in-memory live conclusion if it has not landed in history index yet.
+    if (liveData.report && !history.some(item => item.id === liveData.report.id)) {
+      const r = liveData.report;
+      const first = r.landing?.contacts?.[0];
+      history = [{
+        id: r.id,
+        completedUnix: r.completedUnix,
+        flight: r.flight,
+        actual: r.actual,
+        blockSec: finite(r.actual?.out) && finite(r.actual?.in) ? r.actual.in - r.actual.out : r.plannedDurations?.blockSec ?? null,
+        landingRateFpm: finite(first?.rateFpm) ? Math.round(first.rateFpm) : null,
+        runway: r.landing?.location?.runway ?? null,
+      }, ...history];
+    }
+
+    if (selectedId && report?.id === selectedId) {
+      renderFlight();
+      renderTrack(report);
+      renderLanding(report.landing);
+      return;
+    }
+    showListMode();
   } catch {
     if (id !== request) return;
-    $('ops-state').textContent = 'Could not load the flight conclusion. Open OPS again to retry.';
+    $('ops-state').textContent = 'Could not load flight history. Open OPS again to retry.';
   }
 }
+
+$('ops-back').onclick = () => showListMode();
+$('ops-delete').onclick = async () => {
+  const btn = $('ops-delete');
+  if (!selectedId) return;
+  if (btn.dataset.confirm !== 'true') {
+    btn.dataset.confirm = 'true';
+    btn.textContent = 'Confirm delete';
+    clearTimeout(deleteConfirmTimer);
+    deleteConfirmTimer = setTimeout(resetDeleteConfirm, 4000);
+    return;
+  }
+  resetDeleteConfirm();
+  const idToDelete = selectedId;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/ops/history/${encodeURIComponent(idToDelete)}`, { method: 'DELETE', cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      history = Array.isArray(data.reports) ? data.reports : history.filter(item => item.id !== idToDelete);
+      if (liveReportId === idToDelete) liveReportId = null;
+      showListMode();
+    }
+  } catch { /* Keep detail view if delete fails. */ }
+  finally { btn.disabled = false; }
+};
 
 document.addEventListener(TELEMETRY_EVENT, () => {
   if ($('ops-view').hidden) return;
@@ -313,7 +516,12 @@ document.addEventListener(TELEMETRY_EVENT, () => {
 $('ops-logo').addEventListener('error', () => { $('ops-logo').hidden = true; });
 new ResizeObserver(redraw).observe($('ops-traces'));
 document.addEventListener('akiefb-theme', () => {
-  if (!report || $('ops-view').hidden) return;
-  renderLogo(report.flight.airline);
-  redraw();
+  if ($('ops-view').hidden) return;
+  if (report) {
+    renderLogo(report.flight.airline);
+    renderTrack(report);
+    redraw();
+  } else {
+    renderHistoryList();
+  }
 });

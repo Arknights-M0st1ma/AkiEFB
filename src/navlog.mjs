@@ -1,6 +1,79 @@
 import { routeProgress } from '../public/route-progress.js';
 import { distanceNm, navlogKey, navlogSignature, nextWaypointIndex } from '../public/navlog-model.js';
 const finite=Number.isFinite;
+const DEG_TO_RAD=Math.PI/180;
+const G_MPS2=9.80665;
+const FLYBY_BANK_RAD=22*DEG_TO_RAD;
+const FLYBY_MAX_RADIUS_NM=8;
+
+// Project geographic coordinates into a local NM frame centered at `origin` (x = east, y = north).
+function localNm(origin, point) {
+  const dLon=((point.longitude-origin.longitude+540)%360)-180;
+  return [
+    dLon*60*Math.cos(origin.latitude*DEG_TO_RAD),
+    (point.latitude-origin.latitude)*60,
+  ];
+}
+
+// Compute fly-by turn capture geometry for a route waypoint given its predecessor and successor.
+// Standard ARINC 424 fly-by turns begin before the fix and cut inside the corner; a fixed 1 NM
+// capture radius misses sharp turns (e.g., 90 deg at 250-450 kt) and falsely marks the fix skipped.
+function flybyPassFraction(prevPos, currPos, fix, beforeFix, afterFix, groundSpeedMps) {
+  if (!beforeFix || !afterFix) return null;
+  if (![beforeFix.latitude, beforeFix.longitude, afterFix.latitude, afterFix.longitude].every(finite)) return null;
+  const [bx, by] = localNm(fix, beforeFix);
+  const [ax, ay] = localNm(fix, afterFix);
+  const inLen = Math.hypot(bx, by);
+  const outLen = Math.hypot(ax, ay);
+  if (inLen < 0.2 || outLen < 0.2) return null;
+  // Unit inbound vector (from beforeFix -> fix) and unit outbound vector (from fix -> afterFix).
+  const inUx = -bx / inLen, inUy = -by / inLen;
+  const outUx = ax / outLen, outUy = ay / outLen;
+  const cosTurn = Math.max(-1, Math.min(1, inUx * outUx + inUy * outUy));
+  const turnRad = Math.acos(cosTurn);
+  // Straight or near-straight legs use the standard 1 NM capture radius.
+  if (turnRad < 15 * DEG_TO_RAD || turnRad > 165 * DEG_TO_RAD) return null;
+
+  // Forward direction along the turn bisector normal: inbound -> outbound.
+  const fwdX = inUx + outUx, fwdY = inUy + outUy;
+  const fwdLen = Math.hypot(fwdX, fwdY);
+  if (fwdLen < 1e-6) return null;
+  const fnX = fwdX / fwdLen, fnY = fwdY / fwdLen;
+
+  // Inside-of-turn direction points from fix into the interior of the corner (toward beforeFix & afterFix).
+  const inCornerX = bx / inLen + ax / outLen;
+  const inCornerY = by / inLen + ay / outLen;
+  const inCornerLen = Math.hypot(inCornerX, inCornerY);
+  if (inCornerLen < 1e-6) return null;
+  const icX = inCornerX / inCornerLen, icY = inCornerY / inCornerLen;
+
+  const [px, py] = localNm(fix, prevPos);
+  const [sx, sy] = localNm(fix, currPos);
+  const pAlong = px * fnX + py * fnY;
+  const sAlong = sx * fnX + sy * fnY;
+  // Must cross the turn bisector plane in the forward direction (inbound side -> outbound side).
+  if (pAlong > 0 || sAlong <= 0 || sAlong <= pAlong) return null;
+  const t = -pAlong / (sAlong - pAlong);
+  const cx = px + (sx - px) * t;
+  const cy = py + (sy - py) * t;
+  const crossDistNm = Math.hypot(cx, cy);
+  // Must cut on the inside of the turn (not flying past on the outside).
+  const insideDot = cx * icX + cy * icY;
+  if (insideDot <= 0) return null;
+
+  // Turn-radius-derived fly-by CPA distance: R * (1/cos(turn/2) - 1), with realistic FMS rollout margin.
+  const speedMps = finite(groundSpeedMps) && groundSpeedMps > 30 ? groundSpeedMps : 130; // ~250 kt fallback
+  const turnRadiusNm = (speedMps * speedMps) / (G_MPS2 * Math.tan(FLYBY_BANK_RAD) * 1852);
+  const clampedHalf = Math.min(turnRad / 2, 67.5 * DEG_TO_RAD);
+  const expectedCpaNm = turnRadiusNm * (1 / Math.cos(clampedHalf) - 1);
+  const minLegNm = Math.min(inLen, outLen);
+  const captureRadiusNm = Math.min(
+    FLYBY_MAX_RADIUS_NM,
+    0.55 * minLegNm,
+    Math.max(1.5, 1.8 * expectedCpaNm + 1.2),
+  );
+  return crossDistNm <= captureRadiusNm ? t : null;
+}
 
 export class NavlogRecorder {
   constructor(plan,saved=null,onChange=()=>{}) {
@@ -62,11 +135,25 @@ export class NavlogRecorder {
       if(fraction==null)return;
       const lonDelta=((s.longitude-prev.longitude+540)%360)-180;
       const projected={latitude:prev.latitude+(s.latitude-prev.latitude)*fraction,longitude:prev.longitude+lonDelta*fraction};
-      // Require an observed pass close to the fix, or entry into a 0.5 NM capture radius.
+      // Require an observed pass close to the fix, entry into a 0.5 NM capture radius,
+      // or a turn-angle-aware fly-by crossing of the waypoint bisector on the inside of the turn.
       const passed=fraction<.999 && distanceNm(projected,fix)<=1;
       const entered=distanceNm(s,fix)<=.5 && distanceNm(prev,fix)>distanceNm(s,fix);
-      if(!passed && !entered)return;
-      const t=passed?fraction:1;
+      let flybyT=null;
+      if(!passed && !entered && !direct) {
+        const beforeFix=index>0
+          ? this.fixes[index-1]
+          : {latitude:this.plan.flight?.originLatitude,longitude:this.plan.flight?.originLongitude};
+        const afterFix=index+1<this.fixes.length
+          ? this.fixes[index+1]
+          : {latitude:this.plan.flight?.destinationLatitude,longitude:this.plan.flight?.destinationLongitude};
+        const gs=finite(s.groundSpeedMps) && finite(prev.groundSpeedMps)
+          ? (s.groundSpeedMps+prev.groundSpeedMps)/2
+          : (s.groundSpeedMps ?? prev.groundSpeedMps);
+        flybyT=flybyPassFraction(prev,s,fix,beforeFix,afterFix,gs);
+      }
+      if(!passed && !entered && flybyT==null)return;
+      const t=passed?fraction:flybyT!=null?flybyT:1;
       const interpolate=key=>finite(prev[key]) && finite(current[key])?prev[key]+(current[key]-prev[key])*t:null;
       this.records[index]={...this.records[index],sensed:{simulatorUnix:interpolate('simulatorUnix'),realUnix:interpolate('realUnix'),fuelKg:interpolate('fuelKg'),groundSpeedMps:interpolate('groundSpeedMps'),trueAirspeedKt:interpolate('trueAirspeedKt'),massKg:interpolate('totalMassKg'),recordedAtMs:s.receivedAtMs}};
       if(this.lastObservedIndex!=null && index>this.lastObservedIndex+1) {

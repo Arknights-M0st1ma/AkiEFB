@@ -206,3 +206,26 @@ test('bundled UUEE Sheremetyevo OpenStreetMap airport layout loads with terminal
   assert.ok(uuee.layout.parkingstandlocation?.length >= 100);
   assert.equal(uuee.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'UUEE');
 });
+
+test('bundled EFHK Helsinki-Vantaa OpenStreetMap airport layout loads with terminals, aprons, taxiways and stands', async () => {
+  const efhk = await readProjectLayout('EFHK');
+  assert.equal(efhk?.source, 'osm');
+  assert.ok(efhk.osmTimestamp);
+  assert.ok(efhk.layout.apronelement?.length > 0);
+  assert.ok(efhk.layout.taxiwayguidanceline?.length >= 50);
+  assert.ok(efhk.layout.verticalpolygonalstructure?.some(item => item.p?.plysttyp === 1));
+  assert.ok(efhk.layout.parkingstandlocation?.length >= 100);
+  assert.equal(efhk.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'EFHK');
+});
+
+test('bundled LFPG Paris Charles de Gaulle OpenStreetMap airport layout loads with terminals, aprons, taxiways and stands', async () => {
+  const lfpg = await readProjectLayout('LFPG');
+  assert.equal(lfpg?.source, 'osm');
+  assert.ok(lfpg.osmTimestamp);
+  assert.ok(lfpg.layout.apronelement?.length > 0);
+  assert.ok(lfpg.layout.taxiwayguidanceline?.length >= 100);
+  const terminals = lfpg.layout.verticalpolygonalstructure?.filter(item => item.p?.plysttyp === 1).map(item => item.p?.ident) ?? [];
+  assert.ok(terminals.includes('Terminal 1') && terminals.includes('Terminal 2C'));
+  assert.ok(lfpg.layout.parkingstandlocation?.length >= 400);
+  assert.equal(lfpg.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'LFPG');
+});

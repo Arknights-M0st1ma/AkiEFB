@@ -15,6 +15,7 @@ enum Field {
     OnGround, GearHandle, Slew, CameraState, EngineCount, EngineType, Engine1, Engine2, Engine3, Engine4,
     VerticalVelocity, NormalG, Pitch, YokePitch, SurfaceVelocity, TouchdownLat, TouchdownLon,
     Compression1, Compression2, Compression3, Running1, Running2, Running3, Running4, LightStates,
+    AmbientTemp, TotalAirTemp, AmbientInCloud, AmbientPrecipState, AmbientVisibility, SurfaceCondition,
     FieldCount
 };
 struct Datum { const char* name; const char* unit; const char* output; };
@@ -58,8 +59,15 @@ constexpr Datum fields[] = {
     {"GENERAL ENG COMBUSTION:3", "bool", nullptr},
     {"GENERAL ENG COMBUSTION:4", "bool", nullptr},
     {"LIGHT ON STATES", "mask", nullptr},
+    {"AMBIENT TEMPERATURE", "celsius", "oatC"},
+    {"TOTAL AIR TEMPERATURE", "celsius", "tatC"},
+    {"AMBIENT IN CLOUD", "bool", nullptr},
+    {"AMBIENT PRECIP STATE", "mask", "precipState"},
+    {"AMBIENT VISIBILITY", "meters", "visibilityM"},
+    {"SURFACE CONDITION", "enum", "surfaceCondition"},
 };
 static_assert(sizeof(fields) / sizeof(*fields) == FieldCount, "SimConnect definition and payload must agree");
+constexpr DWORD BeaconLightBit = 0x0002;
 constexpr DWORD LandingLightBit = 0x0004;
 
 void waiting() {
@@ -102,8 +110,15 @@ struct State {
             paused ? "true" : "false", unusable ? "true" : "false",
             sample[OnGround] != 0 ? "true" : "false", sample[GearHandle] != 0 ? 1 : 0, sample[ParkingBrake] != 0 ? 1 : 0);
         const double lightStates = sample[LightStates];
-        if (lightStates >= 0 && lightStates <= MAXDWORD)
-            std::printf(",\"landingLightsOn\":%s", (static_cast<DWORD>(lightStates) & LandingLightBit) ? "true" : "false");
+        if (lightStates >= 0 && lightStates <= MAXDWORD) {
+            const DWORD mask = static_cast<DWORD>(lightStates);
+            std::printf(",\"landingLightsOn\":%s,\"beaconLightsOn\":%s",
+                (mask & LandingLightBit) ? "true" : "false",
+                (mask & BeaconLightBit) ? "true" : "false");
+        }
+        if (std::isfinite(sample[AmbientInCloud])) {
+            std::printf(",\"inCloud\":%s", sample[AmbientInCloud] != 0 ? "true" : "false");
+        }
         for (size_t i = 0; i < FieldCount; ++i) {
             if (fields[i].output && std::isfinite(sample[i]))
                 std::printf(",\"%s\":%.17g", fields[i].output, i == Pitch ? -sample[i] : sample[i]);

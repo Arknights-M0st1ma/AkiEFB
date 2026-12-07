@@ -4,11 +4,20 @@ import { airlineLogoPath } from '/airline-logos.js';
 
 const $ = id => document.getElementById(id);
 const utcDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC' });
+const utcShortDate = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
 const bridgeTimeoutMs = 6000;
+const PLANE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>';
 const pilotIdOf = value => {
   const id = String(value ?? '').trim();
   return /^\d{1,12}$/u.test(id) ? id : '';
 };
+
+function formatRecentStamp(item) {
+  const unix = item?.times?.offBlockUnix ?? item?.generatedUnix ?? (Number.isFinite(item?.savedAt) ? Math.round(item.savedAt / 1000) : NaN);
+  const stamp = new Date(unix * 1000);
+  if (!Number.isFinite(stamp.valueOf())) return '';
+  return `${utcShortDate.format(stamp)} · ${stamp.toISOString().slice(11, 16)}z`;
+}
 
 export function showAirlineSymbol(prefix, icao) {
   const logo = $(prefix + '-logo'), fallback = $(prefix + '-fallback');
@@ -117,7 +126,9 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   const preview = $('flight-preview'), message = $('flight-message'), fetchButton = $('flight-fetch');
   const confirm = $('flight-confirm'), confirmPrompt = $('flight-confirm-prompt');
   const cancel = $('flight-cancel'), settingsButton = $('flight-settings');
+  const recentSection = $('flight-recent'), recentList = $('flight-recent-list');
   let pilotId = '', accountsLoaded = false;
+  let recentOfps = [], selectedSavedKey = null;
 
   // The launcher owns the account identifiers (Settings, Accounts); the EFB only reads them so
   // there is one place to change and no per-browser copy to keep in sync.
@@ -198,15 +209,112 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
     if (recoveryDialog.open) recoveryDialog.close();
   }
 
+  function renderRecentOfps() {
+    if (!recentSection || !recentList) return;
+    if (!recentOfps.length) {
+      recentSection.hidden = true;
+      recentList.replaceChildren();
+      return;
+    }
+    const tone = document.documentElement.dataset.themeTone;
+    const busy = Boolean(operation);
+    recentList.replaceChildren(...recentOfps.map(item => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'flight-recent-item';
+      button.setAttribute('role', 'listitem');
+      button.disabled = busy;
+      if (selectedSavedKey && selectedSavedKey === item.key) button.setAttribute('aria-current', 'true');
+
+      const mark = document.createElement('span');
+      mark.className = 'flight-recent-mark';
+      const logoSrc = airlineLogoPath(item.flight?.airline, tone);
+      if (logoSrc) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = logoSrc;
+        img.onerror = () => {
+          mark.classList.add('is-fallback');
+          mark.innerHTML = PLANE_SVG;
+        };
+        mark.append(img);
+      } else {
+        mark.classList.add('is-fallback');
+        mark.innerHTML = PLANE_SVG;
+      }
+
+      const main = document.createElement('span');
+      main.className = 'flight-recent-main';
+      const head = document.createElement('span');
+      head.className = 'flight-recent-head';
+      const callsign = document.createElement('strong');
+      callsign.textContent = item.flight?.callsign || '—';
+      const route = document.createElement('span');
+      route.textContent = [item.flight?.origin, item.flight?.destination].filter(Boolean).join(' → ') || '—';
+      head.append(callsign, route);
+
+      const meta = document.createElement('span');
+      meta.className = 'flight-recent-meta';
+      meta.textContent = [item.flight?.aircraft, item.flight?.registration].filter(Boolean).join(' · ') || 'Saved OFP';
+      main.append(head, meta);
+
+      const stamp = document.createElement('span');
+      stamp.className = 'flight-recent-time';
+      stamp.textContent = formatRecentStamp(item);
+
+      button.append(mark, main, stamp);
+      button.onclick = () => void loadSavedOfp(item.key);
+      return button;
+    }));
+    recentSection.hidden = false;
+  }
+
+  async function loadRecentOfps() {
+    try {
+      const response = await fetch('/api/ofp/recent', { cache: 'no-store', signal: AbortSignal.timeout(bridgeTimeoutMs) });
+      if (!response.ok) return;
+      const data = await response.json();
+      recentOfps = Array.isArray(data?.ofps) ? data.ofps.slice(0, 5) : [];
+      renderRecentOfps();
+    } catch { /* Cached list is optional when bridge is unreachable. */ }
+  }
+
+  async function loadSavedOfp(key) {
+    if (operation || !key) return;
+    discardDraft();
+    selectedSavedKey = key;
+    present('Loading saved OFP…');
+    const result = await run({ action: 'load-saved', key });
+    if (!result) {
+      selectedSavedKey = null;
+      renderRecentOfps();
+      return;
+    }
+    if (!result.id || !result.flight?.airline || !result.times) {
+      selectedSavedKey = null;
+      importFailed(new Error('The saved OFP could not be loaded.'));
+      return;
+    }
+    bridgeId = result.bridgeId ?? bridgeId;
+    draft = result;
+    showPreview(draft);
+    setStatus(active ? 'ready' : 'idle', 'SimBrief · Saved OFP');
+    present();
+  }
+
   function updateControls() {
     const confirming = operation?.action === 'confirm';
+    const showingSaved = Boolean(draft && selectedSavedKey);
     preview.hidden = confirmPrompt.hidden = confirm.hidden = !draft;
-    fetchButton.hidden = !pilotId || Boolean(draft);
+    fetchButton.hidden = !pilotId || (Boolean(draft) && !showingSaved);
+    fetchButton.classList.toggle('primary', !draft);
+    fetchButton.textContent = showingSaved ? 'Fetch latest' : 'Retry';
     settingsButton.hidden = Boolean(draft);
     settingsButton.classList.toggle('primary', !pilotId);
     fetchButton.disabled = confirm.disabled = Boolean(operation);
     cancel.disabled = confirming;
     confirm.textContent = confirming ? 'Confirming…' : 'Confirm flight';
+    renderRecentOfps();
   }
 
   function showPendingSetup() {
@@ -221,6 +329,7 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
     message.hidden = !text;
     updateControls();
     showPendingSetup();
+    void loadRecentOfps();
   }
 
   function setSessionStatus() {
@@ -230,6 +339,7 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   function discardDraft() {
     if (draft) void flightRequest({ action: 'discard', id: draft.id }).catch(() => {});
     draft = null;
+    selectedSavedKey = null;
   }
 
   function cancelSetup() {
@@ -372,6 +482,7 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
       return;
     }
     draft = null;
+    selectedSavedKey = null;
     showSetup = false;
     dialog.close();
     adopt(session);
@@ -387,6 +498,10 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   settings.addEventListener('close', showPendingSetup);
   window.addEventListener('pageshow', event => { if (event.persisted) void restore(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void restore(); });
+  document.addEventListener('akiefb-theme', () => {
+    if (draft?.flight?.airline) showAirlineSymbol('preview', draft.flight.airline.icao);
+    if (recentOfps.length) renderRecentOfps();
+  });
   document.addEventListener(TELEMETRY_EVENT, () => {
     const { snapshot } = currentLive();
     if (!snapshot) return;

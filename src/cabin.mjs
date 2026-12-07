@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cabinRules, CabinRules } from './cabin-rules.mjs';
-import { IN_CONFIRM_SECONDS, STOP_SPEED_MPS, isOutMovement } from './flight-events.mjs';
+import { IN_CONFIRM_SECONDS, OutDetector, STOP_SPEED_MPS } from './flight-events.mjs';
 
 export const cabinPackNames = {
   'jal-domestic': 'JAL Domestic 路 Inbound HND',
@@ -12,10 +12,21 @@ export const cabinPackNames = {
   'ana-domestic': 'ANA Domestic', 'ana-international': 'ANA International',
   'hk-express': 'HK Express', 'china-eastern': 'China Eastern',
   'cathay-pacific': 'Cathay Pacific',
+  'cathay-pacific-regional': 'Cathay Pacific (Regional)',
   'lufthansa': 'Lufthansa',
+  'finnair': 'Finnair',
 };
 export const cabinMusic = ['music_boarding_iwill', 'music_soaring', 'music_deboarding_orchestral', 'music_deboarding_piano'];
 const anaMusic = ['music_boarding_another_sky', 'music_deboarding_pokemon'];
+export const finnairMusic = [
+  'music_finnair_before_the_doors_open',
+  'music_finnair_little_traveller',
+  'music_finnair_clear_skies',
+  'music_finnair_saunaan',
+];
+// Packs whose music array is a shared pool: each flight randomly selects 2 distinct tracks
+// (one for boarding music, a different one for deplaning/arrival music).
+export const cabinRandomPoolPacks = new Set(['finnair']);
 export const cabinPackMusic = {
   'jal-domestic': cabinMusic,
   'jal-domestic-haneda-departure': cabinMusic,
@@ -25,8 +36,10 @@ export const cabinPackMusic = {
   'hk-express': [],
   'china-eastern': ['music_yulanfu', 'music_yulanfu'],
   'cathay-pacific': ['music_boarding_song_of_cathay'],
+  'cathay-pacific-regional': ['music_boarding_song_of_cathay'],
   // Boarding and de-boarding music recorded from Lufthansa's own theme.
   'lufthansa': ['music_boarding_lufthansa', 'music_deboarding_lufthansa'],
+  'finnair': finnairMusic,
 };
 const defaultRoot = fileURLToPath(new URL('../.local/cabin-packs/', import.meta.url));
 const playerScript = fileURLToPath(new URL('../scripts/play-cabin.ps1', import.meta.url));
@@ -244,6 +257,7 @@ export class Cabin {
         airborne: Boolean(this.flight.airborne),
         finished: Boolean(this.flight.finished),
         mutedPhase: typeof this.flight.mutedPhase === 'string' ? this.flight.mutedPhase : null,
+        boardingTrack: typeof this.flight.boardingTrack === 'string' ? this.flight.boardingTrack : null,
         arrivalTrack: typeof this.flight.arrivalTrack === 'string' ? this.flight.arrivalTrack : null,
         lastSimTime: Number.isFinite(this.flight.lastSimTime) ? this.flight.lastSimTime : null,
       } : null,
@@ -271,6 +285,7 @@ export class Cabin {
         airborne: Boolean(saved.flight.airborne),
         finished: Boolean(saved.flight.finished),
         mutedPhase: typeof saved.flight.mutedPhase === 'string' ? saved.flight.mutedPhase : null,
+        boardingTrack: typeof saved.flight.boardingTrack === 'string' ? saved.flight.boardingTrack : null,
         arrivalTrack: typeof saved.flight.arrivalTrack === 'string' ? saved.flight.arrivalTrack : null,
         lastSimTime: null,
       };
@@ -298,7 +313,9 @@ export class Cabin {
     const observed = name => events?.[name] && events[name] !== flight.eventsAtStart[name];
     const time = sample.simTimeSec;
     flight.lastSimTime = time;
-    flight.boardingClosed ||= flight.out || Boolean(observed('off') || !sample.onGround || isOutMovement(sample));
+    flight.outDetector ??= new OutDetector();
+    const outRolled = Boolean(flight.outDetector.update(sample));
+    flight.boardingClosed ||= flight.out || Boolean(observed('off') || !sample.onGround || outRolled);
     flight.airborne ||= Boolean(observed('off') || !sample.onGround);
     if (sample.onGround && flight.airborne) flight.touchdownAt ??= time;
     else flight.touchdownAt = null;
@@ -310,18 +327,42 @@ export class Cabin {
     const confirmedShutdown = flight.shutdownAt != null && time - flight.shutdownAt >= IN_CONFIRM_SECONDS;
     flight.finished ||= flight.airborne && Boolean(observed('in') || confirmedShutdown);
     const phase = flight.finished ? null : landed ? 'arrival' : flight.boardingClosed ? null : 'boarding';
-    const [boardingMusic, ...arrivalMusic] = cabinPackMusic[this.pack];
-    const hasMusic = phase === 'boarding' ? Boolean(boardingMusic) : arrivalMusic.length > 0;
+    const packTracks = cabinPackMusic[this.pack] ?? [];
+    const sharedPool = cabinRandomPoolPacks.has(this.pack);
+    const [boardingMusic, ...arrivalMusic] = packTracks;
+    const hasMusic = sharedPool
+      ? packTracks.length > 0
+      : (phase === 'boarding' ? Boolean(boardingMusic) : arrivalMusic.length > 0);
     if (!phase || !hasMusic || flight.mutedPhase === phase) {
       flight.error = null;
       this.stopMusic();
       return;
     }
-    if (phase === 'arrival' && (!flight.arrivalTrack || !existsSync(this.file(flight.arrivalTrack)))) {
-      const available = arrivalMusic.filter(id => existsSync(this.file(id)));
-      flight.arrivalTrack = available[Math.floor(this.random() * available.length)];
+    let track;
+    if (sharedPool) {
+      const available = packTracks.filter(id => existsSync(this.file(id)));
+      const pickDistinct = exclude => {
+        const candidates = available.length > 1 && exclude ? available.filter(id => id !== exclude) : available;
+        return candidates[Math.floor(this.random() * candidates.length)];
+      };
+      if (phase === 'boarding') {
+        if (!flight.boardingTrack || !packTracks.includes(flight.boardingTrack) || !existsSync(this.file(flight.boardingTrack))) {
+          flight.boardingTrack = pickDistinct(flight.arrivalTrack);
+        }
+        track = flight.boardingTrack;
+      } else {
+        if (!flight.arrivalTrack || !packTracks.includes(flight.arrivalTrack) || !existsSync(this.file(flight.arrivalTrack))) {
+          flight.arrivalTrack = pickDistinct(flight.boardingTrack);
+        }
+        track = flight.arrivalTrack;
+      }
+    } else {
+      if (phase === 'arrival' && (!flight.arrivalTrack || !arrivalMusic.includes(flight.arrivalTrack) || !existsSync(this.file(flight.arrivalTrack)))) {
+        const available = arrivalMusic.filter(id => existsSync(this.file(id)));
+        flight.arrivalTrack = available[Math.floor(this.random() * available.length)];
+      }
+      track = phase === 'boarding' ? boardingMusic : flight.arrivalTrack;
     }
-    const track = phase === 'boarding' ? boardingMusic : flight.arrivalTrack;
     if (!track || !existsSync(this.file(track))) {
       flight.error = phase === 'boarding' ? 'Boarding music is missing from this voice pack.' : 'Arrival music is missing from this voice pack.';
       this.stopMusic();

@@ -25,6 +25,153 @@ export function flightPhase(p, live, latest, active) {
   if (live?.events?.out) return 'Taxi Out';
   return 'Preflight';
 }
+export function formatIcingPill(icing) {
+  if (!icing?.active) return '';
+  const parts = ['ICING CONDITIONS'];
+  if (icing.phase === 'ground') {
+    if (Number.isFinite(icing.oatC)) parts.push(`OAT ${Math.round(icing.oatC)}°C`);
+  } else {
+    if (Number.isFinite(icing.tatC)) {
+      const sat = Number.isFinite(icing.oatC) ? ` · SAT ${Math.round(icing.oatC)}°C` : '';
+      parts.push(`TAT ${Math.round(icing.tatC)}°C${sat}`);
+    } else if (Number.isFinite(icing.oatC)) {
+      parts.push(`SAT ${Math.round(icing.oatC)}°C`);
+    }
+  }
+  if (Array.isArray(icing.reasons) && icing.reasons.length) {
+    parts.push(icing.reasons[0]);
+  }
+  return parts.join(' · ');
+}
+export function formatIcingTooltip(icing) {
+  if (!icing?.active) return '';
+  const items = [icing.phase === 'ground' ? 'Ground environmental icing conditions' : 'In-flight environmental icing conditions'];
+  if (Number.isFinite(icing.oatC)) items.push(`OAT/SAT ${icing.oatC.toFixed(1)}°C`);
+  if (Number.isFinite(icing.tatC)) items.push(`TAT ${icing.tatC.toFixed(1)}°C`);
+  if (icing.inCloud) items.push('In cloud');
+  if (icing.precip) items.push(`Precip: ${icing.precip}`);
+  if (Number.isFinite(icing.visibilityM)) items.push(`Vis ${icing.visibilityM} m`);
+  if (icing.phase === 'ground' && icing.surface) items.push(`Surface: ${icing.surface}`);
+  return items.join(' · ');
+}
+export function formatIcingModalData(icing) {
+  if (!icing) return null;
+  const isGround = icing.phase === 'ground';
+  const moistureParts = [];
+  if (icing.inCloud) moistureParts.push('IN CLOUD');
+  if (icing.precip) moistureParts.push(icing.precip);
+  if (Number.isFinite(icing.visibilityM) && icing.visibilityM <= 1600) moistureParts.push(`VIS ${icing.visibilityM} m`);
+  const moisture = moistureParts.length ? moistureParts.join(' · ') : (isGround && icing.surface ? 'Surface only' : 'None');
+  return {
+    phaseBadge: isGround ? 'GROUND' : 'IN FLIGHT',
+    banner: isGround
+      ? 'Environmental icing criteria met on ground (OAT ≤ 10°C with visible moisture or surface contamination).'
+      : 'Environmental icing criteria met in flight (TAT ≤ 10°C with visible moisture).',
+    oat: Number.isFinite(icing.oatC) ? `${icing.oatC.toFixed(1)} °C` : '—',
+    tat: Number.isFinite(icing.tatC) ? `${icing.tatC.toFixed(1)} °C` : '—',
+    moisture,
+    surface: isGround ? (icing.surface || 'DRY / NORMAL') : 'N/A (Airborne)',
+    surfaceHighlighted: isGround && Boolean(icing.surface),
+    visibility: Number.isFinite(icing.visibilityM) ? `${icing.visibilityM.toLocaleString('en-US')} m` : '—',
+    showSurface: isGround,
+  };
+}
+export class IcingAdvisoryState {
+  constructor({ popupEnabled = true } = {}) {
+    this.popupEnabled = Boolean(popupEnabled);
+    this.mutedFlightKey = null;
+    this.wasActive = false;
+    this.lastPhase = null;
+    this.flightKey = null;
+  }
+  setPopupEnabled(enabled) { this.popupEnabled = Boolean(enabled); }
+  setMutedForFlight(muted) { this.mutedFlightKey = muted ? (this.flightKey ?? '__session__') : null; }
+  isMutedForFlight() { return this.mutedFlightKey != null && this.mutedFlightKey === (this.flightKey ?? '__session__'); }
+  observe(icing, flightKey = null) {
+    if (flightKey !== this.flightKey) {
+      this.flightKey = flightKey;
+      this.mutedFlightKey = null;
+    }
+    const active = Boolean(icing?.active);
+    const phase = icing?.phase ?? null;
+    const entered = active && !this.wasActive;
+    const phaseChanged = active && this.wasActive && this.lastPhase && phase && phase !== this.lastPhase;
+    this.wasActive = active;
+    this.lastPhase = active ? phase : null;
+    return {
+      active,
+      shouldPopup: (entered || phaseChanged) && this.popupEnabled && !this.isMutedForFlight(),
+    };
+  }
+}
+const ICING_POPUP_STORAGE = 'akiefb-icing-popup';
+function readIcingPopupPref() {
+  try { return localStorage.getItem(ICING_POPUP_STORAGE) !== 'false'; } catch { return true; }
+}
+const icingState = new IcingAdvisoryState({ popupEnabled: readIcingPopupPref() });
+let lastActiveIcing = null;
+let icingUiBound = false;
+
+function populateIcingModal(icing) {
+  const data = formatIcingModalData(icing);
+  if (!data) return;
+  text('icing-modal-phase', data.phaseBadge);
+  text('icing-banner-summary', data.banner);
+  text('icing-m-phase', data.phaseBadge);
+  text('icing-m-oat', data.oat);
+  text('icing-m-tat', data.tat);
+  text('icing-m-moisture', data.moisture);
+  text('icing-m-surface', data.surface);
+  text('icing-m-vis', data.visibility);
+  const surfaceCell = $('icing-m-surface-cell');
+  if (surfaceCell) {
+    surfaceCell.hidden = !data.showSurface;
+    surfaceCell.dataset.contaminated = String(data.surfaceHighlighted);
+  }
+  const muteBox = $('icing-mute-flight');
+  if (muteBox) muteBox.checked = icingState.isMutedForFlight();
+}
+
+function openIcingModal(icing, { force = false } = {}) {
+  const dialog = $('icing-dialog');
+  if (!dialog || !icing) return;
+  populateIcingModal(icing);
+  if (dialog.open) return;
+  if (!force && document.querySelector('dialog[open]')) return;
+  dialog.showModal();
+  $('icing-ack')?.focus();
+}
+
+function bindIcingUi() {
+  if (icingUiBound || typeof document === 'undefined') return;
+  icingUiBound = true;
+  const dialog = $('icing-dialog');
+  const pill = $('icing-pill');
+  const ack = $('icing-ack');
+  const closeBtn = $('icing-dialog-close');
+  const muteBox = $('icing-mute-flight');
+  const settingsToggle = $('settings-icing-popup');
+
+  const close = () => { if (dialog?.open) dialog.close(); };
+  if (ack) ack.onclick = close;
+  if (closeBtn) closeBtn.onclick = close;
+  if (muteBox) muteBox.onchange = () => icingState.setMutedForFlight(muteBox.checked);
+  if (pill) pill.onclick = () => { if (lastActiveIcing) openIcingModal(lastActiveIcing, { force: true }); };
+  if (dialog) {
+    dialog.addEventListener('click', event => {
+      if (event.target !== dialog) return;
+      const { top, right, bottom, left } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+  }
+  if (settingsToggle) {
+    settingsToggle.checked = icingState.popupEnabled;
+    settingsToggle.onchange = () => {
+      icingState.setPopupEnabled(settingsToggle.checked);
+      try { localStorage.setItem(ICING_POPUP_STORAGE, String(settingsToggle.checked)); } catch { /* Session-only. */ }
+    };
+  }
+}
 export function renderLive(p,snapshot,fresh) {
   const live=p && snapshot?.live?.flightKey===liveFlightKey(p)?snapshot.live:null;
   const active=fresh && !!live;
@@ -76,7 +223,28 @@ export function renderLive(p,snapshot,fresh) {
   renderRefueling(preflight?fuelKg:null,ramp!=null && kgPerUnit!=null?ramp*kgPerUnit:null);
   const auto=document.querySelector('.auto-indicator');auto.dataset.live=String(active);auto.title=active?`Live · ${snapshot.transport}`:`${simulatorLabel(snapshot)} disconnected / stale`;
   renderFlightStatus(p,snapshot,live,active,fresh);
+  renderIcingAdvisory(p,snapshot,fresh);
   renderOtp(p,live);
+}
+function renderIcingAdvisory(p,snapshot,fresh) {
+  bindIcingUi();
+  const pill=$('icing-pill'), label=$('icing-pill-text'), dialog=$('icing-dialog');
+  if(!pill || !label)return;
+  const icing=fresh && snapshot?.icing?.active?snapshot.icing:null;
+  lastActiveIcing=icing;
+  const key=p?liveFlightKey(p):null;
+  const { shouldPopup }=icingState.observe(icing,key);
+  pill.hidden=!icing;
+  if(!icing){
+    label.textContent='';
+    pill.removeAttribute('title');
+    if(dialog?.open)dialog.close();
+    return;
+  }
+  label.textContent=formatIcingPill(icing);
+  pill.title=`${formatIcingTooltip(icing)} · Click for details`;
+  if(shouldPopup) openIcingModal(icing);
+  else if(dialog?.open) populateIcingModal(icing);
 }
 function renderFlightStatus(p,snapshot,live,active,fresh) {
   const simName=simulatorLabel(snapshot,true);
