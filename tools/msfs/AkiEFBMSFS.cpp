@@ -19,6 +19,8 @@ enum Field {
     VerticalVelocity, NormalG, Pitch, YokePitch, SurfaceVelocity, TouchdownLat, TouchdownLon,
     Compression1, Compression2, Compression3, Running1, Running2, Running3, Running4, LightStates,
     AmbientTemp, TotalAirTemp, AmbientInCloud, AmbientPrecipState, AmbientVisibility, SurfaceCondition,
+    Throttle1, Throttle2, FlapsPercent, SpoilersArmed, SpoilersPercent, RudderTrimPct, SeatBelts, ApuSwitch, ApuRpmPct,
+    ApuBleed, TransponderState, BatteryMaster, Com2ActiveMhz, FuelPump1, FuelPump2,
     FieldCount
 };
 struct Datum { const char* name; const char* unit; const char* output; };
@@ -68,10 +70,28 @@ constexpr Datum fields[] = {
     {"AMBIENT PRECIP STATE", "mask", "precipState"},
     {"AMBIENT VISIBILITY", "meters", "visibilityM"},
     {"SURFACE CONDITION", "enum", "surfaceCondition"},
+    {"GENERAL ENG THROTTLE LEVER POSITION:1", "percent", nullptr},
+    {"GENERAL ENG THROTTLE LEVER POSITION:2", "percent", nullptr},
+    {"FLAPS HANDLE PERCENT", "percent", "flapsPercent"},
+    {"SPOILERS ARMED", "bool", nullptr},
+    {"SPOILERS HANDLE POSITION", "percent", "spoilersPercent"},
+    {"RUDDER TRIM PCT", "percent", "rudderTrimPct"},
+    {"CABIN SEATBELTS ALERT SWITCH", "bool", nullptr},
+    {"APU SWITCH", "bool", nullptr},
+    {"APU PCT RPM", "percent", "apuRpmPct"},
+    {"BLEED AIR APU", "bool", nullptr},
+    {"TRANSPONDER STATE:1", "enum", "transponderState"},
+    {"ELECTRICAL MASTER BATTERY", "bool", nullptr},
+    {"COM ACTIVE FREQUENCY:2", "MHz", "com2ActiveMhz"},
+    {"GENERAL ENG FUEL PUMP ON:1", "bool", nullptr},
+    {"GENERAL ENG FUEL PUMP ON:2", "bool", nullptr},
 };
 static_assert(sizeof(fields) / sizeof(*fields) == FieldCount, "SimConnect definition and payload must agree");
+constexpr DWORD NavLightBit = 0x0001;
 constexpr DWORD BeaconLightBit = 0x0002;
 constexpr DWORD LandingLightBit = 0x0004;
+constexpr DWORD TaxiLightBit = 0x0008;
+constexpr DWORD StrobeLightBit = 0x0010;
 
 void waiting() {
     std::puts("{\"status\":\"waiting\"}");
@@ -115,12 +135,40 @@ struct State {
         const double lightStates = sample[LightStates];
         if (lightStates >= 0 && lightStates <= MAXDWORD) {
             const DWORD mask = static_cast<DWORD>(lightStates);
-            std::printf(",\"landingLightsOn\":%s,\"beaconLightsOn\":%s",
+            std::printf(",\"navLightsOn\":%s,\"beaconLightsOn\":%s,\"landingLightsOn\":%s,\"taxiLightsOn\":%s,\"strobeLightsOn\":%s",
+                (mask & NavLightBit) ? "true" : "false",
+                (mask & BeaconLightBit) ? "true" : "false",
                 (mask & LandingLightBit) ? "true" : "false",
-                (mask & BeaconLightBit) ? "true" : "false");
+                (mask & TaxiLightBit) ? "true" : "false",
+                (mask & StrobeLightBit) ? "true" : "false");
         }
         if (std::isfinite(sample[AmbientInCloud])) {
             std::printf(",\"inCloud\":%s", sample[AmbientInCloud] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[SpoilersArmed])) {
+            std::printf(",\"spoilersArmed\":%s", sample[SpoilersArmed] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[SeatBelts])) {
+            std::printf(",\"seatBeltsOn\":%s", sample[SeatBelts] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[ApuSwitch])) {
+            std::printf(",\"apuSwitchOn\":%s", sample[ApuSwitch] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[ApuBleed])) {
+            std::printf(",\"apuBleedOn\":%s", sample[ApuBleed] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[BatteryMaster])) {
+            std::printf(",\"batteryMasterOn\":%s", sample[BatteryMaster] != 0 ? "true" : "false");
+        }
+        if (std::isfinite(sample[FuelPump1]) && std::isfinite(sample[FuelPump2])) {
+            const bool anyPump = sample[FuelPump1] != 0 || (sample[EngineCount] >= 2 && sample[FuelPump2] != 0);
+            std::printf(",\"fuelPumpsOn\":%s", anyPump ? "true" : "false");
+        }
+        if (std::isfinite(sample[Throttle1])) {
+            const double maxThrottle = (sample[EngineCount] >= 2 && std::isfinite(sample[Throttle2]))
+                ? std::max(sample[Throttle1], sample[Throttle2])
+                : sample[Throttle1];
+            std::printf(",\"throttleLeverPct\":%.6g", maxThrottle);
         }
         for (size_t i = 0; i < FieldCount; ++i) {
             if (fields[i].output && std::isfinite(sample[i]))

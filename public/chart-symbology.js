@@ -49,6 +49,10 @@ export function matchChartPreset(enabledSet) {
   return 'custom';
 }
 
+/** Legible zoom window for 1°×1° Grid MORA numerals (~64 px/deg at z=6.5, hiding clutter when zoomed out). */
+export const MORA_ZOOM_MIN = 6.5;
+export const MORA_ZOOM_MAX = 9.2;
+
 export function chartLod(zoom, preset = 'high') {
   const terminalBias = preset === 'terminal' || preset === 'low' ? -0.6 : 0;
   return {
@@ -61,7 +65,7 @@ export function chartLod(zoom, preset = 'high') {
     showAirspaceLabels: zoom >= 4.5,
     showAirspaceDetails: zoom >= 6.2 + terminalBias,
     showSua: zoom >= 4.6 + terminalBias,
-    showMora: zoom >= 4.8 && zoom <= 9.2,
+    showMora: zoom >= MORA_ZOOM_MIN && zoom <= MORA_ZOOM_MAX,
     showHoldings: zoom >= 6.4 + terminalBias,
     showMissed: zoom >= 6.0,
     showMajorAirports: zoom >= 3.2,

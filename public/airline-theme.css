@@ -209,7 +209,7 @@
   color: color-mix(in srgb, var(--brand-muted) 65%, transparent);
 }
 
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view,
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
   #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog) {
   color: var(--text);
@@ -281,6 +281,29 @@
 [data-airline-theme] .dashboard :is(.actual-fuel-field, .actual-weight-empty, .balance-summary, #docs-open) {
   background: var(--brand-raised);
 }
+[data-airline-theme] .document-counts #checklist-open {
+  background: #15803d;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+[data-airline-theme] .document-counts #checklist-open:hover {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #ffffff;
+}
+[data-airline-theme] .document-counts #checklist-open:active {
+  background: #166534;
+}
+[data-airline-theme][data-theme-tone="day"] .document-counts #checklist-open {
+  background: #15803d;
+  border-color: #166534;
+  color: #ffffff;
+}
+[data-airline-theme][data-theme-tone="day"] .document-counts #checklist-open:hover {
+  background: #166534;
+  border-color: #14532d;
+  color: #ffffff;
+}
 [data-airline-theme] .dashboard :is(.fuel-banner, .load-banner) {
   background: var(--brand-accent);
   color: var(--brand-on-accent);
@@ -308,8 +331,8 @@
 [data-airline-theme] .dashboard .actual-weight-empty:not([data-xp=true]) { color: var(--brand-muted) !important; }
 [data-airline-theme] .dashboard .actual-fuel-field[data-xp=true] small { color: var(--brand-sim); }
 
-[data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files) { background: var(--brand-canvas); }
-[data-airline-theme] :is(.docs-header, .docs-bookmarks,
+[data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files, .checklist-view) { background: var(--brand-canvas); }
+[data-airline-theme] :is(.docs-header, .docs-bookmarks, .checklist-header,
   #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #icing-dialog) {
   background: var(--brand-surface);
@@ -423,7 +446,7 @@
 [data-airline-theme] #settings-dialog :is(.settings-kv, .settings-switch, .settings-pill) { background: var(--brand-raised); color: var(--brand-text); }
 [data-airline-theme] #settings-dialog :is(.settings-section h3, .settings-kv dt) { color: var(--brand-muted); }
 [data-airline-theme] #settings-dialog .settings-kv dd { color: var(--brand-text); }
-[data-airline-theme] :is(.docs-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(.chevron, .otp-back) {
+[data-airline-theme] :is(.docs-view, .checklist-view, #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog) :is(.chevron, .otp-back) {
   color: var(--brand-accent);
 }
 [data-airline-theme] :is(.docs-header button:not(.otp-back):not(:disabled), .docs-bookmarks button, #docs-cloud-signin,
@@ -502,7 +525,7 @@
 [data-airline-theme] #flight-setup-dialog :is(.flight-recent-head span, .flight-recent-meta, .flight-recent-time) {
   color: var(--brand-muted);
 }
-[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view,
+[data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
   #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog) :focus-visible {
   outline-color: var(--brand-accent);
@@ -753,26 +776,179 @@
 }
 [data-airline-theme] .notam-card-heading h2 { color: var(--brand-text); }
 [data-airline-theme] .notam-raw summary { color: var(--brand-accent); }
-[data-airline-theme] .ctr-entry-popup {
-  background: var(--brand-surface);
-  color: var(--brand-text);
-  border-color: var(--brand-border);
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-popup {
+  background: linear-gradient(155deg, #eff8ff 0%, #e0f2fe 58%, #d4ecfd 100%);
+  color: #0c2d48;
+  border-color: #38bdf8;
 }
-[data-airline-theme] .ctr-entry-head h2 { color: var(--brand-text); }
-[data-airline-theme] .ctr-entry-meta,
-[data-airline-theme] .ctr-entry-close { color: var(--brand-muted); }
-[data-airline-theme] .ctr-entry-atis {
-  background: var(--brand-raised);
-  border-color: var(--brand-border);
-  color: var(--brand-muted);
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-head h2 { color: #0c2d48; }
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-meta,
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-close { color: #1e4b6e; }
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-atis {
+  background: rgba(255, 255, 255, .74);
+  border-color: #93c5fd;
+  color: #1e4b6e;
 }
 [data-airline-theme][data-theme-tone="day"] .ctr-entry-badge {
-  background: #e0f2fe;
+  background: #bae6fd;
   border-color: #0284c7;
   color: #0369a1;
 }
 [data-airline-theme][data-theme-tone="day"] .ctr-entry-status { color: var(--brand-danger, #b91c1c); }
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-popup {
+  background: linear-gradient(155deg, #16334a 0%, #10273b 58%, #0c1f30 100%);
+  color: #e0f2fe;
+  border-color: #38bdf8;
+}
+[data-airline-theme][data-theme-tone="night"] .ctr-tower-bg {
+  color: #7dd3fc;
+  opacity: .16;
+}
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-head h2 { color: #f0f9ff; }
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-meta,
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-close { color: #bae6fd; }
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-badge {
+  background: rgba(56, 189, 248, .2);
+  border-color: #7dd3fc;
+  color: #bae6fd;
+}
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-atis {
+  background: rgba(10, 26, 40, .68);
+  border-color: #29597d;
+  color: #bae6fd;
+}
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-progress { background: #1c4463; }
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-progress i { background: #38bdf8; }
 [data-airline-theme][data-theme-tone="night"] .ctr-entry-status { color: var(--brand-danger, #fca5a5); }
+/* Checklist theme compatibility across all 18 airline themes (Day & Night). */
+[data-airline-theme] .checklist-sidebar {
+  background: var(--brand-raised);
+  border-right-color: var(--brand-border);
+}
+[data-airline-theme] :is(.checklist-family-select, .checklist-variant-pill, .checklist-action-btn, .checklist-subitems span, .checklist-reminder) {
+  background: var(--brand-raised);
+  border-color: var(--brand-border);
+}
+[data-airline-theme] .checklist-variant-pill[data-mode="manual"] {
+  border-color: color-mix(in srgb, var(--brand-accent) 65%, var(--brand-border));
+  color: var(--brand-accent);
+}
+[data-airline-theme] .checklist-auto-match-btn {
+  border-color: var(--brand-accent);
+  background: color-mix(in srgb, var(--brand-accent) 12%, var(--brand-surface));
+  color: var(--brand-text);
+}
+[data-airline-theme] .checklist-auto-match-btn:hover {
+  background: color-mix(in srgb, var(--brand-accent) 20%, var(--brand-surface));
+  color: var(--brand-text);
+}
+[data-airline-theme] .checklist-action-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-accent) 12%, var(--brand-raised));
+  border-color: var(--brand-accent);
+  color: var(--brand-text);
+}
+[data-airline-theme] .checklist-phase-btn[aria-current="true"],
+[data-airline-theme] .checklist-phase-btn[aria-current="true"]:hover {
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+  box-shadow: inset 3px 0 var(--brand-accent);
+}
+[data-airline-theme] .checklist-phase-count {
+  background: color-mix(in srgb, var(--brand-text) 8%, transparent);
+  color: var(--brand-muted);
+}
+[data-airline-theme] .checklist-card {
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+[data-airline-theme] .checklist-card[data-state="pending"]:hover {
+  background: var(--brand-raised);
+  border-color: color-mix(in srgb, var(--brand-accent) 45%, var(--brand-border));
+}
+[data-airline-theme] .checklist-card[data-state="active"] {
+  border-color: var(--brand-accent);
+  background: color-mix(in srgb, var(--brand-accent) 9%, var(--brand-surface));
+  box-shadow: inset 4px 0 var(--brand-accent), 0 4px 16px rgba(0, 0, 0, .22);
+}
+[data-airline-theme] .checklist-card[data-state="active"]:hover {
+  background: color-mix(in srgb, var(--brand-accent) 14%, var(--brand-surface));
+}
+[data-airline-theme] .checklist-card[data-state="done"] {
+  border-color: #22c55e;
+  background: color-mix(in srgb, #16a34a 18%, var(--brand-surface));
+  box-shadow: inset 4px 0 #22c55e;
+}
+[data-airline-theme] .checklist-card[data-state="done"]:hover {
+  background: color-mix(in srgb, #16a34a 25%, var(--brand-surface));
+}
+[data-airline-theme] .checklist-next-btn {
+  background: #16a34a;
+  color: #ffffff;
+}
+[data-airline-theme] .checklist-next-btn:hover {
+  background: #15803d;
+  color: #ffffff;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="pending"] {
+  opacity: .92;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="active"] {
+  background: color-mix(in srgb, var(--brand-accent) 7%, var(--brand-surface));
+  box-shadow: inset 4px 0 var(--brand-accent), 0 3px 12px color-mix(in srgb, var(--brand-accent) 16%, transparent);
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="active"]:hover {
+  background: color-mix(in srgb, var(--brand-accent) 12%, var(--brand-surface));
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="done"] {
+  background: #eaf9ef;
+  border-color: #16a34a;
+  box-shadow: inset 4px 0 #16a34a;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="done"]:hover {
+  background: #dcfce7;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-card[data-state="done"] .checklist-response,
+[data-airline-theme][data-theme-tone="day"] .checklist-phase-btn[data-status="completed"] .checklist-phase-count {
+  color: #15803d;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-phase-btn[data-status="completed"] .checklist-phase-count {
+  background: #dcfce7;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-complete-banner {
+  background: linear-gradient(90deg, #e8f9ee 0%, #dcfce7 100%);
+  border-color: #16a34a;
+  color: #14532d;
+}
+[data-airline-theme][data-theme-tone="day"] .checklist-complete-title { color: #15803d; }
+[data-airline-theme][data-theme-tone="day"] #oooi-dialog[data-checklist-warning="true"] {
+  background: #fef9c3;
+  border-color: #ca8a04;
+  color: #3b2404;
+}
+[data-airline-theme][data-theme-tone="day"] #oooi-dialog[data-checklist-warning="true"] .oooi-content h2 { color: #422006; }
+[data-airline-theme][data-theme-tone="day"] #oooi-dialog[data-checklist-warning="true"] .oooi-times dt { color: #713f12; }
+[data-airline-theme][data-theme-tone="day"] #oooi-dialog[data-checklist-warning="true"] .oooi-times dd { color: #291502; }
+[data-airline-theme][data-theme-tone="day"] #oooi-dialog[data-checklist-warning="true"] .oooi-checklist-warning p { color: #713f12; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] {
+  background: #3a2f10;
+  border-color: #facc15;
+  color: #fef9c3;
+}
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-warn-bg {
+  color: #facc15;
+  opacity: .18;
+}
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-content h2 { color: #fef08a; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-times dt { color: #fde68a; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-times dd { color: #fefce8; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-checklist-warning {
+  border-color: #facc15;
+  background: rgba(250, 204, 21, .16);
+}
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-checklist-warning p { color: #fef08a; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-progress { background: #5c4814; }
+[data-airline-theme][data-theme-tone="night"] #oooi-dialog[data-checklist-warning="true"] .oooi-progress i { background: #facc15; }
 
 @media (max-width: 650px) {
   [data-airline-theme] .topbar { height: auto; min-height: 65px; }

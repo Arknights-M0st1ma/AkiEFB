@@ -1,6 +1,6 @@
 {
   "name": "akiefb",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Electronic flight bag (EFB) for X-Plane 12 and Microsoft Flight Simulator 2024",
   "license": "MIT",
   "private": true,

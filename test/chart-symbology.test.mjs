@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   CHART_PRESETS,
   DEFAULT_MAP_PRESET,
+  MORA_ZOOM_MAX,
+  MORA_ZOOM_MIN,
   aircraftRunwayProfile,
   airportVisibleForFilter,
   airwayLabelDetails,
@@ -75,6 +77,16 @@ test('chartLod applies progressive detail thresholds and terminal zoom bias', ()
   assert.equal(midTerminal.showVorFreq, true);
   assert.equal(midTerminal.showMinorAirports, true);
   assert.equal(midTerminal.showFixLabels, true);
+
+  // Grid MORA hides when zoomed out (< MORA_ZOOM_MIN) and shows only at legible zoom scales.
+  assert.equal(MORA_ZOOM_MIN, 6.5);
+  assert.equal(chartLod(4.8, 'high').showMora, false);
+  assert.equal(chartLod(5.5, 'high').showMora, false);
+  assert.equal(chartLod(6.4, 'high').showMora, false);
+  assert.equal(chartLod(MORA_ZOOM_MIN, 'high').showMora, true);
+  assert.equal(chartLod(7.5, 'low').showMora, true);
+  assert.equal(chartLod(MORA_ZOOM_MAX, 'high').showMora, true);
+  assert.equal(chartLod(MORA_ZOOM_MAX + 0.3, 'high').showMora, false);
 });
 
 test('rangeRingRadii produces clean concentric NM steps fitting viewport', () => {

@@ -43,17 +43,47 @@ const aircraftRefs = {
   visibilityM: 'sim/weather/visibility_reported_m',
   xpRunwayFriction: 'sim/weather/region/runway_friction',
   xpRunwayFrictionLegacy: 'sim/weather/runway_friction',
+  navLightsOn: 'sim/cockpit2/switches/navigation_lights_on',
+  strobeLightsOn: 'sim/cockpit2/switches/strobe_lights_on',
+  taxiLightsOn: 'sim/cockpit2/switches/taxi_light_on',
+  seatBeltsOn: 'sim/cockpit2/switches/fasten_seat_belts',
+  flapsRatio: 'sim/cockpit2/controls/flap_ratio',
+  spoilersRatio: 'sim/cockpit2/controls/speedbrake_ratio',
+  rudderTrimRatio: 'sim/cockpit2/controls/rudder_trim',
+  throttleRatio: 'sim/cockpit2/engine/actuators/throttle_ratio_all',
+  apuSwitchOn: 'sim/cockpit2/electrical/APU_starter_switch',
+  apuRpmPct: 'sim/cockpit2/electrical/APU_N1_percent',
+  bleedAirMode: 'sim/cockpit2/pressurization/actuators/bleed_air_mode',
+  batteryOnArray: 'sim/cockpit2/electrical/battery_on',
+  fuelPumpOnArray: 'sim/cockpit2/engine/actuators/fuel_pump_on',
+  com2ActiveKhz: 'sim/cockpit2/radios/actuators/com2_frequency_hz_833',
+  transponderMode: 'sim/cockpit/radios/transponder_mode',
 };
-const arrayRefs = new Set(['engineN1', 'engineRunning', 'gearCompression', 'landingLightsOn']);
-const boolRefs = new Set(['beaconElectricalOn', 'beaconSwitchOn']);
+const arrayRefs = new Set(['engineN1', 'engineRunning', 'gearCompression', 'landingLightsOn', 'batteryOnArray', 'fuelPumpOnArray']);
+const boolRefs = new Set(['beaconElectricalOn', 'beaconSwitchOn', 'navLightsOn', 'strobeLightsOn', 'taxiLightsOn', 'seatBeltsOn', 'apuSwitchOn']);
 function setAircraftRef(values, key, value) {
   const valid = arrayRefs.has(key)
     ? Array.isArray(value) && value.length > 0 && value.every(Number.isFinite)
     : Number.isFinite(value);
   if (!valid) delete values[key];
   else if (key === 'landingLightsOn') values[key] = value.some(ratio => ratio > 0);
+  else if (key === 'batteryOnArray') values.batteryMasterOn = value.some(v => v > 0);
+  else if (key === 'fuelPumpOnArray') values.fuelPumpsOn = value.some(v => v > 0);
   else if (boolRefs.has(key)) values[key] = value > 0;
   else values[key] = value;
+}
+function finalizeChecklistSystems(sample) {
+  if (Number.isFinite(sample.flapsRatio)) sample.flapsPercent = Math.round(sample.flapsRatio * 1000) / 10;
+  if (Number.isFinite(sample.spoilersRatio)) {
+    sample.spoilersArmed = sample.spoilersRatio < -0.1;
+    sample.spoilersPercent = Math.max(0, Math.round(sample.spoilersRatio * 1000) / 10);
+  }
+  if (Number.isFinite(sample.rudderTrimRatio)) sample.rudderTrimPct = Math.round(sample.rudderTrimRatio * 1000) / 10;
+  if (Number.isFinite(sample.throttleRatio)) sample.throttleLeverPct = Math.round(sample.throttleRatio * 1000) / 10;
+  if (Number.isFinite(sample.bleedAirMode)) sample.apuBleedOn = sample.bleedAirMode === 4;
+  if (Number.isFinite(sample.com2ActiveKhz) && sample.com2ActiveKhz > 100_000) {
+    sample.com2ActiveMhz = sample.com2ActiveKhz / 1000;
+  }
 }
 function finalizeBeacon(sample) {
   if (typeof sample.beaconElectricalOn === 'boolean' || typeof sample.beaconSwitchOn === 'boolean') {
@@ -144,6 +174,7 @@ export class XPlaneService extends SimulatorService {
       for(const key of Object.keys(aircraftRefs))setAircraftRef(s,key,s[key]);
       finalizeBeacon(s);
       finalizeEnvironment(s);
+      finalizeChecklistSystems(s);
       s.onGround=Boolean(s.onGround); s.paused=Boolean(s.paused); s.replay=Boolean(s.replay); s.receivedAtMs=Date.now();
       this.accept(s);
       if(generation===this.generation && this.wsFactory && Date.now()>=this.nextSocketTry)this.openSocket(generation);
@@ -186,6 +217,7 @@ export class XPlaneService extends SimulatorService {
         const s={...values,onGround:Boolean(values.onGround),paused:Boolean(values.paused),replay:Boolean(values.replay),receivedAtMs:Date.now()};
         finalizeBeacon(s);
         finalizeEnvironment(s);
+        finalizeChecklistSystems(s);
         this.lastSocketMessage=Date.now();this.transport='WebSocket';this.accept(s);
       }catch {this.socketFailure(generation,'Invalid WebSocket data');}
     });

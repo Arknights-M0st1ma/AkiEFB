@@ -119,3 +119,36 @@ test('WebSocket uses official subscriptions and merges changed values without lo
   xp.disconnect();socket.message({type:'dataref_update_values',data:{[id('fuelKg')]:0}});
   assert.equal(xp.latest.fuelKg,4900);assert.equal(socket.closed,true);
 });
+
+test('X-Plane checklist telemetry normalizes APU bleed, fuel pumps, and spoiler armed vs deployed percent', async () => {
+  const extra = [
+    { id: 90, name: 'sim/cockpit2/pressurization/actuators/bleed_air_mode', value: 4 },
+    { id: 91, name: 'sim/cockpit2/engine/actuators/fuel_pump_on', value: [1, 0] },
+    { id: 92, name: 'sim/cockpit2/controls/speedbrake_ratio', value: 1 },
+  ];
+  const xp = new XPlaneService({
+    wsFactory: null,
+    fetcher: async url => {
+      const path = new URL(url).pathname;
+      const id = Number(path.split('/').at(-2));
+      const data = path.endsWith('/datarefs')
+        ? [...catalog, ...extra]
+        : id >= 90
+          ? extra.find(row => row.id === id).value
+          : initial[catalog[id].key];
+      return { ok: true, json: async () => ({ data }) };
+    },
+  });
+  const connected = new Promise(resolve => xp.on('state', state => {
+    if (state.connection === 'connected') {
+      xp.disconnect();
+      resolve(state);
+    }
+  }));
+  xp.connect();
+  const { latest } = await connected;
+  assert.equal(latest.apuBleedOn, true);
+  assert.equal(latest.fuelPumpsOn, true);
+  assert.equal(latest.spoilersArmed, false);
+  assert.equal(latest.spoilersPercent, 100);
+});

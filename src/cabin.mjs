@@ -46,7 +46,15 @@ const playerScript = fileURLToPath(new URL('../scripts/play-cabin.ps1', import.m
 export const validCabinVolume = value => Number.isInteger(value) && value >= 0 && value <= 100;
 const defaultCabinVolume = 40;
 // The music bed is mixed below the announcements; the music volume slider scales it.
+// JAL's boarding tracks are mastered louder and remain at musicGain (0.22); all other packs
+// receive a balanced boarding-music boost without clipping (still well below 0.8 PA gain).
 export const musicGain = 0.22;
+export const boardingMusicBoostGain = 0.48;
+export const jalMusicPacks = new Set(['jal-domestic', 'jal-domestic-haneda-departure', 'jal-international']);
+export function musicGainFor(pack, phase) {
+  if (phase === 'boarding' && !jalMusicPacks.has(pack)) return boardingMusicBoostGain;
+  return musicGain;
+}
 const defaultMusicVolume = 100;
 
 function cabinSample(state) {
@@ -379,7 +387,7 @@ export class Cabin {
     const controller = new AbortController();
     const music = this.music = { phase, pack: this.pack, controller };
     void this.play(this.file(track), controller.signal, {
-      loop: true, volume: musicGain, masterVolume: this.musicPercent(), ducked: !!this.current,
+      loop: true, volume: musicGainFor(this.pack, phase), masterVolume: this.musicPercent(), ducked: !!this.current,
       setDuck: duck => { music.duck = duck; },
       setVolume: update => { music.setVolume = update; },
     }).finally(() => {
