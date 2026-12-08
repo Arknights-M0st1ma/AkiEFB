@@ -1,6 +1,7 @@
 import { currentLive } from '/efficiency-ui.js';
 import { navlogKey, nominationKey } from '/navlog-model.js';
 import { createWxMap } from '/wx-map.js';
+import { ofpSigmetsToWxFeatures } from '/sigwx-model.js';
 import { weatherTime, windLabel, visibilityLabel, cloudLabel, tafPeriods, weatherFrame } from '/wx-model.js';
 
 const $ = id => document.getElementById(id);
@@ -203,10 +204,24 @@ function selectAirport(icao, focus = false) {
   renderMap();
   loadAirport(focus);
 }
+// SIGMET display ownership:
+// The WX view is the sole home for active SIGMET overlays and advisory inspection.
+// MAP (`public/chart-ui.js` / `public/chart-map.js`) explicitly excludes SIGMET polygons
+// to keep aeronautical navigation charts uncluttered. Here in WX, live NOAA AWC ISIGMET
+// polygons are fetched from `/api/wx-sigmets`, with automatic fallback to parsed SimBrief
+// OFP SIGMET polygons (`ofpSigmetsToWxFeatures`) when the live feed is unavailable.
+function activeSigmetFeatures() {
+  const live = sigmets?.features ?? [];
+  if (live.length) return { features: live, source: sigmets?.source || 'NOAA AWC', ofpFallback: false };
+  const ofp = ofpSigmetsToWxFeatures(plan);
+  if (ofp.length) return { features: ofp, source: 'SimBrief OFP', ofpFallback: true };
+  return { features: [], source: sigmets?.source || '', ofpFallback: false };
+}
 function showSigmet(p) {
   const level = value => finite(value) ? value === 0 ? 'SFC' : 'FL' + String(Math.round(value / 100)).padStart(3, '0') : '—';
   $('wx-sigmet-title').textContent = [p.firId, 'SIGMET', p.hazard].filter(Boolean).join(' ');
-  $('wx-sigmet-meta').textContent = `${weatherTime(p.validTimeFrom)}–${weatherTime(p.validTimeTo)} · ${level(p.base)}–${level(p.top)}`;
+  const validity = p.validTimeFrom && p.validTimeTo ? `${weatherTime(p.validTimeFrom)}–${weatherTime(p.validTimeTo)}` : 'OFP';
+  $('wx-sigmet-meta').textContent = `${validity} · ${level(p.base)}–${level(p.top)}`;
   $('wx-sigmet-raw').textContent = p.rawSigmet || '—';
   $('wx-sigmet-detail').hidden = false;
 }
@@ -215,7 +230,8 @@ function renderMap() {
   const modelTime = forecastTime ?? now();
   const frame = weatherFrame(grid?.times, modelTime);
   const time = forecastTime == null ? now() : grid?.times[frame] ?? now();
-  map.update({ stations: [...stations.values()], selected: airport, grid, layers, features: sigmets?.features ?? [], time });
+  const sigmetFeed = activeSigmetFeatures();
+  map.update({ stations: [...stations.values()], selected: airport, grid, layers, features: sigmetFeed.features, time });
   $('wx-frame-control').hidden = !modelLayers() || frame < 0;
   if (frame >= 0) {
     $('wx-frame').max = grid.times.length - 1;
@@ -226,7 +242,13 @@ function renderMap() {
   for (const key of ['cloud', 'rain', 'wind']) $('wx-' + key + '-legend').hidden = !layers[key];
   const model = gridLoading ? 'Updating model…' : grid ? [grid.source, grid.cached || gridError ? 'Cached' : '',
     gridError && gridDataKey !== gridKey ? 'Previous map area' : '', age(grid.fetchedAt)].filter(Boolean).join(' · ') : 'Model unavailable';
-  const alerts = sigmetLoading ? 'Checking SIGMET…' : sigmets ? ['SIGMET', sigmets.source, sigmets.cached || sigmetError ? 'Cached' : '', age(sigmets.fetchedAt)].filter(Boolean).join(' · ') : 'SIGMET unavailable';
+  const alerts = sigmetLoading
+    ? 'Checking SIGMET…'
+    : sigmetFeed.ofpFallback
+      ? 'SIGMET · SimBrief OFP'
+      : sigmets
+        ? ['SIGMET', sigmets.source, sigmets.cached || sigmetError ? 'Cached' : '', age(sigmets.fetchedAt)].filter(Boolean).join(' · ')
+        : 'SIGMET unavailable';
   $('wx-map-state').textContent = [modelLayers() ? model : '', layers.sigmet ? alerts : ''].filter(Boolean).join('  |  ') || 'Route only';
 }
 function scheduleGrid(bounds) {

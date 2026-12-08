@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.12.0", "8 Dec 2026", new string[]
+            {
+                "Interactive Normal Checklists for A330, A350, and B777 fleets",
+                "Auto-match flight plan aircraft with manual override & reset",
+                "OOOI prerequisite checklist warnings on OUT, OFF, ON, and IN",
+                "VATSIM CTR overlay, pale-blue entry popup, and COM1 STBY tune",
+                "Ground taxi APPROACHING RWY runway incursion warning banner",
+                "MAP weather radar, MORA zoom threshold, and boarding music boost",
+            }),
             new ReleaseNote("0.11.0", "7 Dec 2026", new string[]
             {
                 "Finnair (FIN) Nordic Day/Night theme, logos, and Bridge icons",
@@ -58,13 +67,6 @@ namespace AkiEFB
                 "Flight session auto-save and 1-hour recovery in launcher and EFB",
                 "Historical flight track on MAP with Track toggle and Clear Track",
                 "WCAG AA text contrast and dialog theming across all 15 airlines",
-            }),
-            new ReleaseNote("0.7.7", "3 Dec 2026", new string[]
-            {
-                "Replace DASH placeholders with a live Flight Status card",
-                "Add Munich Airport (EDDM) offline OpenStreetMap ground layout",
-                "Add first-launch User Agreement dialog to the Windows launcher",
-                "Adopt MIT License for AkiEFB source code and portable builds",
             }),
         };
     }

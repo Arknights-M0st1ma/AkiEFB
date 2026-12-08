@@ -56,6 +56,36 @@ test('Cabin PA surfaces, highlights and native controls follow the active EFB pa
   assert.doesNotMatch(pa, /color-scheme:\s*(dark|light)\s*;/u);
 });
 
+test('Checklist uses compact centered column, omits rendered item notes, and follows all airline themes cleanly', () => {
+  const css = readFileSync(new URL('../public/checklist.css', import.meta.url), 'utf8');
+  const ui = readFileSync(new URL('../public/checklist-ui.js', import.meta.url), 'utf8');
+  const colMatch = css.match(/--checklist-column-max:\s*(\d+)px/u);
+  assert.ok(colMatch && Number(colMatch[1]) <= 600 && Number(colMatch[1]) >= 500, 'checklist column must be compact (500-600px)');
+  assert.match(css, /\.checklist-card\s*\{[^}]*max-width:\s*var\(--checklist-column-max\)/u, 'checklist cards must remain constrained to compact column width');
+  const dividerBlock = /\.checklist-divider\s*\{([^}]+)\}/u.exec(css)?.[1] ?? '';
+  assert.match(dividerBlock, /width:\s*calc\(100%\s*\+\s*2\s*\*\s*var\(--checklist-pad-x\)\)/u, 'divider must span full right-pane width');
+  assert.match(dividerBlock, /font-family:\s*"Microsoft YaHei",\s*"PingFang SC",\s*sans-serif/u, 'divider must use Microsoft YaHei');
+  assert.match(dividerBlock, /font-weight:\s*400\b/u, 'divider must be normal weight (non-bold)');
+  assert.match(dividerBlock, /font-size:\s*11\.5px\b/u, 'divider must keep existing 11.5px font size');
+  assert.match(css, /\.checklist-divider::before,\s*\.checklist-divider::after\s*\{[^}]*border-top:/u, 'divider must render flanking horizontal lines');
+  assert.match(css, /\.document-counts\s+#checklist-open\s*\{[^}]*background:\s*#15803d/u, 'DASH CHECKLIST button must have green highlight');
+  assert.match(stylesheet, /\[data-airline-theme\]\s+\.document-counts\s+#checklist-open\s*\{[^}]*background:\s*#15803d/u, 'DASH CHECKLIST button must stay green across airline themes');
+  assert.doesNotMatch(css, /\.checklist-note\b/u, 'checklist.css must not keep unused .checklist-note styles');
+  assert.doesNotMatch(ui, /checklist-note/u, 'checklist-ui.js must not render gray operational sub-notes');
+  assert.doesNotMatch(css, /color-scheme:\s*(dark|light)\s*;/u);
+  for (const selector of [
+    '[data-airline-theme] .checklist-sidebar',
+    '[data-airline-theme] .checklist-phase-btn[aria-current="true"]',
+    '[data-airline-theme] .checklist-card',
+    '[data-airline-theme] .checklist-card[data-state="active"]',
+    '[data-airline-theme] .checklist-card[data-state="done"]',
+    '[data-airline-theme] .checklist-next-btn:hover',
+    '[data-airline-theme][data-theme-tone="day"] .checklist-complete-banner',
+  ]) {
+    assert.ok(stylesheet.includes(selector), `public/airline-theme.css must define ${selector} for all airline themes`);
+  }
+});
+
 test('the brand badge sits straight on the header with no plate of its own', () => {
   assert.doesNotMatch(stylesheet, /--logo-plate|--logo-ring|--logo-seat/u, 'the badge must not paint a plate');
   assert.match(stylesheet, /\[data-airline-theme\] \.brand img \{[^}]*background: transparent/u,

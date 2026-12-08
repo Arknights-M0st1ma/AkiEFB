@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setImmediate as settle } from 'node:timers/promises';
-import { Cabin, cabinMusic, finnairMusic } from '../src/cabin.mjs';
+import { Cabin, boardingMusicBoostGain, cabinMusic, finnairMusic, jalMusicPacks, musicGain, musicGainFor } from '../src/cabin.mjs';
 import { CabinRules, cabinRules } from '../src/cabin-rules.mjs';
 
 const sample = (t, overrides={}) => ({
@@ -737,5 +737,103 @@ test('Finnair randomly selects two distinct tracks from its 4-track music pool f
   const arrival2 = plays[3].name;
   assert.notEqual(arrival2, boarding2);
   assert.equal(arrival2, finnairMusic[0]);
+});
+
+test('Cathay Pacific (Regional) reassigns former cruise clip to arrival_briefing at start of descent with VVI fallbacks', () => {
+  const cpaIds = cabinRules['cathay-pacific-regional'].map(([id]) => id);
+  assert.equal(cpaIds.includes('cruise_cabin'), false, 'cruise_cabin must be removed from cathay-pacific-regional');
+  assert.equal(cpaIds.includes('arrival_briefing'), true, 'arrival_briefing plays at start of descent');
+
+  // 1. Direct verticalSpeedFpm descent triggers arrival_briefing after 60s sustained descent > 1000 fpm.
+  const direct = new CabinRules(cabinRules['cathay-pacific-regional']);
+  const directFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = direct.update(sample(t, {
+      onGround: false,
+      elevationM: (35000 - t * 30) * 0.3048,
+      aglM: (34000 - t * 30) * 0.3048,
+      verticalSpeedFpm: -1800,
+    }));
+    directFired.push(...cues);
+  }
+  assert.deepEqual(directFired, ['arrival_briefing']);
+
+  // 2. Missing verticalSpeedFpm falls back to verticalVelocityMps (m/s -> fpm) so descent still triggers.
+  const mpsFallback = new CabinRules(cabinRules['cathay-pacific-regional']);
+  const mpsFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = mpsFallback.update(sample(t, {
+      onGround: false,
+      elevationM: (33000 - t * 25) * 0.3048,
+      aglM: (32000 - t * 25) * 0.3048,
+      verticalVelocityMps: -8.5, // ~ -1673 fpm
+    }));
+    mpsFired.push(...cues);
+  }
+  assert.deepEqual(mpsFired, ['arrival_briefing']);
+
+  // 3. Missing both VVI fields falls back to elevationM altitude-rate so level cruise & descent still trigger.
+  const cruiseFallback = new CabinRules(cabinRules['china-eastern']);
+  const cruiseFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = cruiseFallback.update(sample(t, {
+      onGround: false,
+      elevationM: 35000 * 0.3048,
+      aglM: 34000 * 0.3048,
+    }));
+    cruiseFired.push(...cues);
+  }
+  assert.ok(cruiseFired.includes('cruise_cabin'), 'level cruise triggers using altitude-rate fallback when VVI is absent');
+});
+
+test('boarding music volume boost applies to all non-JAL packs while leaving JAL packs at default gain', async t => {
+  assert.equal(musicGain, 0.22);
+  assert.ok(boardingMusicBoostGain > musicGain && boardingMusicBoostGain <= 0.6);
+
+  for (const jalPack of ['jal-domestic', 'jal-domestic-haneda-departure', 'jal-international']) {
+    assert.equal(jalMusicPacks.has(jalPack), true, `${jalPack} must be in jalMusicPacks`);
+    assert.equal(musicGainFor(jalPack, 'boarding'), musicGain, `${jalPack} boarding gain must stay untouched`);
+    assert.equal(musicGainFor(jalPack, 'arrival'), musicGain, `${jalPack} arrival gain must stay untouched`);
+  }
+
+  for (const otherPack of ['ana-domestic', 'ana-international', 'hk-express', 'china-eastern', 'cathay-pacific', 'cathay-pacific-regional', 'lufthansa', 'finnair']) {
+    assert.equal(jalMusicPacks.has(otherPack), false, `${otherPack} must not be excluded from boost`);
+    assert.equal(musicGainFor(otherPack, 'boarding'), boardingMusicBoostGain, `${otherPack} boarding gain must be boosted`);
+    assert.equal(musicGainFor(otherPack, 'arrival'), musicGain, `${otherPack} arrival gain must stay at base level`);
+  }
+
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-boost-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsToCheck = [
+    { pack: 'jal-domestic', track: 'music_boarding_iwill', expectedVolume: musicGain },
+    { pack: 'jal-international', track: 'music_boarding_iwill', expectedVolume: musicGain },
+    { pack: 'cathay-pacific', track: 'music_boarding_song_of_cathay', expectedVolume: boardingMusicBoostGain },
+    { pack: 'finnair', track: finnairMusic[0], expectedVolume: boardingMusicBoostGain },
+  ];
+  for (const { pack, track, expectedVolume } of packsToCheck) {
+    const audio = join(root, pack, 'audio');
+    await mkdir(audio, { recursive: true });
+    await writeFile(join(audio, `${track}.mp3`), '');
+    const plays = [];
+    const cabin = new Cabin({
+      root,
+      random: () => 0,
+      play: (file, signal, options) => {
+        plays.push({ name: basename(file, '.mp3'), options });
+        return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      },
+    });
+    cabin.command({ action: 'pack', pack });
+    cabin.update({
+      simulator: 'xplane',
+      connection: 'connected',
+      live: { flightKey: `boost-${pack}`, events: {} },
+      latest: sample(0, { receivedAtMs: Date.now() }),
+    });
+    cabin.command({ action: 'start' });
+    assert.equal(plays.length, 1, `${pack} should start boarding music`);
+    assert.equal(plays[0].options.volume, expectedVolume, `${pack} boarding playback volume mismatch`);
+    cabin.command({ action: 'stop' });
+  }
 });
 

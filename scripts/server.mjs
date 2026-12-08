@@ -13,7 +13,10 @@ import { createDepartureData } from '../src/departure-data.mjs';
 import { Cabin, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
 import { createWxData } from '../src/wx-data.mjs';
+import { createRadarData } from '../src/radar-data.mjs';
 import { createVatsimTraffic } from '../src/vatsim-traffic.mjs';
+import { createVatsimCtr } from '../src/vatsim-ctr.mjs';
+import { parseComFrequency } from '../src/radio-tune.mjs';
 import { weatherFetch } from '../src/weather-fetch.mjs';
 import { createNavigraph, navigraphCredentials } from '../src/navigraph.mjs';
 import { createGroundMap, readProjectLayout } from '../src/ground-map.mjs';
@@ -307,12 +310,17 @@ function selectSimulator(name) {
 }
 const departureData = createDepartureData({ weatherFetcher: weatherFetch, weatherDirectory: new URL('../.local/wx/', import.meta.url) });
 const wxData = createWxData();
+const radarData = createRadarData();
 const navigraph = createNavigraph({
   directory: new URL('../.local/', import.meta.url),
   credentials: navigraphCredentials({ file: new URL('../.local/navigraph-client.json', import.meta.url) }),
 });
 const groundMap = createGroundMap({ readLayout: readProjectLayout });
 const vatsimTraffic = createVatsimTraffic();
+const vatsimCtr = createVatsimCtr({
+  getSnapshot: () => vatsimTraffic.getSnapshot(),
+  cacheDirectory: new URL('../.local/wx/', import.meta.url),
+});
 const gzipAsync = promisify(gzip);
 simulator.connect(...xplaneTarget);
 async function jsonBody(req) {
@@ -584,6 +592,39 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (url.pathname === '/api/vatsim/ctr' && req.method === 'GET') {
+      try {
+        const result = await vatsimCtr.query();
+        const body = Buffer.from(JSON.stringify(result));
+        const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+        if (/\bgzip\b/u.test(req.headers['accept-encoding'] ?? '') && body.length > 1024) {
+          res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' });
+          res.end(await gzipAsync(body));
+          return;
+        }
+        res.writeHead(200, headers).end(body);
+      } catch {
+        flightReply(res, 503, { error: 'VATSIM CTR sector data is currently unavailable.' });
+      }
+      return;
+    }
+    if (url.pathname === '/api/radio/com1-standby' && req.method === 'POST') {
+      if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+        flightReply(res, 403, { error: 'Open the EFB from the desktop bridge address to tune COM1.' });
+        return;
+      }
+      try {
+        const body = await jsonBody(req);
+        const parsed = parseComFrequency(body?.frequency);
+        const tuned = await simulator.tuneCom1Standby(parsed.formatted);
+        flightReply(res, 200, tuned);
+      } catch (error) {
+        const msg = error?.message || 'Unable to tune COM1 standby.';
+        const status = /connect to/iu.test(msg) ? 503 : 400;
+        flightReply(res, status, { error: msg });
+      }
+      return;
+    }
     if (url.pathname === '/api/flight-track' && req.method === 'GET') {
       flightReply(res, 200, {
         ...simulator.track.serialize(),
@@ -804,6 +845,35 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200, headers); res.end(body); return;
     }
+    if (url.pathname === '/api/radar/meta') {
+      try {
+        const data = await radarData.meta();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(data));
+      } catch (error) {
+        res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ available: false, provider: 'rainviewer', error: error.message }));
+      }
+      return;
+    }
+    const radarTileMatch = url.pathname.match(/^\/api\/radar\/tile\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/u);
+    if (radarTileMatch) {
+      try {
+        const [, ts, z, x, y] = radarTileMatch;
+        const result = await radarData.tile({ ts, z, x, y });
+        res.writeHead(200, {
+          'Content-Type': result.contentType,
+          'Content-Length': result.body.length,
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(result.body);
+      } catch (error) {
+        const status = error.status === 400 ? 400 : 503;
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: error.message }));
+      }
+      return;
+    }
     if (url.pathname === '/api/wx-grid' || url.pathname === '/api/wx-sigmets' || url.pathname === '/api/wx-sigwx') {
       let data;
       if (url.pathname === '/api/wx-grid') {
@@ -854,7 +924,7 @@ const server = createServer(async (req, res) => {
     if (!file.href.startsWith(root.href)) { res.writeHead(403); res.end(); return; }
     const body = await readFile(fileURLToPath(file));
     const ext = path.slice(path.lastIndexOf('.'));
-    res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream', 'Cache-Control': 'no-store, no-cache, must-revalidate' });
     res.end(body);
   } catch (e) {
     res.writeHead(e.code === 'ENOENT' ? 404 : 502, { 'Content-Type': 'application/json' });

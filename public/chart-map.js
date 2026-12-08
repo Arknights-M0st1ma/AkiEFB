@@ -69,7 +69,7 @@ function tocTodKind(ident) {
   return null;
 }
 
-export function createChartMap({ box, base, canvas, panel, scale, onView, onFollow, onInspect }) {
+export function createChartMap({ box, base, canvas, panel, scale, onView, onTransform, onSettle, onFollow, onInspect }) {
   const ctx = canvas.getContext('2d');
   const drawBase = createChartBasemap(base);
   let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, inspected = null, layers = {}, enabled = new Set();
@@ -80,6 +80,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
   let trafficList = [], trafficDetailed = false;
+  let vatsimCtrSectors = [], showVatsimCtr = false;
   let sigwxBundle = null, showSigwx = true;
 
   function screen(lon, lat) {
@@ -235,13 +236,29 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     }
     return best;
   }
+  /**
+   * Render non-SIGMET upper-air SIGWX forecast overlays on the aeronautical MAP canvas:
+   *  - Navlog wind-shear CAT corridors (excluding SIGMET-sourced turbulence polygons)
+   *  - Jet stream core curves & ICAO wind barbs
+   *  - Tropopause height callouts
+   *
+   * Separation of responsibility (MAP vs. WX):
+   * SIGMET hazard polygons (convective/CB SIGMETs, TURB SIGMETs, ICE/VA/IFR SIGMETs) are
+   * intentionally DISABLED on the MAP view so advisory polygons do not obscure airways,
+   * navaids, airspace boundaries, or terminal procedures. Active SIGMETs are fetched,
+   * filtered, rendered, and inspected exclusively as an overlay on the WX page
+   * (`public/wx-ui.js` and `public/wx-map.js`).
+   */
   function drawSigwx(colorFn, water, boxBg) {
     if (!showSigwx || !sigwxBundle) return;
-    const { cbAreas = [], catAreas = [], jetStreams = [], tropopause = [], otherHazards = [] } = sigwxBundle;
+    const { catAreas = [], jetStreams = [], tropopause = [] } = sigwxBundle;
+    const isSigmetItem = item => /SIGMET/iu.test(item?.source ?? '') || String(item?.id ?? '').startsWith('ofp-sig:');
 
-    // 1. CAT (Clear Air Turbulence) — dashed light-slate outline + subtle 45° diagonal hatch.
+    // 1. Navlog wind-shear CAT (Clear Air Turbulence) — dashed outline + 45° diagonal hatch.
+    //    Any SIGMET-sourced turbulence polygons are explicitly skipped on MAP (rendered in WX).
     const catColor = colorFn('sigwx-cat') || colorFn('sigwx-turb') || '#c8d6e6';
     for (const cat of catAreas) {
+      if (isSigmetItem(cat)) continue;
       const at = sequence(cat.ring);
       if (at.length < 3) continue;
       const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
@@ -262,73 +279,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       }
     }
 
-    // 2. CB (Cumulonimbus / Convective) — scalloped cloud-edge vector border.
-    const cbColor = colorFn('sigwx-conv') || '#ff769c';
-    for (const cb of cbAreas) {
-      const at = sequence(cb.ring);
-      if (at.length < 3) continue;
-      const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
-      if (b[2] < -20 || b[0] > width + 20 || b[3] < -20 || b[1] > height + 20) continue;
-      drawScallopedPolygon(ctx, at, cbColor, { fillAlpha: 0.12, scallopSpan: 18 });
-      hitFeatures.polygons.push({
-        ring: at,
-        bounds: b,
-        area: Math.max(1, (b[2] - b[0]) * (b[3] - b[1])),
-        feature: { kind: 'sigwx', meta: cb },
-      });
-      if ((b[2] - b[0]) >= 36 && (b[3] - b[1]) >= 30) {
-        sigwxCallouts.push({
-          type: 'cb', pts: at, cx, cy, halfW: 24, halfH: 26, color: cbColor, boxBg,
-          meta: cb,
-          params: {
-            coverage: cb.coverage || 'OCNL',
-            cloudType: cb.cloudType || 'CB',
-            topFl: formatIcaoFl(cb.topFl),
-            baseFl: formatIcaoFl(cb.baseFl),
-          },
-        });
-      }
-    }
+    // 2. SIGMET polygons (CB/TS convective advisories and ICE/VA/IFR hazards) are intentionally
+    //    NOT rendered on MAP. They belong exclusively to the WX page overlay (`public/wx-map.js`).
 
-    // 3. Other OFP SIGMET hazards (ICE, VA) inside route corridor.
-    for (const haz of otherHazards) {
-      const at = sequence(haz.ring);
-      if (at.length < 3) continue;
-      const { bounds: b, cx, cy } = polygonCentroidAndBounds(at);
-      if (b[2] < -20 || b[0] > width + 20 || b[3] < -20 || b[1] > height + 20) continue;
-      const hColor = haz.kind === 'icing' ? (colorFn('sigwx-ice') || '#58d0ff')
-        : haz.kind === 'volcanic' ? (colorFn('sigwx-va') || '#d38cff')
-          : (colorFn('sigwx-ifr') || '#9fb0e8');
-      const outline = new Path2D();
-      addLine(outline, at);
-      outline.closePath();
-      ctx.save();
-      ctx.fillStyle = hColor;
-      ctx.globalAlpha = 0.11;
-      ctx.fill(outline, 'evenodd');
-      ctx.strokeStyle = hColor;
-      ctx.lineWidth = 1.45;
-      ctx.setLineDash([4, 3]);
-      ctx.globalAlpha = 0.88;
-      ctx.stroke(outline);
-      ctx.setLineDash([]);
-      ctx.restore();
-      hitFeatures.polygons.push({
-        ring: at,
-        bounds: b,
-        area: Math.max(1, (b[2] - b[0]) * (b[3] - b[1])),
-        feature: { kind: 'sigwx', meta: haz },
-      });
-      if ((b[2] - b[0]) >= 30 && (b[3] - b[1]) >= 22 && cx > 32 && cx < width - 32 && cy > 50 && cy < height - 44) {
-        addLabel('sigwx', haz.hazard || 'SIGWX', [cx, cy], hColor, 2.3, 120, {
-          boxed: true,
-          compact: true,
-          details: [formatIcaoFl(haz.topFl) !== 'XXX' ? `FL${formatIcaoFl(haz.topFl)}` : ''].filter(Boolean),
-        });
-      }
-    }
-
-    // 4. Jet Streams — smooth core curves with arrowheads and ICAO wind barbs (50/10/5 kt).
+    // 3. Jet Streams — smooth core curves with arrowheads and ICAO wind barbs (50/10/5 kt).
     const jetColor = colorFn('sigwx-jet') || '#7cc7ff';
     for (const jet of jetStreams) {
       const pts = sequence(jet.points);
@@ -1060,12 +1014,97 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     ctx.restore();
     return { x0: x - 18, y0: y - 18, x1: x + 18, y1: y + 18 };
   }
+  function drawVatsimCtr(strokeColor, fillColor) {
+    if (!vatsimCtrSectors.length) return;
+    const stroke = strokeColor || '#0ea5e9';
+    const fill = fillColor || 'rgba(14, 165, 233, 0.12)';
+    const inspectedId = inspected?.kind === 'vatsim-ctr' ? inspected.id : null;
+
+    ctx.save();
+    for (const sector of vatsimCtrSectors) {
+      const isSelected = inspectedId && inspectedId === sector.id;
+      let anyVisible = false;
+      let bestLabelPt = null;
+      let bestArea = 0;
+
+      for (const ring of sector.polygons ?? []) {
+        if (!Array.isArray(ring) || ring.length < 3) continue;
+        const pts = sequence(ring);
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        let sumX = 0, sumY = 0;
+        for (const [x, y] of pts) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          sumX += x;
+          sumY += y;
+        }
+        if (maxX < -20 || minX > width + 20 || maxY < -20 || minY > height + 20) continue;
+        anyVisible = true;
+
+        const path = new Path2D();
+        addLine(path, pts);
+        path.closePath();
+
+        ctx.fillStyle = fill;
+        ctx.globalAlpha = isSelected ? 1.55 : 1;
+        ctx.fill(path);
+        ctx.globalAlpha = 1;
+
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = isSelected ? 2.4 : 1.5;
+        ctx.setLineDash(sector.oceanic ? [7, 5] : []);
+        ctx.stroke(path);
+        ctx.setLineDash([]);
+
+        const area = Math.max(1, (maxX - minX) * (maxY - minY));
+        hitFeatures.polygons.push({
+          bounds: [minX, minY, maxX, maxY],
+          ring: pts,
+          area: area * 0.5, // Slightly prioritize live VATSIM CTR over static navdata FIR polygons.
+          feature: { kind: 'vatsim-ctr', ...sector },
+        });
+        if (area > bestArea) {
+          bestArea = area;
+          bestLabelPt = [sumX / pts.length, sumY / pts.length];
+        }
+      }
+
+      if (!anyVisible) continue;
+      let labelPos = bestLabelPt;
+      if (Array.isArray(sector.labelAt) && sector.labelAt.length >= 2) {
+        const [lx, ly] = screen(wrapNear(sector.labelAt[0], view.lon), sector.labelAt[1]);
+        if (lx > 40 && lx < width - 40 && ly > 40 && ly < height - 40) {
+          labelPos = [lx, ly];
+        }
+      }
+      if (labelPos) {
+        const [lx, ly] = labelPos;
+        const clampedX = Math.max(58, Math.min(width - 58, lx));
+        const clampedY = Math.max(46, Math.min(height - 46, ly));
+        hitFeatures.points.push({
+          x: clampedX,
+          y: clampedY,
+          priority: 1.5,
+          feature: { kind: 'vatsim-ctr', ...sector },
+        });
+        addLabel('vatsim-ctr', sector.callsign, [clampedX, clampedY], stroke, 1.4, 90, {
+          boxed: true,
+          details: [sector.frequency],
+        });
+      }
+    }
+    ctx.restore();
+  }
+
   function draw() {
     width = box.clientWidth;
     height = box.clientHeight;
     if (!width || !height) return;
     center = project(view.lat, view.lon, view.zoom);
     basemap();
+    onTransform?.(view);
     const pixelRatio = Math.min(devicePixelRatio || 1, 2);
     const w = Math.round(width * pixelRatio), h = Math.round(height * pixelRatio);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -1085,6 +1124,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     grid(color('grid'));
     if (enabled.has('mora')) drawMora(color('mora'), color('mora-high'), water, lod);
     for (const kind of ['fir', 'acc', 'tma', 'ctr', 'sua']) if (enabled.has(kind)) drawAirspace(kind, color, lod);
+    if (showVatsimCtr) drawVatsimCtr(color('vatsim-ctr'), color('vatsim-ctr-fill'));
     drawSigwx(color, water, boxBg);
     const seen = new Set();
     for (const layer of ['high', 'low']) if (enabled.has(layer)) drawAirways(layer, color(layer), seen, lod);
@@ -1138,6 +1178,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       if (label.kind === 'ils' || label.kind === 'leg-info') return '600 10px ' + monoFont;
       if (label.kind === 'planned-airway' || label.kind === 'high' || label.kind === 'low') return '700 10.5px ' + chartFont;
       if (label.kind === 'airports') return '700 11.5px ' + chartFont;
+      if (label.kind === 'vatsim-ctr') return '700 11px ' + monoFont;
       if (label.compact) return '600 10px ' + chartFont;
       return '600 11px ' + chartFont;
     };
@@ -1213,6 +1254,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
     if (!width || !height) return;
     lastLayerView = { ...view };
     onView(bounds(.18));
+    onSettle?.(view);
   }
   function refresh() { draw(); notifyView(); }
   function setFollowing(next) {
@@ -1372,6 +1414,17 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       trafficDetailed = Boolean(detailed);
       draw();
     },
+    setVatsimCtr(sectors, visible = showVatsimCtr) {
+      vatsimCtrSectors = Array.isArray(sectors) ? sectors : [];
+      showVatsimCtr = Boolean(visible);
+      draw();
+    },
+    setShowVatsimCtr(visible) {
+      const next = Boolean(visible);
+      if (next === showVatsimCtr) return;
+      showVatsimCtr = next;
+      draw();
+    },
     setSigwx(bundle) {
       sigwxBundle = bundle && typeof bundle === 'object' ? bundle : null;
       draw();
@@ -1382,6 +1435,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onFoll
       showSigwx = next;
       draw();
     },
+    getView: () => ({ ...view }),
     getBounds() {
       const w = box.clientWidth || width, h = box.clientHeight || height;
       if (!w || !h) return null;

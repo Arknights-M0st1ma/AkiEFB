@@ -16,6 +16,39 @@ function normalizeCallsign(value) {
   return typeof value === 'string' ? value.trim().toUpperCase().replace(/[^A-Z0-9_-]/gu, '') : '';
 }
 
+function parseVatsimControllers(data, fallbackTimestamp = Date.now()) {
+  const rawControllers = Array.isArray(data?.controllers) ? data.controllers : [];
+  const controllers = [];
+  for (const c of rawControllers) {
+    if (!c || typeof c !== 'object') continue;
+    const callsign = normalizeCallsign(c.callsign);
+    if (!callsign) continue;
+    const cid = Number.isSafeInteger(Number(c.cid)) ? Number(c.cid) : 0;
+    const frequency = typeof c.frequency === 'string' ? c.frequency.trim() : String(c.frequency ?? '').trim();
+    const facility = Number.isInteger(Number(c.facility)) ? Number(c.facility) : -1;
+    const rating = Number.isInteger(Number(c.rating)) ? Number(c.rating) : 0;
+    const visualRange = finite(Number(c.visual_range)) ? Number(c.visual_range) : 0;
+    const textAtis = Array.isArray(c.text_atis)
+      ? c.text_atis.map(line => String(line ?? '').trim()).filter(Boolean)
+      : (typeof c.text_atis === 'string' && c.text_atis.trim() ? [c.text_atis.trim()] : []);
+    const lastUpdated = Date.parse(c.last_updated);
+    const logonTime = Date.parse(c.logon_time);
+    controllers.push({
+      cid,
+      callsign,
+      name: typeof c.name === 'string' ? c.name.trim() : '',
+      frequency,
+      facility,
+      rating,
+      visualRange,
+      textAtis,
+      lastUpdated: finite(lastUpdated) ? lastUpdated : fallbackTimestamp,
+      logonTime: finite(logonTime) ? logonTime : null,
+    });
+  }
+  return controllers;
+}
+
 export function parseVatsimPilots(data, fallbackTimestamp = Date.now()) {
   const feedUpdated = Date.parse(data?.general?.update_timestamp);
   const updatedAt = finite(feedUpdated) ? feedUpdated : fallbackTimestamp;
@@ -62,7 +95,8 @@ export function parseVatsimPilots(data, fallbackTimestamp = Date.now()) {
       lastUpdated: finite(pilotUpdated) ? pilotUpdated : updatedAt,
     });
   }
-  return { updatedAt, pilots };
+  const controllers = parseVatsimControllers(data, updatedAt);
+  return { updatedAt, pilots, controllers };
 }
 
 function inLonBounds(lon, west, east) {
@@ -154,5 +188,5 @@ export function createVatsimTraffic({
     };
   }
 
-  return { query, clearCache: () => { cache = null; fetchedAt = 0; } };
+  return { query, getSnapshot: loadSnapshot, clearCache: () => { cache = null; fetchedAt = 0; } };
 }

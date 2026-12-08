@@ -114,6 +114,9 @@ export const cabinRules = {
     prepareLanding,
     ['final_approach', approach], landed, ['gate_arrival', atGate],
   ],
+  // Cathay Pacific (Regional): the recording previously assigned to `cruise_cabin` is
+  // actually the start-of-descent cabin announcement, so it now triggers on `arrival_briefing`
+  // at start of descent and the previous descent clip has been removed.
   'cathay-pacific-regional': [
     boardingStarted,
     cabinCheck,
@@ -122,7 +125,6 @@ export const cabinRules = {
     departureWelcome,
     safetyDemo,
     ['pre_takeoff', takeoff],
-    ['cruise_cabin', cruise],
     ['arrival_briefing', arrivalBriefing],
     prepareLanding,
     landed,
@@ -247,9 +249,19 @@ export class CabinRules {
     const enginesOff = Array.isArray(engineRunning) && engineRunning.length > 0
       ? engineRunning.every(running => running === 0 || running === false)
       : Array.isArray(engineN1) && engineN1.length > 0 && engineN1.every(n1 => finite(n1) && n1 >= 0 && n1 < 3);
+    const altitude = finite(sample.elevationM) ? sample.elevationM / .3048 : NaN;
+    // Resolve vertical speed in fpm with fallbacks so aircraft that omit cockpit VVI
+    // gauges still trigger level-cruise and start-of-descent cabin announcements reliably.
+    const vvi = finite(sample.verticalSpeedFpm)
+      ? sample.verticalSpeedFpm
+      : finite(sample.verticalVelocityMps)
+        ? sample.verticalVelocityMps * 196.8503937
+        : (this.previous && dt > 0 && finite(altitude) && finite(this.previous.altitude)
+          ? ((altitude - this.previous.altitude) / dt) * 60
+          : undefined);
     const s = {
       ground: sample.onGround, speed: sample.groundSpeedMps * 3600 / 1852, agl: sample.aglM,
-      altitude: sample.elevationM / .3048, gear: sample.gearHandle, vvi: sample.verticalSpeedFpm, enginesOff,
+      altitude, gear: sample.gearHandle, vvi, enginesOff,
       landingLightsOn: sample.landingLightsOn,
       receivedAtMs: sample.receivedAtMs, simTimeSec: sample.simTimeSec,
     };

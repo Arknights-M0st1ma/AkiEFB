@@ -1,5 +1,14 @@
 import { formatLocalTime, zoneOffset } from './local-time.js';
 import { markXp, simulatorLabel } from './data-source.js';
+import { RunwayIncursionTracker } from './runway-alert.js';
+import {
+  CtrEntryAlertTracker,
+  formatCtrEntryTitle,
+  getCachedCtrSectors,
+  shouldRunCtrEntryAlerts,
+  subscribeCtrFeed,
+  tuneCom1Standby,
+} from './vatsim-ctr-client.js';
 const $=id=>document.getElementById(id);
 const text=(id,v)=>{if($(id))$(id).textContent=v ?? '—';};
 export const liveFlightKey=p=>`${p.flight.airline.callsign ?? p.flight.number}:${p.planned.times.offBlockUnix}`;
@@ -224,6 +233,8 @@ export function renderLive(p,snapshot,fresh) {
   const auto=document.querySelector('.auto-indicator');auto.dataset.live=String(active);auto.title=active?`Live · ${snapshot.transport}`:`${simulatorLabel(snapshot)} disconnected / stale`;
   renderFlightStatus(p,snapshot,live,active,fresh);
   renderIcingAdvisory(p,snapshot,fresh);
+  renderRunwayIncursionAlert(p,snapshot,fresh);
+  renderCtrEntryAlert(p,snapshot,fresh);
   renderOtp(p,live);
 }
 function renderIcingAdvisory(p,snapshot,fresh) {
@@ -245,6 +256,236 @@ function renderIcingAdvisory(p,snapshot,fresh) {
   pill.title=`${formatIcingTooltip(icing)} · Click for details`;
   if(shouldPopup) openIcingModal(icing);
   else if(dialog?.open) populateIcingModal(icing);
+}
+
+// ---------------------------------------------------------------- Approaching Runway Alert
+const RUNWAY_ALERT_DISMISS_MS = 5000;
+const runwayTracker = new RunwayIncursionTracker();
+const runwayGroundCache = new Map(); // icao -> payload | null
+const runwayGroundInflight = new Set();
+let runwayAlertTimer = null;
+let runwayAlertBound = false;
+let runwayAlertFlightKey = null;
+
+function approxKm(lat1, lon1, lat2, lon2) {
+  if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return Infinity;
+  const dLat = (lat2 - lat1) * 111.32;
+  const dLon = (lon2 - lon1) * 111.32 * Math.max(0.05, Math.cos(((lat1 + lat2) / 2) * Math.PI / 180));
+  return Math.hypot(dLat, dLon);
+}
+
+function nearestFlightAirportIcao(plan, lat, lon) {
+  const f = plan?.flight;
+  if (!f || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const candidates = [];
+  if (f.origin && Number.isFinite(f.originLatitude) && Number.isFinite(f.originLongitude)) {
+    candidates.push({ icao: f.origin.toUpperCase(), km: approxKm(lat, lon, f.originLatitude, f.originLongitude) });
+  }
+  if (f.destination && Number.isFinite(f.destinationLatitude) && Number.isFinite(f.destinationLongitude)) {
+    candidates.push({ icao: f.destination.toUpperCase(), km: approxKm(lat, lon, f.destinationLatitude, f.destinationLongitude) });
+  }
+  candidates.sort((a, b) => a.km - b.km);
+  return candidates[0] && candidates[0].km <= 15 ? candidates[0].icao : null;
+}
+
+function ensureGroundDataForRunwayAlert(icao) {
+  if (!icao) return null;
+  if (runwayGroundCache.has(icao)) return runwayGroundCache.get(icao);
+  if (runwayGroundInflight.has(icao) || typeof fetch !== 'function') return null;
+  runwayGroundInflight.add(icao);
+  fetch(`/api/ground-map?icao=${encodeURIComponent(icao)}`, { cache: 'no-store' })
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data?.status === 'ready') {
+        runwayGroundCache.set(icao, data);
+        runwayTracker.setGroundData(data);
+      } else {
+        runwayGroundCache.set(icao, null);
+      }
+    })
+    .catch(() => { /* Retry on next taxi sample if fetch failed. */ })
+    .finally(() => { runwayGroundInflight.delete(icao); });
+  return null;
+}
+
+function animateBar(element, durationMs) {
+  if (!element || typeof element.animate !== 'function') return;
+  for (const anim of element.getAnimations?.() ?? []) anim.cancel();
+  element.animate(
+    [{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }],
+    { duration: durationMs, easing: 'linear', fill: 'forwards' },
+  );
+}
+
+export function hideRunwayAlertBanner() {
+  clearTimeout(runwayAlertTimer);
+  runwayAlertTimer = null;
+  if (typeof document === 'undefined') return;
+  const banner = $('runway-alert-banner');
+  if (banner) banner.hidden = true;
+}
+
+export function showRunwayAlertBanner(alert, durationMs = RUNWAY_ALERT_DISMISS_MS) {
+  if (typeof document === 'undefined' || !alert) return;
+  const banner = $('runway-alert-banner');
+  const title = $('runway-alert-title');
+  const bar = $('runway-alert-bar');
+  if (!banner || !title) return;
+  if (!runwayAlertBound) {
+    runwayAlertBound = true;
+    banner.addEventListener('click', hideRunwayAlertBanner);
+  }
+  title.textContent = alert.label || `APPROACHING RWY ${alert.designator || ''}`.trim();
+  banner.hidden = false;
+  animateBar(bar, durationMs);
+  clearTimeout(runwayAlertTimer);
+  runwayAlertTimer = setTimeout(hideRunwayAlertBanner, durationMs);
+}
+
+function renderRunwayIncursionAlert(p, snapshot, fresh) {
+  if (typeof document === 'undefined') return;
+  const key = p ? liveFlightKey(p) : null;
+  if (key !== runwayAlertFlightKey) {
+    runwayAlertFlightKey = key;
+    runwayTracker.reset();
+    hideRunwayAlertBanner();
+  }
+  const latest = fresh ? snapshot?.latest : null;
+  if (!latest || !latest.onGround || latest.paused || latest.replay) {
+    if (latest && !latest.onGround) {
+      runwayTracker.observe(latest);
+      hideRunwayAlertBanner();
+    }
+    return;
+  }
+  const icao = nearestFlightAirportIcao(p, latest.latitude, latest.longitude);
+  if (icao) {
+    const ground = ensureGroundDataForRunwayAlert(icao);
+    if (ground) runwayTracker.setGroundData(ground);
+  }
+  const alert = runwayTracker.observe(latest, Date.now());
+  if (alert) showRunwayAlertBanner(alert);
+}
+
+// ---------------------------------------------------------------- VATSIM CTR 5-Minute Entry Popup
+const CTR_POPUP_DISMISS_MS = 10_000;
+const ctrEntryTracker = new CtrEntryAlertTracker({ lookAheadSec: 300 });
+let ctrPopupTimer = null;
+let ctrPopupBound = false;
+let ctrLiveUnsubscribe = null;
+let ctrAlertFlightKey = null;
+let activeCtrPopupSector = null;
+
+export function hideCtrEntryPopup() {
+  clearTimeout(ctrPopupTimer);
+  ctrPopupTimer = null;
+  activeCtrPopupSector = null;
+  if (typeof document === 'undefined') return;
+  const popup = $('ctr-entry-popup');
+  if (popup) popup.hidden = true;
+}
+
+function scheduleCtrPopupDismiss(durationMs) {
+  clearTimeout(ctrPopupTimer);
+  const bar = $('ctr-entry-bar');
+  animateBar(bar, durationMs);
+  ctrPopupTimer = setTimeout(hideCtrEntryPopup, durationMs);
+}
+
+export function showCtrEntryPopup(prediction, durationMs = CTR_POPUP_DISMISS_MS) {
+  if (typeof document === 'undefined' || !prediction?.sector) return;
+  const popup = $('ctr-entry-popup');
+  const title = $('ctr-entry-title');
+  const meta = $('ctr-entry-meta');
+  const atis = $('ctr-entry-atis');
+  const tuneBtn = $('ctr-entry-tune');
+  const status = $('ctr-entry-status');
+  const closeBtn = $('ctr-entry-close');
+  if (!popup || !title || !tuneBtn) return;
+
+  if (!ctrPopupBound) {
+    ctrPopupBound = true;
+    closeBtn?.addEventListener('click', hideCtrEntryPopup);
+    tuneBtn.addEventListener('click', async () => {
+      const sector = activeCtrPopupSector;
+      if (!sector?.frequency || tuneBtn.disabled) return;
+      tuneBtn.disabled = true;
+      delete tuneBtn.dataset.state;
+      if (status) { status.hidden = true; status.textContent = ''; }
+      tuneBtn.textContent = `Tuning ${sector.frequency}…`;
+      try {
+        await tuneCom1Standby(sector.frequency);
+        tuneBtn.dataset.state = 'tuned';
+        tuneBtn.textContent = `Tuned ${sector.frequency} ✓`;
+        scheduleCtrPopupDismiss(3500);
+      } catch (error) {
+        tuneBtn.dataset.state = 'error';
+        tuneBtn.textContent = `Tune COM1 STBY (${sector.frequency})`;
+        if (status) {
+          status.textContent = error.message || 'Unable to tune COM1';
+          status.hidden = false;
+        }
+      } finally {
+        tuneBtn.disabled = false;
+      }
+    });
+  }
+
+  const sector = prediction.sector;
+  activeCtrPopupSector = sector;
+  title.textContent = formatCtrEntryTitle(sector);
+  if (meta) {
+    const etaLabel = Number.isFinite(prediction.etaMinutes) ? `~${prediction.etaMinutes} min` : '≤ 5 min';
+    meta.textContent = [sector.firName || sector.firId, etaLabel].filter(Boolean).join(' · ');
+  }
+  if (atis) {
+    const rawAtis = Array.isArray(sector.textAtis) ? sector.textAtis.join(' · ').trim() : '';
+    atis.textContent = rawAtis.length > 160 ? rawAtis.slice(0, 160) + '…' : rawAtis;
+    atis.hidden = !rawAtis;
+  }
+  delete tuneBtn.dataset.state;
+  tuneBtn.disabled = false;
+  tuneBtn.textContent = `Tune COM1 STBY (${sector.frequency})`;
+  if (status) { status.hidden = true; status.textContent = ''; }
+  popup.hidden = false;
+  scheduleCtrPopupDismiss(durationMs);
+}
+
+function planRouteCoords(plan) {
+  const navlog = plan?.planned?.navlog;
+  if (!Array.isArray(navlog) || !navlog.length) return [];
+  return navlog
+    .filter(fix => Number.isFinite(fix?.latitude) && Number.isFinite(fix?.longitude))
+    .map(fix => ({ lat: fix.latitude, lon: fix.longitude }));
+}
+
+function renderCtrEntryAlert(p, snapshot, fresh) {
+  if (typeof document === 'undefined') return;
+  const key = p ? liveFlightKey(p) : null;
+  if (key !== ctrAlertFlightKey) {
+    ctrAlertFlightKey = key;
+    ctrEntryTracker.reset();
+  }
+  const latest = fresh ? snapshot?.latest : null;
+  // 5-minute CTR boundary entry alerting runs independently of the MAP VATSIM CTR overlay toggle.
+  const airborne = shouldRunCtrEntryAlerts(latest);
+
+  if (airborne) {
+    if (!ctrLiveUnsubscribe) ctrLiveUnsubscribe = subscribeCtrFeed(30_000);
+  } else if (ctrLiveUnsubscribe) {
+    ctrLiveUnsubscribe();
+    ctrLiveUnsubscribe = null;
+  }
+
+  if (!airborne) {
+    if (latest?.onGround) ctrEntryTracker.observe(latest, [], []);
+    return;
+  }
+
+  const { sectors } = getCachedCtrSectors();
+  if (!sectors.length) return;
+  const prediction = ctrEntryTracker.observe(latest, sectors, planRouteCoords(p), Date.now());
+  if (prediction) showCtrEntryPopup(prediction);
 }
 function renderFlightStatus(p,snapshot,live,active,fresh) {
   const simName=simulatorLabel(snapshot,true);

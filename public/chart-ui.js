@@ -1,4 +1,5 @@
 import { aircraftSymbols, createChartMap, procedureLimits } from '/chart-map.js';
+import { createChartRadar } from '/chart-radar.js';
 import {
   CHART_PRESETS,
   aircraftRunwayProfile,
@@ -21,6 +22,15 @@ import {
   isTrafficOnGround,
   setTrafficPrefs,
 } from '/vatsim-client.js';
+import {
+  VATSIM_CTR_DATA_EVENT,
+  VATSIM_CTR_PREFS_EVENT,
+  getCachedCtrSectors,
+  getCtrPrefs,
+  setCtrPrefs,
+  subscribeCtrFeed,
+  tuneCom1Standby,
+} from '/vatsim-ctr-client.js';
 
 const $ = id => document.getElementById(id);
 const panel = $('chart-view');
@@ -49,6 +59,9 @@ const checkboxes = [...layerPanel.querySelectorAll('.chart-layer-grid input[valu
 const rwyFilterInput = $('chart-rwy-filter');
 const rwyFilterBadge = $('chart-rwy-badge');
 const sigwxToggle = $('chart-sigwx-toggle');
+const radarToggle = $('chart-radar-toggle');
+const vatsimCtrToggle = $('chart-vatsim-ctr-toggle');
+const radarCredit = $('chart-radar-credit');
 const trafficPill = $('chart-traffic-pill');
 const trafficCountBadge = $('chart-traffic-count');
 const trafficDetailPill = $('chart-traffic-detail-pill');
@@ -58,6 +71,8 @@ const settingsRwyMode = $('settings-runway-mode');
 const settingsRwyBadge = $('settings-runway-badge');
 const settingsMapSua = $('settings-map-sua');
 const settingsMapSigwx = $('settings-map-sigwx');
+const settingsMapRadar = $('settings-map-radar');
+const settingsMapVatsimCtr = $('settings-map-vatsim-ctr');
 const settingsMapTrack = $('settings-map-track');
 const settingsMapRings = $('settings-map-rings');
 const settingsMapTraffic = $('settings-map-traffic');
@@ -77,17 +92,36 @@ try {
   if (savedSigwx === 'false') showSigwx = false;
   else if (savedSigwx === 'true') showSigwx = true;
 } catch { /* Default SIGWX on. */ }
+let showRadar = defaultMapState.radar;
+try {
+  const savedRadar = localStorage.getItem('akiefb-chart-radar');
+  if (savedRadar === 'false') showRadar = false;
+  else if (savedRadar === 'true') showRadar = true;
+} catch { /* Default Radar on. */ }
 for (const input of checkboxes) input.checked = enabled.has(input.value);
 function syncLayerCount() {
-  if (layerCount) layerCount.textContent = String(enabled.size + (showSigwx ? 1 : 0));
+  if (layerCount) layerCount.textContent = String(enabled.size + (showSigwx ? 1 : 0) + (showRadar ? 1 : 0) + (getCtrPrefs().enabled ? 1 : 0));
 }
 syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let terminals = {};
 let data = {}, lastQuery, timer, controller;
+const radar = createChartRadar({
+  box: $('chart-map'),
+  canvas: $('chart-radar'),
+  panel,
+  onStatus({ enabled: active, label }) {
+    if (!radarCredit) return;
+    radarCredit.textContent = active ? label : '';
+    radarCredit.hidden = !active || !label;
+  },
+});
 const map = createChartMap({
   box: $('chart-map'), base: $('chart-base'), canvas: $('chart-canvas'), panel,
-  scale: $('chart-scale'), onView: scheduleLayers,
+  scale: $('chart-scale'),
+  onView: scheduleLayers,
+  onTransform: view => radar.syncView(view, { settled: false }),
+  onSettle: view => radar.syncView(view, { settled: true }),
   onFollow: following => followToggle.setAttribute('aria-pressed', String(following)),
   onInspect: showInspectCard,
 });
@@ -332,14 +366,21 @@ if (settingsResetMap) {
     setTrackVisible(defaults.track);
     setRingsVisible(defaults.rings);
     setSigwxVisible(defaults.sigwx);
+    setRadarVisible(defaults.radar);
+    setCtrPrefs({ enabled: defaults.vatsimCtr });
     setRunwayFilter(defaults.runwayFilter, defaults.runwayFilterMode);
     setTrafficPrefs({ enabled: true, detailed: false });
     if (settingsSysState) settingsSysState.textContent = 'Map defaults restored.';
   };
 }
 
+// MAP intentionally excludes SIGMET hazard polygons (`includeSigmets: false`) so the
+// enroute navigation chart stays uncluttered by advisory polygons. Only non-SIGMET OFP
+// upper-air forecast elements (jet streams, tropopause boxes, and navlog wind-shear CAT
+// corridors) are passed to the MAP renderer; all SIGMET overlays are handled exclusively
+// by the WX view (`public/wx-ui.js` & `public/wx-map.js`).
 function syncOfpSigwx() {
-  map.setSigwx(plan ? buildOfpSigwx(plan) : null);
+  map.setSigwx(plan ? buildOfpSigwx(plan, { includeSigmets: false }) : null);
 }
 
 function setSigwxVisible(visible, persist = true) {
@@ -356,6 +397,44 @@ function setSigwxVisible(visible, persist = true) {
 if (sigwxToggle) sigwxToggle.onchange = () => setSigwxVisible(sigwxToggle.checked);
 if (settingsMapSigwx) settingsMapSigwx.onchange = () => setSigwxVisible(settingsMapSigwx.checked);
 setSigwxVisible(showSigwx, false);
+
+function setRadarVisible(visible, persist = true) {
+  showRadar = Boolean(visible);
+  if (radarToggle) radarToggle.checked = showRadar;
+  if (settingsMapRadar) settingsMapRadar.checked = showRadar;
+  syncLayerCount();
+  radar.setEnabled(showRadar);
+  if (showRadar) radar.syncView(map.getView(), { settled: true });
+  if (persist) {
+    try { localStorage.setItem('akiefb-chart-radar', String(showRadar)); } catch { /* Session-only. */ }
+  }
+}
+if (radarToggle) radarToggle.onchange = () => setRadarVisible(radarToggle.checked);
+if (settingsMapRadar) settingsMapRadar.onchange = () => setRadarVisible(settingsMapRadar.checked);
+setRadarVisible(showRadar, false);
+
+let ctrUnsubscribe = null;
+function syncVatsimCtr() {
+  const { enabled: ctrOn } = getCtrPrefs();
+  if (vatsimCtrToggle) vatsimCtrToggle.checked = ctrOn;
+  if (settingsMapVatsimCtr) settingsMapVatsimCtr.checked = ctrOn;
+  syncLayerCount();
+  const { sectors } = getCachedCtrSectors();
+  map.setVatsimCtr(ctrOn ? sectors : [], ctrOn);
+  if (!panel.hidden && ctrOn) {
+    if (!ctrUnsubscribe) ctrUnsubscribe = subscribeCtrFeed(30_000);
+  } else if (ctrUnsubscribe) {
+    ctrUnsubscribe();
+    ctrUnsubscribe = null;
+  }
+}
+if (vatsimCtrToggle) vatsimCtrToggle.onchange = () => setCtrPrefs({ enabled: vatsimCtrToggle.checked });
+if (settingsMapVatsimCtr) settingsMapVatsimCtr.onchange = () => setCtrPrefs({ enabled: settingsMapVatsimCtr.checked });
+document.addEventListener(VATSIM_CTR_PREFS_EVENT, syncVatsimCtr);
+document.addEventListener(VATSIM_CTR_DATA_EVENT, () => {
+  if (getCtrPrefs().enabled) map.setVatsimCtr(getCachedCtrSectors().sectors, true);
+});
+syncVatsimCtr();
 
 let trafficAnimTimer = null;
 const trafficPoller = createTrafficPoller({
@@ -447,7 +526,7 @@ function showInspectCard(feature) {
     return;
   }
   const rows = [];
-  let badge = '', tone = '', title = '', sub = '', actionIcao = null;
+  let badge = '', tone = '', title = '', sub = '', actionIcao = null, tuneFrequency = null;
   const meta = feature.meta ?? {};
 
   if (feature.kind === 'airport') {
@@ -564,6 +643,19 @@ function showInspectCard(feature) {
       if (meta.movement) rows.push(['Movement', meta.movement]);
       if (meta.rawText) rows.push(['Advisory', meta.rawText.length > 160 ? meta.rawText.slice(0, 160) + '…' : meta.rawText]);
     }
+  } else if (feature.kind === 'vatsim-ctr') {
+    badge = feature.callsign?.endsWith('_FSS') ? 'FSS' : 'CTR';
+    tone = 'vatsim-ctr';
+    title = feature.callsign || 'CTR';
+    sub = [feature.firName || feature.firId, feature.frequency ? `${feature.frequency} MHz` : ''].filter(Boolean).join(' · ');
+    if (feature.frequency) {
+      rows.push(['Frequency', `${feature.frequency} MHz`]);
+      tuneFrequency = feature.frequency;
+    }
+    if (feature.name) rows.push(['Controller', feature.cid ? `${feature.name} (${feature.cid})` : feature.name]);
+    if (feature.firId) rows.push(['Sector / FIR', feature.firId]);
+    const atisText = Array.isArray(feature.textAtis) ? feature.textAtis.join(' · ').trim() : '';
+    if (atisText) rows.push(['ATIS', atisText.length > 220 ? atisText.slice(0, 220) + '…' : atisText]);
   } else if (feature.kind === 'airspace') {
     const sua = feature.layer === 'sua' ? suaCategory(feature.type) : null;
     badge = sua ? sua.code : feature.layer.toUpperCase();
@@ -605,6 +697,35 @@ function showInspectCard(feature) {
     btn.textContent = `Open ${actionIcao} airport map`;
     btn.onclick = () => document.dispatchEvent(new CustomEvent('akiefb:open-ground', { detail: actionIcao }));
     inspectActions.append(btn);
+    inspectActions.hidden = false;
+  } else if (tuneFrequency) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chart-tune-btn';
+    btn.textContent = `Tune COM1 STBY (${tuneFrequency})`;
+    const msg = document.createElement('small');
+    msg.className = 'chart-inspect-tune-msg';
+    msg.hidden = true;
+    btn.onclick = async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      delete btn.dataset.state;
+      msg.hidden = true;
+      btn.textContent = `Tuning ${tuneFrequency}…`;
+      try {
+        await tuneCom1Standby(tuneFrequency);
+        btn.dataset.state = 'tuned';
+        btn.textContent = `Tuned ${tuneFrequency} ✓`;
+      } catch (error) {
+        btn.dataset.state = 'error';
+        btn.textContent = `Tune COM1 STBY (${tuneFrequency})`;
+        msg.textContent = error.message || 'Unable to tune COM1';
+        msg.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    inspectActions.append(btn, msg);
     inspectActions.hidden = false;
   } else {
     inspectActions.hidden = true;
@@ -928,13 +1049,17 @@ export function refreshChart() {
   trafficPoller.setActive(true);
   renderTrafficFrame();
   syncTrafficAnim();
+  syncVatsimCtr();
   if (showSigwx) syncOfpSigwx();
+  radar.onVisibilityChange(true);
 }
 
 export function suspendChart() {
   clearTimeout(timer);
   controller?.abort();
   trafficPoller.setActive(false);
+  if (ctrUnsubscribe) { ctrUnsubscribe(); ctrUnsubscribe = null; }
+  radar.onVisibilityChange(false);
   if (trafficAnimTimer) { clearInterval(trafficAnimTimer); trafficAnimTimer = null; }
   routeWeather.show(false);
   for (const entry of Object.values(terminals)) {
@@ -962,6 +1087,7 @@ $('chart-theme').onclick = event => {
   sun?.toggleAttribute('hidden', !night);
   button.setAttribute('aria-pressed', String(night));
   map.draw();
+  radar.redraw();
 };
 $('chart-zoom-in').onclick = () => map.zoom(1);
 $('chart-zoom-out').onclick = () => map.zoom(-1);
@@ -1004,7 +1130,7 @@ function updateLayers() {
   map.refresh();
 }
 layerPanel.onchange = event => {
-  if (event.target === rwyFilterInput || event.target === sigwxToggle) return;
+  if (event.target === rwyFilterInput || event.target === sigwxToggle || event.target === radarToggle || event.target === vatsimCtrToggle) return;
   updateLayers();
 };
 for (const btn of presetButtons) {

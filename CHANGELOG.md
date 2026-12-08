@@ -2,6 +2,30 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.12.0] - 2026-12-08
+
+### Added
+- **Interactive QRH / Normal Checklists (`A330`, `A350`, `A350-ENH`, `B777`)**:
+  - Added a green-highlighted **`CHECKLIST`** entry button left of `DOCS` on **DASH**.
+  - Built a two-column strictly manual checklist workspace (`560px` centered cards, full-width non-bold `Microsoft YaHei` Below-the-Line dividers, automatic highlight advancement on click, and bold green `Checklist Complete` banner), compatible across all 18 airline themes (Day & Night) and Original mode.
+  - Added complete English checklists for **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), and **Boeing B777** (10 phases / 45 items).
+  - Added automatic flight-plan aircraft matching alongside persistent manual checklist override and an **`Auto-Match`** reset button.
+- **OOOI Prerequisite Checklist Verification**:
+  - Added automatic prerequisite checklist checks on `OUT`, `OFF`, `ON`, and `IN` OOOI events, displaying a pale-yellow warning card with an enlarged yellow warning triangle (`⚠`) and `<Phase Name> Checklist not complete` alert when prerequisite phases are unfinished.
+- **VATSIM Enroute Control (`CTR`) Sector Overlay, Entry Alert & One-Click `COM1 STBY` Tuning**:
+  - Added toggleable VATSIM `CTR`-only sector polygons on **MAP** (default OFF in the **Layers** popover) paired with an independent 5-minute airborne English entry alert (`Entering XXX_CTR Airspace`), styled with a pale-blue card and enlarged ATC control tower watermark.
+  - Added end-to-end one-click **`Tune COM1 STBY`** tuning for both **MSFS 2024** (SimConnect `COM_STBY_RADIO_SET_HZ`) and **X-Plane 12** (Web API 8.33 kHz `PATCH`).
+- **Approaching Runway / Runway Incursion Prevention Alert**:
+  - Added ground taxi runway-approach detection displaying a centered 5-second **`APPROACHING RWY XX`** warning banner with amber striping.
+- **MAP Weather Radar Echo Layer**:
+  - Added a default-ON zero-config hybrid **Weather Radar Echo Layer** on **MAP** (RainViewer primary + automatic Open-Meteo GFS precipitation fallback).
+
+### Changed
+- **MAP Grid MORA Zoom Visibility Threshold**:
+  - Raised the Grid MORA minimum zoom level (`MORA_ZOOM_MIN = 6.5`) so MORA labels stay hidden when zoomed out and appear cleanly at legible regional scales.
+- **Cabin PA Boarding Music Volume Boost**:
+  - Boosted boarding music playback gain (`0.48`) across all non-JAL cabin audio packs while keeping JAL packs untouched at `0.22`.
+
 ## [0.11.0] - 2026-12-07
 
 ### Added

@@ -17,6 +17,7 @@ import { setOtpPlan, refreshOtp } from '/otp-ui.js';
 import { opsTouchdown, refreshOps } from '/ops-ui.js';
 import { restorePlanUnits } from '/plan-units.js';
 import { refreshDocs } from '/docs-ui.js';
+import { setChecklistPlan, refreshChecklist } from '/checklist-ui.js';
 import { bindFlightSetup, showAirlineSymbol } from '/flight-setup.js';
 import { setOooiFlight } from '/oooi-ui.js';
 import { startMetarAlerts } from '/metar-alert.js';
@@ -231,6 +232,7 @@ function render(p) {
   setArrivalPlan(p,pilotId);
   setGroundPlan(p);
   setChartPlan(p, departureClearance(), arrivalClearance());
+  setChecklistPlan(p);
   $('notepad').value=safeRead(noteKey()) || '';
   brand();setEfficiencyPlan(p,pilotId);setOtpPlan(p,pilotId);
 }
@@ -240,7 +242,7 @@ function clearPlan() {
   setDeparturePlan(null,pilotId);
   setArrivalPlan(null,pilotId);
   setOtpPlan(null,pilotId);
-  setLogPlan(null);setEnroutePlan(null);setWxPlan(null);setNotamPlan(null);setGroundPlan(null);setChartPlan(null);
+  setLogPlan(null);setEnroutePlan(null);setWxPlan(null);setNotamPlan(null);setGroundPlan(null);setChartPlan(null);setChecklistPlan(null);
   for(const id of ['callsign','day','month','from','to','from-iata','to-iata','offblock','onblock','departure-local','arrival-local','duration','block-header','final-fuel','final-fuel-unit','alternate','cruise','airac','load-zfw','load-zfw-unit','release','load-aircraft','passengers','cost-index','route-text','unit-label','unit-full','airport-destination','airport-efob'])text(id,'—');
   for(const id of ['fmc-grid','fmc-grid-detail','fuel-rows','weight-rows','load-rows','airport-rows'])$(id).replaceChildren();
   $('ats-plan').textContent='—';text('ats-state','—');
@@ -330,10 +332,10 @@ $('data-state').onclick = () => { if ($('data-state').dataset.state !== 'ready')
 let activeView='overview',viewAnimation=null;
 function showView(view, airportRole) {
   const changed=view!==activeView;
-  const viewIds={overview:'workspace',fmc:'fmc-view',otp:'otp-view',aircraft:'aircraft-view',departure:'departure-view',plan:'plan-view',weather:'weather-view',notam:'notam-view',enroute:'enroute-view',arrival:'arrival-view',chart:'chart-view',ground:'ground-view',ops:'ops-view',docs:'docs-view'};
-  const order=['overview','departure','plan','weather','notam','enroute','arrival','chart','ground','ops','fmc','otp','aircraft','docs'];
+  const viewIds={overview:'workspace',fmc:'fmc-view',otp:'otp-view',aircraft:'aircraft-view',departure:'departure-view',plan:'plan-view',weather:'weather-view',notam:'notam-view',enroute:'enroute-view',arrival:'arrival-view',chart:'chart-view',ground:'ground-view',ops:'ops-view',docs:'docs-view',checklist:'checklist-view'};
+  const order=['overview','departure','plan','weather','notam','enroute','arrival','chart','ground','ops','fmc','otp','aircraft','docs','checklist'];
   const direction=order.indexOf(view)>=order.indexOf(activeView)?1:-1;
-  const tab=['fmc','otp','aircraft','docs'].includes(view)?'overview':view==='ground'?'chart':view;
+  const tab=['fmc','otp','aircraft','docs','checklist'].includes(view)?'overview':view==='ground'?'chart':view;
   document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===tab));
   $('workspace').hidden=view!=='overview';$('fmc-view').hidden=view!=='fmc';$('otp-view').hidden=view!=='otp';
   $('departure-view').hidden=view!=='departure';$('plan-view').hidden=view!=='plan';$('weather-view').hidden=view!=='weather';
@@ -345,7 +347,9 @@ function showView(view, airportRole) {
   $('ground-view').hidden=view!=='ground';
   $('ops-view').hidden=view!=='ops';
   $('docs-view').hidden=view!=='docs';
+  $('checklist-view').hidden=view!=='checklist';
   if(view==='docs')refreshDocs();
+  if(view==='checklist')refreshChecklist();
   if(view==='enroute')refreshEnroute();
   if(view==='ground')refreshGround(airportRole);
   if(view==='chart')refreshChart();
@@ -393,6 +397,8 @@ $('aircraft-open').onclick=()=>showView('aircraft');
 $('aircraft-back').onclick=()=>showView('overview');
 $('docs-open').onclick=()=>showView('docs');
 $('docs-back').onclick=()=>{showView('overview');$('docs-open').focus();};
+$('checklist-open').onclick=()=>showView('checklist');
+$('checklist-back').onclick=()=>{showView('overview');$('checklist-open').focus();};
 refreshDocs({ localOnly: true });
 $('airport-open').onclick=()=>showView('arrival');
 function openGround(airportRole) {
@@ -411,6 +417,8 @@ document.addEventListener('keydown', event => {
     $('otp-fullscreen').click();
   } else if (!$('docs-view').hidden && !event.defaultPrevented) {
     $('docs-back').click();
+  } else if (!$('checklist-view').hidden && !event.defaultPrevented) {
+    $('checklist-back').click();
   } else if (!$('fmc-view').hidden || !$('otp-view').hidden || !$('aircraft-view').hidden) {
     showView('overview');
   }

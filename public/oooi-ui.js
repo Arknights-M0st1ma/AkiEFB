@@ -1,9 +1,11 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { delayText, liveFlightKey, oooiTimes } from '/live-ui.js';
+import { checkOooiChecklistPrerequisites } from '/checklist-ui.js';
 
 const $ = id => document.getElementById(id);
-const dialog = $('oooi-dialog'), progress = $('oooi-progress'), delta = $('oooi-delta');
+const dialog = $('oooi-dialog'), progress = $('oooi-progress'), delta = $('oooi-delta'), warnBox = $('oooi-checklist-warning');
 const duration = 5000;
+const warningDuration = 7000;
 const seen = new Set();
 const queue = [];
 let flightId = null, flightKey = null, times = [], showing = false, timer, animation;
@@ -14,14 +16,35 @@ const identity = (event, record) => event + ':' + record.simTimeSec + ':' + reco
 function showNext() {
   if (showing || !queue.length || document.hidden) return;
   showing = true;
-  const { label, actual, difference } = queue.shift();
+  const { event, label, actual, difference } = queue.shift();
   $('oooi-title').textContent = label + ' Detected';
   $('oooi-actual').textContent = Number.isFinite(actual) ? new Date(actual * 1000).toISOString().slice(11, 19) + 'Z' : '—';
   delta.textContent = delayText(difference);
   delta.dataset.sign = Math.abs(difference) >= 30 ? (difference > 0 ? 'early' : 'late') : '';
+
+  const check = checkOooiChecklistPrerequisites(event);
+  if (check.incomplete) {
+    dialog.dataset.checklistWarning = 'true';
+    if (warnBox) {
+      warnBox.replaceChildren(...check.messages.map(msg => {
+        const line = document.createElement('p');
+        line.textContent = `⚠ ${msg}`;
+        return line;
+      }));
+      warnBox.hidden = false;
+    }
+  } else {
+    delete dialog.dataset.checklistWarning;
+    if (warnBox) {
+      warnBox.replaceChildren();
+      warnBox.hidden = true;
+    }
+  }
+
+  const displayMs = check.incomplete ? warningDuration : duration;
   dialog.showModal();
-  animation = progress.animate?.([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration, fill: 'forwards' });
-  timer = setTimeout(() => dialog.close(), duration);
+  animation = progress.animate?.([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: displayMs, fill: 'forwards' });
+  timer = setTimeout(() => dialog.close(), displayMs);
 }
 
 function observe() {
@@ -36,7 +59,7 @@ function observe() {
     if (document.hidden) continue;
     const actual = record.unix;
     const difference = Number.isFinite(scheduled) && Number.isFinite(actual) ? scheduled - actual : null;
-    queue.push({ label, actual, difference });
+    queue.push({ event, label, actual, difference });
   }
   showNext();
 }
