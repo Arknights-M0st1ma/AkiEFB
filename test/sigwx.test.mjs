@@ -4,6 +4,7 @@ import { parseSimBrief } from '../src/simbrief.mjs';
 import {
   buildOfpSigwx,
   formatIcaoFl,
+  ofpSigmetsToWxFeatures,
   parseIcaoAltBand,
   parseIcaoCoordPair,
   parseIcaoMovement,
@@ -135,20 +136,35 @@ test('SimBrief parser extracts OFP SIGMETs, navlog wind profiles, shear, and tro
   assert.equal(plan.planned.navlog[1].maxWind.speedKt, 122);
   assert.equal(plan.planned.navlog[1].maxWind.altitudeFt, 39000);
 
-  const sigwx = buildOfpSigwx(plan);
-  assert.equal(sigwx.cbAreas.length, 1, 'includes route-corridor FRQ CB SIGMET');
-  assert.equal(sigwx.cbAreas[0].coverage, 'FRQ');
-  assert.equal(sigwx.cbAreas[0].topFl, 480);
-  // Distant EDGG TURB SIGMET must be excluded; only route-derived shear CAT zone remains.
-  assert.equal(sigwx.catAreas.length, 1);
-  assert.equal(sigwx.catAreas[0].source, 'SimBrief OFP Wind Shear');
-  assert.equal(sigwx.catAreas[0].severity, 'moderate');
-  assert.equal(sigwx.jetStreams.length, 1, 'extracts >= 80 kt jet stream core');
-  assert.equal(sigwx.jetStreams[0].maxSpeedKt, 122);
-  assert.equal(sigwx.jetStreams[0].fl, 390);
-  assert.ok(sigwx.jetStreams[0].barbs.length >= 1);
-  assert.ok(sigwx.tropopause.length >= 1, 'extracts boxed tropopause height callouts');
-  assert.equal(sigwx.tropopause[0].fl, 449);
+  // Default MAP mode (`includeSigmets: false`) MUST exclude all SIGMET polygons while keeping
+  // navlog wind-shear CAT, jet streams, and tropopause callouts.
+  const mapSigwx = buildOfpSigwx(plan);
+  assert.equal(mapSigwx.cbAreas.length, 0, 'MAP default excludes CB SIGMET polygons');
+  assert.equal(mapSigwx.otherHazards.length, 0, 'MAP default excludes other SIGMET hazards');
+  assert.equal(mapSigwx.catAreas.length, 1);
+  assert.equal(mapSigwx.catAreas[0].source, 'SimBrief OFP Wind Shear');
+  assert.equal(mapSigwx.catAreas[0].severity, 'moderate');
+  assert.equal(mapSigwx.jetStreams.length, 1, 'extracts >= 80 kt jet stream core');
+  assert.equal(mapSigwx.jetStreams[0].maxSpeedKt, 122);
+  assert.equal(mapSigwx.jetStreams[0].fl, 390);
+  assert.ok(mapSigwx.jetStreams[0].barbs.length >= 1);
+  assert.ok(mapSigwx.tropopause.length >= 1, 'extracts boxed tropopause height callouts');
+  assert.equal(mapSigwx.tropopause[0].fl, 449);
+
+  // Explicit opt-in (`includeSigmets: true`) still classifies route-corridor SIGMETs cleanly.
+  const withSigmets = buildOfpSigwx(plan, { includeSigmets: true });
+  assert.equal(withSigmets.cbAreas.length, 1, 'opt-in includes route-corridor FRQ CB SIGMET');
+  assert.equal(withSigmets.cbAreas[0].coverage, 'FRQ');
+  assert.equal(withSigmets.cbAreas[0].topFl, 480);
+
+  // WX view exclusively receives GeoJSON SIGMET polygons via ofpSigmetsToWxFeatures.
+  const wxSigmets = ofpSigmetsToWxFeatures(plan);
+  assert.equal(wxSigmets.length, 2, 'converts OFP SIGMETs into WX GeoJSON polygon features');
+  assert.equal(wxSigmets[0].geometry.type, 'Polygon');
+  assert.equal(wxSigmets[0].properties.firId, 'RJJJ');
+  assert.equal(wxSigmets[0].properties.hazard, 'TS');
+  assert.equal(wxSigmets[0].properties.top, 48000);
+  assert.equal(wxSigmets[0].properties.source, 'SimBrief OFP');
 
   // Explicit polygonNearRoute check.
   const farRing = [[7, 49], [10, 49], [10, 51], [7, 51]];

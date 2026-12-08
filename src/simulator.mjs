@@ -125,4 +125,7 @@ export class SimulatorService extends EventEmitter {
     this.tracker.markOut(this.latest); this.publish();
     this.live?.markOut(this.latest);this.publish();
   }
+  async tuneCom1Standby() {
+    throw new Error('COM1 standby tuning is unavailable for this simulator.');
+  }
 }

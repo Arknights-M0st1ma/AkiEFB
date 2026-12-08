@@ -1,4 +1,10 @@
 import { SimulatorService } from './simulator.mjs';
+import { parseComFrequency } from './radio-tune.mjs';
+
+const COM1_STBY_REFS = [
+  { name: 'sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833', is833: true },
+  { name: 'sim/cockpit2/radios/actuators/com1_standby_frequency_hz', is833: false },
+];
 
 // Names and SI units verified against Laminar Research's public DataRef catalogue.
 export const DATAREFS = {
@@ -96,6 +102,7 @@ export class XPlaneService extends SimulatorService {
     this.base = `http://${host}:${port}/api/v1/`;
     this.wsUrl=`ws://${host}:${port}/api/v1`;
     this.ids = null;
+    this.com1StbyRef = null;
     this.publish(); this.poll(generation);
   }
   disconnect() {
@@ -144,7 +151,7 @@ export class XPlaneService extends SimulatorService {
       if (generation!==this.generation) return;
       this.connection='error'; this.error=e.cause?.code ? `Cannot connect to X-Plane · ${e.cause.code}` : e.message;
       this.gap('Telemetry was interrupted. Start a new record.');
-      this.ids=null; this.publish();
+      this.ids=null; this.com1StbyRef=null; this.publish();
     }
     if (generation===this.generation) this.timer=setTimeout(()=>this.poll(generation),this.connection==='error'?Math.max(5000,this.pollMs):this.pollMs);
   }
@@ -184,5 +191,51 @@ export class XPlaneService extends SimulatorService {
     });
     socket.addEventListener('error',()=>{if(active())this.socketFailure(generation,'WebSocket connection failed');});
     socket.addEventListener('close',()=>{if(active())this.socketFailure(generation,'WebSocket connection closed');});
+  }
+  async resolveCom1StandbyRef() {
+    if (this.com1StbyRef) return this.com1StbyRef;
+    const url = new URL('datarefs', this.base);
+    url.searchParams.set('limit', '10');
+    for (const ref of COM1_STBY_REFS) url.searchParams.append('filter[name]', ref.name);
+    const catalog = await this.json(url);
+    for (const ref of COM1_STBY_REFS) {
+      const match = catalog.data?.find(d => d.name === ref.name);
+      if (match?.id != null) {
+        this.com1StbyRef = { id: match.id, name: ref.name, is833: ref.is833 };
+        return this.com1StbyRef;
+      }
+    }
+    throw new Error('X-Plane COM1 standby dataref is unavailable.');
+  }
+  async tuneCom1Standby(frequency) {
+    const parsed = parseComFrequency(frequency);
+    if (this.connection !== 'connected' || !this.base) {
+      throw new Error('Connect to X-Plane first.');
+    }
+    const ref = await this.resolveCom1StandbyRef();
+    const dataValue = ref.is833 ? parsed.khz : parsed.xp10khz;
+    const response = await this.fetcher(new URL(`datarefs/${ref.id}/value`, this.base), {
+      method: 'PATCH',
+      signal: AbortSignal.timeout(2500),
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Connection: 'close',
+      },
+      body: JSON.stringify({ data: dataValue }),
+    });
+    if (!response.ok) {
+      this.com1StbyRef = null;
+      throw new Error(`X-Plane rejected COM1 standby update (HTTP ${response.status}).`);
+    }
+    return {
+      ok: true,
+      simulator: 'xplane',
+      frequency: parsed.formatted,
+      hz: parsed.hz,
+      khz: parsed.khz,
+      dataref: ref.name,
+    };
   }
 }

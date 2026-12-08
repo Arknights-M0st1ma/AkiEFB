@@ -1000,3 +1000,87 @@ dialog .secondary{margin-top:12px;width:100%;padding:12px;border-radius:4px;back
 .app-loader-lights i:nth-child(5){animation-delay:.4s}.app-loader-lights i:nth-child(6){animation-delay:.5s}.app-loader-lights i:nth-child(7){animation-delay:.6s}
 @keyframes approach-light{0%,12%{background:var(--brand-accent,var(--green))}26%,100%{background:var(--line)}}
 @media(prefers-reduced-motion:reduce){.app-loader{transition:none}.app-loader-lights i{animation:none;background:var(--muted)}}
+
+/* Centered non-blocking situational-awareness overlays (Runway Incursion Banner & VATSIM CTR 5-min Popup). */
+.efb-alert-stage{position:fixed;inset:0;z-index:950;display:grid;place-items:center;align-content:center;gap:14px;padding:16px;pointer-events:none}
+.runway-alert-banner{
+  position:relative;overflow:hidden;pointer-events:auto;cursor:pointer;
+  display:inline-flex;align-items:center;gap:14px;
+  min-width:min(420px,92vw);max-width:92vw;padding:18px 28px 22px;
+  border-radius:12px;border:2.5px solid #f59e0b;
+  background:linear-gradient(180deg,#2a1804f5 0%,#1c1003f5 100%);
+  color:#fef3c7;
+  box-shadow:0 0 0 4px rgba(245,158,11,.28),0 18px 46px rgba(0,0,0,.68);
+  animation:rwy-alert-pulse 1.1s ease-in-out infinite;
+}
+.runway-alert-banner[hidden]{display:none}
+.runway-alert-banner:hover{background:linear-gradient(180deg,#382006fa 0%,#261504fa 100%)}
+.runway-alert-icon{
+  flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:9px;
+  background:#f59e0b;color:#1a0f00;font:800 24px/1 'EFB Sans',Arial,sans-serif;
+}
+.runway-alert-title{
+  font:800 clamp(20px,3.2vw,28px)/1.15 'EFB Mono','EFB Sans',monospace;
+  letter-spacing:.05em;text-transform:uppercase;color:#fde68a;
+  text-shadow:0 1px 2px rgba(0,0,0,.45);
+}
+.runway-alert-progress{position:absolute;inset:auto 0 0;height:4px;background:rgba(245,158,11,.22)}
+.runway-alert-progress i{display:block;height:100%;background:#f59e0b;transform-origin:left center}
+@keyframes rwy-alert-pulse{
+  0%,100%{box-shadow:0 0 0 4px rgba(245,158,11,.28),0 18px 46px rgba(0,0,0,.68)}
+  50%{box-shadow:0 0 0 8px rgba(239,68,68,.38),0 18px 46px rgba(0,0,0,.68);border-color:#ef4444}
+}
+
+.ctr-entry-popup{
+  position:relative;overflow:hidden;pointer-events:auto;
+  width:min(450px,92vw);border-radius:14px;
+  border:1px solid var(--line);
+  background:var(--panel);color:var(--text);
+  box-shadow:0 20px 50px rgba(0,0,0,.55);
+}
+.ctr-entry-popup[hidden]{display:none}
+.ctr-entry-accent{height:4px;background:linear-gradient(90deg,#0ea5e9,#38bdf8,#0284c7)}
+.ctr-entry-body{padding:15px 18px 16px;display:grid;gap:10px}
+.ctr-entry-head{display:flex;align-items:center;gap:10px}
+.ctr-entry-badge{
+  flex:none;padding:3px 7px;border-radius:5px;
+  background:rgba(14,165,233,.18);border:1px solid rgba(56,189,248,.48);color:#38bdf8;
+  font:700 11px/1 'EFB Mono',monospace;letter-spacing:.05em;
+}
+.ctr-entry-head h2{
+  margin:0;flex:1;min-width:0;
+  font:700 17px/1.25 'EFB Sans',Arial,sans-serif;color:var(--text);
+  overflow-wrap:anywhere;
+}
+.ctr-entry-close{
+  flex:none;width:30px;height:30px;border-radius:6px;font-size:20px;line-height:1;
+  color:var(--muted);cursor:pointer;
+}
+.ctr-entry-close:hover{color:var(--text);background:rgba(127,127,127,.16)}
+.ctr-entry-meta{margin:0;font:600 12.5px/1.3 'EFB Mono',monospace;color:var(--muted)}
+.ctr-entry-atis{
+  margin:0;padding:8px 10px;border-radius:8px;
+  background:color-mix(in srgb,var(--bg) 65%,var(--panel));
+  border:1px solid var(--line);
+  font:12px/1.45 'EFB Mono',monospace;color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.ctr-entry-atis[hidden]{display:none}
+.ctr-entry-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:2px}
+.ctr-entry-tune-btn{
+  min-height:38px;padding:0 16px;border-radius:8px;border:1px solid #0284c7;
+  background:#0284c7;color:#ffffff;
+  font:700 13.5px/1 'EFB Sans',Arial,sans-serif;cursor:pointer;
+  transition:background-color 120ms ease,border-color 120ms ease;
+}
+.ctr-entry-tune-btn:hover:not(:disabled){background:#0369a1;border-color:#0369a1}
+.ctr-entry-tune-btn:disabled{opacity:.65;cursor:wait}
+.ctr-entry-tune-btn[data-state="tuned"],
+.ctr-entry-tune-btn[data-state="tuned"]:hover:not(:disabled){background:#15803d;border-color:#15803d;color:#ffffff}
+.ctr-entry-tune-btn[data-state="error"],
+.ctr-entry-tune-btn[data-state="error"]:hover:not(:disabled){background:#b91c1c;border-color:#b91c1c;color:#ffffff}
+.ctr-entry-status{width:100%;font:500 12px/1.3 'EFB Sans',Arial,sans-serif;color:#ef4444}
+.ctr-entry-status[hidden]{display:none}
+.ctr-entry-progress{height:4px;background:color-mix(in srgb,var(--line) 70%,transparent)}
+.ctr-entry-progress i{display:block;height:100%;background:#38bdf8;transform-origin:left center}
+@media(prefers-reduced-motion:reduce){.runway-alert-banner{animation:none}}

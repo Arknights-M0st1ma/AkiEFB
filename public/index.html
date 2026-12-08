@@ -365,6 +365,7 @@
   <div id="chart-map" class="chart-map">
     <div class="map-scene">
       <svg id="chart-base" aria-hidden="true"></svg>
+      <canvas id="chart-radar" aria-hidden="true"></canvas>
       <canvas id="chart-canvas" role="img" aria-label="Enroute map with the active flight plan"></canvas>
     </div>
   </div>
@@ -383,7 +384,7 @@
       <button id="chart-layers-toggle" class="chart-layers-btn" type="button" aria-controls="chart-layers" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></svg>
         <span>Layers</span>
-        <span id="chart-layers-count" class="chart-layers-count">6</span>
+        <span id="chart-layers-count" class="chart-layers-count">7</span>
       </button>
       <div id="chart-layers" class="chart-layer-list" role="group" aria-label="Map layers" hidden>
         <div class="chart-preset-grid" role="group" aria-label="Chart style presets">
@@ -413,12 +414,14 @@
             <label><input type="checkbox" value="tma"><i class="chart-key tma"></i><span>TMA</span></label>
             <label><input type="checkbox" value="ctr"><i class="chart-key ctr"></i><span>CTR</span></label>
             <label><input type="checkbox" value="sua"><i class="chart-key sua"></i><span>P / R / D</span></label>
+            <label><input id="chart-vatsim-ctr-toggle" type="checkbox"><i class="chart-key vatsim-ctr"></i><span>VATSIM CTR</span></label>
           </div>
         </div>
         <div class="chart-layer-group">
           <span class="chart-layer-heading">Weather</span>
           <div class="chart-layer-grid">
             <label><input id="chart-sigwx-toggle" type="checkbox" checked><i class="chart-key sigwx"></i><span>SIGWX</span></label>
+            <label><input id="chart-radar-toggle" type="checkbox" checked><i class="chart-key radar"></i><span>Radar</span></label>
           </div>
         </div>
         <div class="chart-layer-group chart-layer-filter-row">
@@ -489,7 +492,7 @@
     </button>
     <button id="chart-traffic-detail-pill" class="chart-traffic-detail-btn" type="button" aria-pressed="false" title="Switch between compact and detailed traffic labels">Compact</button>
   </div>
-  <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span></div>
+  <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span><span id="chart-radar-credit" class="chart-radar-credit" hidden></span></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
 </section>
 <section id="ground-view" class="gm-view" aria-label="Airport map" hidden>
@@ -751,6 +754,16 @@
         <div class="airport"><strong id="ops-destination"></strong><span id="ops-destination-name"></span></div>
       </div>
     </section>
+    <section id="ops-track-section" class="ops-track-section" aria-labelledby="ops-track-title" hidden>
+      <div class="ops-track-head">
+        <h2 id="ops-track-title">Flight track</h2>
+        <span class="ops-track-key"><i class="flown"></i>Flown &nbsp; <i class="planned"></i>Plan</span>
+      </div>
+      <div class="ops-track-frame">
+        <svg id="ops-track-base" class="ops-track-base" aria-hidden="true"></svg>
+        <svg id="ops-track-overlay" class="ops-track-overlay" role="img" aria-label="Flight track preview map"></svg>
+      </div>
+    </section>
     <div class="columns">
       <div class="side">
         <section aria-labelledby="ops-time-title">
@@ -779,16 +792,6 @@
         </section>
       </div>
       <section id="ops-analysis" class="analysis" aria-labelledby="ops-approach-title">
-        <section id="ops-track-section" class="ops-track-section" aria-labelledby="ops-track-title" hidden>
-          <div class="ops-track-head">
-            <h2 id="ops-track-title">Flight track</h2>
-            <span class="ops-track-key"><i class="flown"></i>Flown &nbsp; <i class="planned"></i>Plan</span>
-          </div>
-          <div class="ops-track-frame">
-            <svg id="ops-track-base" class="ops-track-base" aria-hidden="true"></svg>
-            <svg id="ops-track-overlay" class="ops-track-overlay" role="img" aria-label="Flight track preview map"></svg>
-          </div>
-        </section>
         <h2 id="ops-approach-title">Approach</h2>
         <p id="ops-trace-key" class="trace-key"></p>
         <p id="ops-trace-state" class="ops-note"></p>
@@ -925,12 +928,20 @@
               <input id="settings-map-sigwx" type="checkbox" checked>
             </label>
             <label class="settings-switch">
+              <span>Weather radar echoes</span>
+              <input id="settings-map-radar" type="checkbox" checked>
+            </label>
+            <label class="settings-switch">
               <span>Historical flight track</span>
               <input id="settings-map-track" type="checkbox" checked>
             </label>
             <label class="settings-switch">
               <span>Aircraft range rings</span>
               <input id="settings-map-rings" type="checkbox" checked>
+            </label>
+            <label class="settings-switch">
+              <span>VATSIM Enroute CTR sectors</span>
+              <input id="settings-map-vatsim-ctr" type="checkbox">
             </label>
             <label class="settings-switch">
               <span>VATSIM live traffic</span>
@@ -1120,6 +1131,30 @@
   <form id="efficiency-start-form"><div class="reference-fields"><label>Taxi reference · min<input id="taxi-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label><label>ASMA reference · min<input id="asma-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label></div><label>Unimpeded reference source<input id="reference-source" placeholder="Airport / runway / sample source" maxlength="180"></label><button class="primary" id="efficiency-start">Start new record</button></form>
   <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
 </dialog>
+<div class="efb-alert-stage" aria-live="assertive">
+  <button id="runway-alert-banner" class="runway-alert-banner" type="button" role="alert" hidden>
+    <span class="runway-alert-icon" aria-hidden="true">⚠</span>
+    <strong id="runway-alert-title" class="runway-alert-title">APPROACHING RWY —</strong>
+    <span class="runway-alert-progress" aria-hidden="true"><i id="runway-alert-bar"></i></span>
+  </button>
+  <section id="ctr-entry-popup" class="ctr-entry-popup" role="alertdialog" aria-labelledby="ctr-entry-title" hidden>
+    <div class="ctr-entry-accent" aria-hidden="true"></div>
+    <div class="ctr-entry-body">
+      <header class="ctr-entry-head">
+        <span class="ctr-entry-badge">CTR</span>
+        <h2 id="ctr-entry-title"></h2>
+        <button id="ctr-entry-close" type="button" class="icon-button ctr-entry-close" aria-label="Close sector notice">×</button>
+      </header>
+      <p id="ctr-entry-meta" class="ctr-entry-meta"></p>
+      <p id="ctr-entry-atis" class="ctr-entry-atis" hidden></p>
+      <div class="ctr-entry-actions">
+        <button id="ctr-entry-tune" type="button" class="ctr-entry-tune-btn"></button>
+        <small id="ctr-entry-status" class="ctr-entry-status" role="status" hidden></small>
+      </div>
+    </div>
+    <div class="ctr-entry-progress" aria-hidden="true"><i id="ctr-entry-bar"></i></div>
+  </section>
+</div>
 <script type="module" src="/app.js"></script>
 </body></html>
 

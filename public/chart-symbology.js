@@ -31,6 +31,8 @@ export function createDefaultMapState() {
     preset: DEFAULT_MAP_PRESET,
     layers: [...CHART_PRESETS[DEFAULT_MAP_PRESET].layers],
     sigwx: true,
+    radar: true,
+    vatsimCtr: false,
     track: true,
     rings: true,
     runwayFilter: true,
@@ -495,26 +497,27 @@ export function drawMoraCell(ctx, x, y, hundredsFt, normalColor, highColor, halo
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  const majorFont = `700 14px ${fontFamily}`;
-  const minorFont = `700 9.5px ${fontFamily}`;
+  // Sized for comfortable at-a-glance cockpit readability (20 px major / 13 px superscript).
+  const majorFont = `700 20px ${fontFamily}`;
+  const minorFont = `700 13px ${fontFamily}`;
   ctx.font = majorFont;
   const majorW = ctx.measureText(parts.major).width;
   ctx.font = minorFont;
   const minorW = ctx.measureText(parts.minor).width;
-  const startX = x - (majorW + minorW + 1) / 2;
+  const startX = x - (majorW + minorW + 1.2) / 2;
 
   ctx.textAlign = 'left';
-  ctx.globalAlpha = parts.high ? 0.62 : 0.48;
+  ctx.globalAlpha = parts.high ? 0.74 : 0.60;
   ctx.strokeStyle = halo;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 3.2;
   ctx.font = majorFont;
   ctx.strokeText(parts.major, startX, y);
   ctx.fillStyle = color;
   ctx.fillText(parts.major, startX, y);
 
   ctx.font = minorFont;
-  ctx.strokeText(parts.minor, startX + majorW + 0.8, y - 3.5);
-  ctx.fillText(parts.minor, startX + majorW + 0.8, y - 3.5);
+  ctx.strokeText(parts.minor, startX + majorW + 1.2, y - 5.2);
+  ctx.fillText(parts.minor, startX + majorW + 1.2, y - 5.2);
   ctx.restore();
 }
 

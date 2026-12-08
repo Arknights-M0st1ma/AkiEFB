@@ -46,6 +46,8 @@ test('createDefaultMapState matches the clean initial MAP layer and SIGWX defaul
   const state = createDefaultMapState();
   assert.equal(state.preset, DEFAULT_MAP_PRESET);
   assert.equal(state.sigwx, true);
+  assert.equal(state.radar, true, 'Radar echo layer defaults to ON');
+  assert.equal(state.vatsimCtr, false, 'VATSIM CTR map overlay defaults to OFF');
   const on = new Set(state.layers);
   for (const expectedOn of ['airports', 'vor', 'mora', 'fir', 'acc']) {
     assert.equal(on.has(expectedOn), true, `expected ${expectedOn} ON by default`);
@@ -196,6 +198,7 @@ test('Phase 2 geometry hit-testing and canvas drawers execute cleanly', () => {
   assert.equal(pointInPolygon(150, 50, square), false);
 
   const ops = [];
+  const fonts = [];
   const ctx = {
     save: () => ops.push('save'),
     restore: () => ops.push('restore'),
@@ -211,9 +214,13 @@ test('Phase 2 geometry hit-testing and canvas drawers execute cleanly', () => {
     strokeText: () => ops.push('strokeText'),
     fillText: () => ops.push('fillText'),
     measureText: text => ({ width: text.length * 7 }),
+    set font(v) { fonts.push(v); },
+    get font() { return fonts.at(-1) ?? ''; },
   };
 
   drawMoraCell(ctx, 100, 100, 147, '#4b687c', '#a84928', '#d7e6ee', 'sans-serif');
+  assert.ok(fonts.some(f => f.includes('20px')), 'Grid MORA major digits use readable 20px font');
+  assert.ok(fonts.some(f => f.includes('13px')), 'Grid MORA superscript digit uses readable 13px font');
   drawAirwayArrow(ctx, 0, 0, 100, 0, 'F', '#3d5d85');
   drawAirwayArrow(ctx, 0, 0, 100, 0, 'B', '#3d5d85');
   drawHoldingPattern(ctx, 200, 200, { course: 314, magVar: -7, turn: 'R', legPx: 24 }, '#1c697a', '#d7e6ee');

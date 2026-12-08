@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { SimulatorService } from './simulator.mjs';
 import { distanceNm } from './efficiency.mjs';
+import { parseComFrequency } from './radio-tune.mjs';
 
 const worker = fileURLToPath(new URL('../runtime/msfs/AkiEFBMSFS.exe', import.meta.url));
 const required = ['simTimeSec','zuluTimeSec','latitude','longitude','trueHeadingDeg',
@@ -14,6 +15,7 @@ export class MsfsService extends SimulatorService {
     spawnWorker = () => spawn(worker, [], {windowsHide:true, stdio:['pipe','pipe','pipe']})} = {}) {
     super('msfs2024',navlogRecords);
     this.spawnWorker=spawnWorker;this.retryMs=retryMs;this.transport='SimConnect';
+    this.pendingRadioAcks=[];
   }
   connect() {
     this.disconnect();
@@ -23,10 +25,18 @@ export class MsfsService extends SimulatorService {
   disconnect() {
     ++this.generation;
     clearTimeout(this.retry);
+    this.rejectPendingRadioAcks('MSFS 2024 disconnected.');
     this.child?.kill();
     this.child=null;
     this.interrupt('Connection interrupted. The record is incomplete. Start a new record.');
     this.latest=null;this.error=null;this.connection='idle';this.publish();
+  }
+  rejectPendingRadioAcks(message) {
+    while (this.pendingRadioAcks.length) {
+      const pending = this.pendingRadioAcks.shift();
+      clearTimeout(pending.timer);
+      pending.reject(new Error(message));
+    }
   }
   waiting(reason=null) {
     const changed=this.connection!==(reason?'error':'connecting') || this.error!==reason;
@@ -53,6 +63,16 @@ export class MsfsService extends SimulatorService {
       try {
         const data=JSON.parse(line);
         watchdog.refresh();
+        if(data.ack==='com1_stby'){
+          const idx=this.pendingRadioAcks.findIndex(p=>p.hz===data.hz);
+          const pending=idx>=0?this.pendingRadioAcks.splice(idx,1)[0]:this.pendingRadioAcks.shift();
+          if(pending){
+            clearTimeout(pending.timer);
+            if(data.ok===false) pending.reject(new Error('MSFS 2024 rejected COM1 standby frequency.'));
+            else pending.resolve(data);
+          }
+          return;
+        }
         if(data.status==='waiting'){this.waiting();return;}
         this.sample(data);
       } catch(error) {
@@ -65,6 +85,7 @@ export class MsfsService extends SimulatorService {
       lines.close();
       if(!active())return;
       this.child=null;
+      this.rejectPendingRadioAcks('MSFS 2024 SimConnect worker exited.');
       this.waiting(failure ?? (code===2?null:diagnostic.trim() || `The SimConnect collector exited (${code})`));
       if(generation===this.generation)this.retry=setTimeout(()=>this.open(generation),this.retryMs);
     });
@@ -84,5 +105,35 @@ export class MsfsService extends SimulatorService {
         this.interrupt('MSFS 2024 time or position jumped. Start a new record.');
     }
     this.accept({...s,receivedAtMs:Date.now()});
+  }
+  async tuneCom1Standby(frequency) {
+    const parsed = parseComFrequency(frequency);
+    if (this.connection !== 'connected' || !this.child?.stdin?.writable) {
+      throw new Error('Connect to MSFS 2024 first.');
+    }
+    const ackPromise = new Promise((resolve, reject) => {
+      const entry = {
+        hz: parsed.hz,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const i = this.pendingRadioAcks.indexOf(entry);
+          if (i >= 0) this.pendingRadioAcks.splice(i, 1);
+          resolve({ ack: 'com1_stby', hz: parsed.hz, ok: true, assumed: true });
+        }, 2500),
+      };
+      this.pendingRadioAcks.push(entry);
+    });
+    await new Promise((resolve, reject) => {
+      this.child.stdin.write(`TUNE_COM1_STBY ${parsed.hz}\n`, 'utf8', err => (err ? reject(err) : resolve()));
+    });
+    await ackPromise;
+    return {
+      ok: true,
+      simulator: 'msfs2024',
+      frequency: parsed.formatted,
+      hz: parsed.hz,
+      khz: parsed.khz,
+    };
   }
 }

@@ -739,3 +739,50 @@ test('Finnair randomly selects two distinct tracks from its 4-track music pool f
   assert.equal(arrival2, finnairMusic[0]);
 });
 
+test('Cathay Pacific (Regional) reassigns former cruise clip to arrival_briefing at start of descent with VVI fallbacks', () => {
+  const cpaIds = cabinRules['cathay-pacific-regional'].map(([id]) => id);
+  assert.equal(cpaIds.includes('cruise_cabin'), false, 'cruise_cabin must be removed from cathay-pacific-regional');
+  assert.equal(cpaIds.includes('arrival_briefing'), true, 'arrival_briefing plays at start of descent');
+
+  // 1. Direct verticalSpeedFpm descent triggers arrival_briefing after 60s sustained descent > 1000 fpm.
+  const direct = new CabinRules(cabinRules['cathay-pacific-regional']);
+  const directFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = direct.update(sample(t, {
+      onGround: false,
+      elevationM: (35000 - t * 30) * 0.3048,
+      aglM: (34000 - t * 30) * 0.3048,
+      verticalSpeedFpm: -1800,
+    }));
+    directFired.push(...cues);
+  }
+  assert.deepEqual(directFired, ['arrival_briefing']);
+
+  // 2. Missing verticalSpeedFpm falls back to verticalVelocityMps (m/s -> fpm) so descent still triggers.
+  const mpsFallback = new CabinRules(cabinRules['cathay-pacific-regional']);
+  const mpsFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = mpsFallback.update(sample(t, {
+      onGround: false,
+      elevationM: (33000 - t * 25) * 0.3048,
+      aglM: (32000 - t * 25) * 0.3048,
+      verticalVelocityMps: -8.5, // ~ -1673 fpm
+    }));
+    mpsFired.push(...cues);
+  }
+  assert.deepEqual(mpsFired, ['arrival_briefing']);
+
+  // 3. Missing both VVI fields falls back to elevationM altitude-rate so level cruise & descent still trigger.
+  const cruiseFallback = new CabinRules(cabinRules['china-eastern']);
+  const cruiseFired = [];
+  for (let t = 0; t <= 65; t++) {
+    const cues = cruiseFallback.update(sample(t, {
+      onGround: false,
+      elevationM: 35000 * 0.3048,
+      aglM: 34000 * 0.3048,
+    }));
+    cruiseFired.push(...cues);
+  }
+  assert.ok(cruiseFired.includes('cruise_cabin'), 'level cruise triggers using altitude-rate fallback when VVI is absent');
+});
+

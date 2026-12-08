@@ -1,5 +1,16 @@
 // Route-scoped ICAO High/Mid-Level Significant Weather (SIGWX) model derived from
-// the active SimBrief OFP (OFP SIGMET polygons + navlog jet cores, CAT shear & tropopause).
+// the active SimBrief OFP.
+//
+// Separation of responsibility between MAP and WX views:
+// - MAP (`public/chart-ui.js` & `public/chart-map.js`) is strictly an aeronautical
+//   navigation chart. Under its SIGWX overlay it renders ONLY non-SIGMET upper-air
+//   forecast features from the OFP navlog (Jet Stream cores/barbs, Tropopause height
+//   boxes, and wind-shear CAT corridors). Active SIGMET hazard polygons are
+//   intentionally excluded from MAP so convective/turbulence/icing advisories never
+//   obscure airways, waypoints, airspace boundaries, or procedures.
+// - WX (`public/wx-ui.js` & `public/wx-map.js`) is the EXCLUSIVE view for displaying
+//   SIGMET hazard polygons (live NOAA AWC ISIGMET GeoJSON from `/api/wx-sigmets`,
+//   with optional OFP SIGMET fallback via `ofpSigmetsToWxFeatures(plan)`).
 
 const finite = Number.isFinite;
 const DEG_TO_RAD = Math.PI / 180;
@@ -380,10 +391,51 @@ function buildTropopauseCallouts(fixes) {
 }
 
 /**
- * Build route-scoped ICAO SIGWX vector layers from the active SimBrief OFP.
- * Zero network polling: uses OFP SIGMET polygons + OFP navlog jet/CAT/tropopause fields.
+ * Convert SimBrief OFP SIGMET records into standard GeoJSON Polygon features compatible
+ * with the WX view's SIGMET overlay (`public/wx-map.js` & `public/wx-ui.js`).
+ *
+ * Used exclusively by the WX page (e.g., as an offline/route fallback when live NOAA AWC
+ * `/api/wx-sigmets` data is unavailable). MAP never renders these SIGMET polygons.
  */
-export function buildOfpSigwx(plan, { bufferNm = 220 } = {}) {
+export function ofpSigmetsToWxFeatures(plan) {
+  const features = [];
+  for (const raw of plan?.ofpSigmets ?? []) {
+    const ring = Array.isArray(raw.ring) && raw.ring.length >= 3 ? raw.ring : parseIcaoPolygon(raw.text);
+    if (!ring) continue;
+    const closed = ring.length >= 3 && (ring[0][0] !== ring.at(-1)[0] || ring[0][1] !== ring.at(-1)[1])
+      ? [...ring, ring[0]]
+      : ring;
+    const alt = (raw.topFl != null || raw.baseFl != null)
+      ? { baseFl: raw.baseFl ?? null, topFl: raw.topFl ?? null }
+      : parseIcaoAltBand(raw.text);
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [closed] },
+      properties: {
+        firId: raw.fir || raw.firName || '',
+        hazard: String(raw.hazard ?? '').trim().toUpperCase() || 'SIGMET',
+        validTimeFrom: raw.validFrom ?? null,
+        validTimeTo: raw.validTo ?? null,
+        base: alt.baseFl != null ? alt.baseFl * 100 : null,
+        top: alt.topFl != null ? alt.topFl * 100 : null,
+        rawSigmet: raw.text || '',
+        source: 'SimBrief OFP',
+      },
+    });
+  }
+  return features;
+}
+
+/**
+ * Build route-scoped ICAO SIGWX vector layers from the active SimBrief OFP.
+ * Zero network polling: uses OFP navlog jet/CAT/tropopause fields.
+ *
+ * By default `includeSigmets` is `false` because SIGMET hazard polygons are excluded from
+ * the aeronautical MAP view and rendered exclusively as an overlay in the WX view
+ * (`public/wx-map.js` & `public/wx-ui.js`). Callers that explicitly require OFP SIGMET
+ * classification can opt in with `{ includeSigmets: true }`.
+ */
+export function buildOfpSigwx(plan, { bufferNm = 220, includeSigmets = false } = {}) {
   if (!plan) {
     return { cbAreas: [], catAreas: [], jetStreams: [], tropopause: [], otherHazards: [], source: 'SimBrief OFP' };
   }
@@ -393,53 +445,55 @@ export function buildOfpSigwx(plan, { bufferNm = 220 } = {}) {
   const catAreas = [];
   const otherHazards = [];
 
-  for (const [idx, raw] of (plan.ofpSigmets ?? []).entries()) {
-    const ring = Array.isArray(raw.ring) && raw.ring.length >= 3 ? raw.ring : parseIcaoPolygon(raw.text);
-    if (!ring) continue;
-    if (routePts.length && !polygonNearRoute(ring, routePts, bufferNm)) continue;
+  if (includeSigmets) {
+    for (const [idx, raw] of (plan.ofpSigmets ?? []).entries()) {
+      const ring = Array.isArray(raw.ring) && raw.ring.length >= 3 ? raw.ring : parseIcaoPolygon(raw.text);
+      if (!ring) continue;
+      if (routePts.length && !polygonNearRoute(ring, routePts, bufferNm)) continue;
 
-    const hazard = String(raw.hazard ?? '').trim().toUpperCase();
-    const qualifier = String(raw.qualifier ?? '').trim().toUpperCase();
-    const alt = (raw.topFl != null || raw.baseFl != null)
-      ? { baseFl: raw.baseFl ?? null, topFl: raw.topFl ?? null }
-      : parseIcaoAltBand(raw.text);
-    const movement = raw.movement ?? parseIcaoMovement(raw.text);
-    const baseItem = {
-      id: `ofp-sig:${raw.fir ?? ''}:${raw.id ?? idx}`,
-      fir: raw.firName || raw.fir || '',
-      series: raw.id || '',
-      hazard,
-      qualifier,
-      baseFl: alt.baseFl,
-      topFl: alt.topFl,
-      validFrom: raw.validFrom ?? null,
-      validTo: raw.validTo ?? null,
-      movement,
-      rawText: raw.text || '',
-      ring,
-      source: 'SimBrief OFP SIGMET',
-    };
+      const hazard = String(raw.hazard ?? '').trim().toUpperCase();
+      const qualifier = String(raw.qualifier ?? '').trim().toUpperCase();
+      const alt = (raw.topFl != null || raw.baseFl != null)
+        ? { baseFl: raw.baseFl ?? null, topFl: raw.topFl ?? null }
+        : parseIcaoAltBand(raw.text);
+      const movement = raw.movement ?? parseIcaoMovement(raw.text);
+      const baseItem = {
+        id: `ofp-sig:${raw.fir ?? ''}:${raw.id ?? idx}`,
+        fir: raw.firName || raw.fir || '',
+        series: raw.id || '',
+        hazard,
+        qualifier,
+        baseFl: alt.baseFl,
+        topFl: alt.topFl,
+        validFrom: raw.validFrom ?? null,
+        validTo: raw.validTo ?? null,
+        movement,
+        rawText: raw.text || '',
+        ring,
+        source: 'SimBrief OFP SIGMET',
+      };
 
-    if (/^(TS|CONVECTIVE|TC)/u.test(hazard)) {
-      const coverage = ['ISOL', 'OCNL', 'FRQ', 'EMBD', 'OBSC', 'SQL'].includes(qualifier) ? qualifier : 'OCNL';
-      cbAreas.push({
-        ...baseItem,
-        kind: 'cb',
-        coverage,
-        cloudType: hazard === 'TC' ? 'TC' : 'CB',
-      });
-    } else if (/^(TURB|MTW|CAT)/u.test(hazard)) {
-      const severity = /SEV/u.test(qualifier) || /\bSEV\b/u.test(raw.text ?? '') ? 'severe' : 'moderate';
-      catAreas.push({
-        ...baseItem,
-        kind: 'cat',
-        severity,
-      });
-    } else {
-      otherHazards.push({
-        ...baseItem,
-        kind: /^(ICE|ICING)/u.test(hazard) ? 'icing' : /^VA/u.test(hazard) ? 'volcanic' : 'other',
-      });
+      if (/^(TS|CONVECTIVE|TC)/u.test(hazard)) {
+        const coverage = ['ISOL', 'OCNL', 'FRQ', 'EMBD', 'OBSC', 'SQL'].includes(qualifier) ? qualifier : 'OCNL';
+        cbAreas.push({
+          ...baseItem,
+          kind: 'cb',
+          coverage,
+          cloudType: hazard === 'TC' ? 'TC' : 'CB',
+        });
+      } else if (/^(TURB|MTW|CAT)/u.test(hazard)) {
+        const severity = /SEV/u.test(qualifier) || /\bSEV\b/u.test(raw.text ?? '') ? 'severe' : 'moderate';
+        catAreas.push({
+          ...baseItem,
+          kind: 'cat',
+          severity,
+        });
+      } else {
+        otherHazards.push({
+          ...baseItem,
+          kind: /^(ICE|ICING)/u.test(hazard) ? 'icing' : /^VA/u.test(hazard) ? 'volcanic' : 'other',
+        });
+      }
     }
   }
 

@@ -753,6 +753,26 @@
 }
 [data-airline-theme] .notam-card-heading h2 { color: var(--brand-text); }
 [data-airline-theme] .notam-raw summary { color: var(--brand-accent); }
+[data-airline-theme] .ctr-entry-popup {
+  background: var(--brand-surface);
+  color: var(--brand-text);
+  border-color: var(--brand-border);
+}
+[data-airline-theme] .ctr-entry-head h2 { color: var(--brand-text); }
+[data-airline-theme] .ctr-entry-meta,
+[data-airline-theme] .ctr-entry-close { color: var(--brand-muted); }
+[data-airline-theme] .ctr-entry-atis {
+  background: var(--brand-raised);
+  border-color: var(--brand-border);
+  color: var(--brand-muted);
+}
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-badge {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0369a1;
+}
+[data-airline-theme][data-theme-tone="day"] .ctr-entry-status { color: var(--brand-danger, #b91c1c); }
+[data-airline-theme][data-theme-tone="night"] .ctr-entry-status { color: var(--brand-danger, #fca5a5); }
 
 @media (max-width: 650px) {
   [data-airline-theme] .topbar { height: auto; min-height: 65px; }

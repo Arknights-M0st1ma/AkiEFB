@@ -76,7 +76,14 @@
     padding: 36px 20px; text-align: center; border: 1px dashed var(--brand-border);
     border-radius: 10px; color: var(--brand-muted);
   }
-  .ops-track-section { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--brand-border); }
+  /* Standalone single-column route overview above .columns so the track map never crowds
+     or overlaps the two-column Approach / touchdown profile traces. */
+  .ops-track-section {
+    max-width: 760px;
+    margin: 16px auto 0;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--brand-border);
+  }
   .ops-track-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .ops-track-head h2 { margin-bottom: 0; }
   .ops-track-key { font-size: 12px; color: var(--brand-muted); white-space: nowrap; }

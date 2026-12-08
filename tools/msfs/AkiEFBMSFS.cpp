@@ -3,12 +3,15 @@
 #include <windows.h>
 #include <SimConnect.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace {
-enum : DWORD { Aircraft = 1, Sample, SimRunning, PauseState, PositionChanged, Probe };
+enum : DWORD { Aircraft = 1, Sample, SimRunning, PauseState, PositionChanged, Probe, TuneCom1StbyHz, TuneCom1StbyBcd };
 enum Field {
     SimTime, ZuluTime, Latitude, Longitude, Heading, GroundSpeed, TrueAirspeed,
     ParkingBrake, Fuel, Mass, Elevation, Agl, IndicatedAirspeed, VerticalSpeed,
@@ -165,22 +168,60 @@ struct State {
     }
 };
 
-DWORD WINAPI watchOwner(LPVOID stopped) {
-    // Node keeps its end of stdin open for the lifetime of the service.
-    char unused;
-    DWORD read;
-    ReadFile(GetStdHandle(STD_INPUT_HANDLE), &unused, 1, &read, nullptr);
-    SetEvent(static_cast<HANDLE>(stopped));
+struct CommandChannel {
+    HANDLE stopped = nullptr;
+    HANDLE commandReady = nullptr;
+    std::atomic<DWORD> pendingCom1StbyHz{0};
+};
+
+DWORD encodeBcd16FromHz(DWORD hz) {
+    // Legacy COM_STBY_RADIO_SET takes 4 BCD digits after the leading "1" (10 kHz resolution).
+    const DWORD tenKhz = (hz / 10000) % 10000;
+    const DWORD d3 = (tenKhz / 1000) % 10;
+    const DWORD d2 = (tenKhz / 100) % 10;
+    const DWORD d1 = (tenKhz / 10) % 10;
+    const DWORD d0 = tenKhz % 10;
+    return (d3 << 12) | (d2 << 8) | (d1 << 4) | d0;
+}
+
+DWORD WINAPI watchOwner(LPVOID param) {
+    // Node keeps its end of stdin open for the lifetime of the service and sends line-delimited commands.
+    auto* channel = static_cast<CommandChannel*>(param);
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    char buffer[256];
+    std::string line;
+    DWORD read = 0;
+    while (ReadFile(input, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
+        for (DWORD i = 0; i < read; ++i) {
+            const char ch = buffer[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                if (line.rfind("TUNE_COM1_STBY ", 0) == 0) {
+                    const unsigned long parsed = std::strtoul(line.c_str() + 15, nullptr, 10);
+                    if (parsed >= 118000000UL && parsed <= 136990000UL) {
+                        channel->pendingCom1StbyHz.store(static_cast<DWORD>(parsed), std::memory_order_release);
+                        SetEvent(channel->commandReady);
+                    }
+                }
+                line.clear();
+            } else if (line.size() < 128) {
+                line.push_back(ch);
+            }
+        }
+    }
+    SetEvent(channel->stopped);
     return 0;
 }
 
-int collect(HANDLE sim, HANDLE* signals) {
+int collect(HANDLE sim, HANDLE* signals, CommandChannel& channel) {
     for (const auto& field : fields) {
         if (FAILED(SimConnect_AddToDataDefinition(sim, Aircraft, field.name, field.unit))) {
             std::fprintf(stderr, "SimConnect rejected %s\n", field.name);
             return 1;
         }
     }
+    const bool hasHzEvent = SUCCEEDED(SimConnect_MapClientEventToSimEvent(sim, TuneCom1StbyHz, "COM_STBY_RADIO_SET_HZ"));
+    const bool hasBcdEvent = SUCCEEDED(SimConnect_MapClientEventToSimEvent(sim, TuneCom1StbyBcd, "COM_STBY_RADIO_SET"));
     if (FAILED(SimConnect_SubscribeToSystemEvent(sim, SimRunning, "Sim")) ||
         FAILED(SimConnect_SubscribeToSystemEvent(sim, PauseState, "Pause_EX1")) ||
         FAILED(SimConnect_SubscribeToSystemEvent(sim, PositionChanged, "PositionChanged")) ||
@@ -190,13 +231,37 @@ int collect(HANDLE sim, HANDLE* signals) {
         return 1;
     }
 
+    auto flushPendingRadio = [&]() {
+        const DWORD hz = channel.pendingCom1StbyHz.exchange(0, std::memory_order_acq_rel);
+        if (!hz) return;
+        HRESULT hr = E_FAIL;
+        if (hasHzEvent) {
+            hr = SimConnect_TransmitClientEvent(
+                sim, SIMCONNECT_OBJECT_ID_USER, TuneCom1StbyHz, hz,
+                SIMCONNECT_GROUP_PRIORITY_HIGHEST, SIMCONNECT_EVENT_FLAG_GROUPID_IS_PRIORITY);
+        }
+        if (FAILED(hr) && hasBcdEvent) {
+            hr = SimConnect_TransmitClientEvent(
+                sim, SIMCONNECT_OBJECT_ID_USER, TuneCom1StbyBcd, encodeBcd16FromHz(hz),
+                SIMCONNECT_GROUP_PRIORITY_HIGHEST, SIMCONNECT_EVENT_FLAG_GROUPID_IS_PRIORITY);
+        }
+        std::printf("{\"ack\":\"com1_stby\",\"hz\":%lu,\"ok\":%s}\n",
+            static_cast<unsigned long>(hz), SUCCEEDED(hr) ? "true" : "false");
+        std::fflush(stdout);
+    };
+
     State state;
     state.gap();
     ULONGLONG probeSentAt = 0;
     while (true) {
-        const DWORD signaled = WaitForMultipleObjects(2, signals, FALSE, 1000);
+        const DWORD signaled = WaitForMultipleObjects(3, signals, FALSE, 1000);
         if (signaled == WAIT_OBJECT_0) return 0;
         if (signaled == WAIT_FAILED) return 1;
+        if (signaled == WAIT_OBJECT_0 + 2) {
+            flushPendingRadio();
+            continue;
+        }
+        flushPendingRadio();
         if (signaled == WAIT_OBJECT_0 + 1) {
             SIMCONNECT_RECV* message = nullptr;
             DWORD size = 0;
@@ -270,14 +335,21 @@ int collect(HANDLE sim, HANDLE* signals) {
 } // namespace
 
 int main() {
-    HANDLE signals[] = {CreateEventW(nullptr, TRUE, FALSE, nullptr), CreateEventW(nullptr, FALSE, FALSE, nullptr)};
-    if (!signals[0] || !signals[1]) return 1;
-    HANDLE owner = CreateThread(nullptr, 0, watchOwner, signals[0], 0, nullptr);
+    HANDLE signals[] = {
+        CreateEventW(nullptr, TRUE, FALSE, nullptr),
+        CreateEventW(nullptr, FALSE, FALSE, nullptr),
+        CreateEventW(nullptr, FALSE, FALSE, nullptr),
+    };
+    if (!signals[0] || !signals[1] || !signals[2]) return 1;
+    CommandChannel channel;
+    channel.stopped = signals[0];
+    channel.commandReady = signals[2];
+    HANDLE owner = CreateThread(nullptr, 0, watchOwner, &channel, 0, nullptr);
     if (!owner) return 1;
     CloseHandle(owner);
     HANDLE sim = nullptr;
     if (FAILED(SimConnect_Open(&sim, "AkiEFB", nullptr, 0, signals[1], SIMCONNECT_OPEN_CONFIGINDEX_LOCAL))) return 2;
-    const int result = collect(sim, signals);
+    const int result = collect(sim, signals, channel);
     SimConnect_Close(sim);
     return result;
 }

@@ -103,10 +103,19 @@ export function createWxMap({ box, base, overlay, cloud, rain, onView, onAirport
     if (!rain.hidden) shade(rain, grid, frame, 'rain', rainColor, geoAt, width, height);
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const nodes = [];
+    // SIGMET overlay (exclusive to the WX view):
+    // Active SIGMET hazard polygons are rendered ONLY here on the WX map and are
+    // intentionally excluded from the aeronautical MAP view (`public/chart-map.js`)
+    // so advisory polygons never clutter enroute airways, fixes, or procedures.
+    // Each GeoJSON Polygon/MultiPolygon is filtered to the selected forecast/current
+    // validity window (`validTimeFrom` <= `time` < `validTimeTo` when timestamps are
+    // present) and bound to `onSigmet(p)` so crew can inspect the raw ICAO advisory.
     if (layers.sigmet) for (const feature of features) {
       const { geometry, properties: p } = feature;
       const from = Date.parse(p?.validTimeFrom) / 1000, to = Date.parse(p?.validTimeTo) / 1000;
-      if (!finite(from) || !finite(to) || time < from || time >= to) continue;
+      const hasWindow = finite(from) && finite(to);
+      if (hasWindow && (time < from || time >= to)) continue;
+      if (!hasWindow && p?.source !== 'SimBrief OFP') continue;
       const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : [];
       if (!polygons.length) continue;
       const d = polygons.flat().filter(Array.isArray).map(coords => ring(coords) + ' Z').join(' ');
