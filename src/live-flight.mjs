@@ -2,6 +2,29 @@ import { distanceNm, flightKey } from './efficiency.mjs';
 import { OutDetector, enginesShutDown } from './flight-events.mjs';
 const finite=Number.isFinite;
 
+export const OOOI_LEGS = Object.freeze(['out', 'off', 'on', 'in']);
+
+export function oooiProvenance(event) {
+  if (!event || !finite(event.unix)) return null;
+  return event.source === 'manual' ? 'manual' : 'auto';
+}
+
+/**
+ * Parse a pilot-entered UTC timestamp ("HH:MM", "HHMM", "HH:MMZ", "HHMMZ") into a Unix timestamp
+ * in seconds, anchored to the nearest UTC day around `anchorUnix` (unwrapping midnight cleanly).
+ */
+export function parseOooiTimeInput(text, anchorUnix) {
+  const raw = String(text ?? '').trim().toUpperCase().replace(/Z$/u, '');
+  const match = raw.match(/^([01]\d|2[0-3]):?([0-5]\d)$/u);
+  if (!match) throw new Error('Enter UTC time as HH:MM (00:00–23:59)');
+  const secondsOfDay = Number(match[1]) * 3600 + Number(match[2]) * 60;
+  const anchor = finite(anchorUnix) ? anchorUnix : Math.floor(Date.now() / 1000);
+  const day = Math.floor(anchor / 86400) * 86400;
+  let unix = day + secondsOfDay;
+  unix += Math.round((anchor - unix) / 86400) * 86400;
+  return unix;
+}
+
 // Use the OFP date with UTC seconds from the simulator, then unwrap midnight.
 export class FlightClock {
   constructor(anchorUnix) {this.anchor=anchorUnix;this.previous=null;}
@@ -30,6 +53,7 @@ export class LiveFlight {
     this.timeSource=timeSource;
     this.clockLabel=simulator==='msfs2024'?'MSFS UTC + OFP date':'XP UTC + OFP date';
     this.events={out:null,off:null,on:null,in:null};
+    this.autoEvents={out:null,off:null,on:null,in:null};
     this.previous=null;this.latest=null;this.outDetector=new OutDetector();this.onCandidate=null;this.armed=false;this.warning=null;
   }
   gap() {
@@ -39,13 +63,55 @@ export class LiveFlight {
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
     this.timeSource=source;
-    for(const event of [...Object.values(this.events),this.onCandidate?.event]) {
-      if(event)event.unix=source==='real'?event.realUnix:event.simulatorUnix;
+    for(const event of [...Object.values(this.events),...Object.values(this.autoEvents),this.onCandidate?.event]) {
+      if(event && event.source!=='manual')event.unix=source==='real'?event.realUnix:event.simulatorUnix;
     }
     this.unix=source==='real'?this.realUnix:this.simulatorUnix;
   }
   event(s,source='sensed') {return {unix:this.unix,simulatorUnix:this.simulatorUnix,realUnix:this.realUnix,simTimeSec:s.simTimeSec,fuelKg:s.fuelKg,massKg:s.totalMassKg,source};}
+  plannedAnchorFor(leg) {
+    const t = this.plan?.planned?.times;
+    const byLeg = {
+      out: t?.estimatedOffBlockUnix ?? t?.offBlockUnix,
+      off: t?.estimatedTakeoffUnix ?? t?.takeoffUnix ?? t?.offBlockUnix,
+      on: t?.estimatedLandingUnix ?? t?.landingUnix ?? t?.onBlockUnix ?? t?.offBlockUnix,
+      in: t?.estimatedOnBlockUnix ?? t?.onBlockUnix ?? t?.offBlockUnix,
+    };
+    return finite(byLeg[leg]) ? byLeg[leg] : (finite(this.unix) ? this.unix : Math.floor(Date.now() / 1000));
+  }
+  recordAutoEvent(leg, ev) {
+    if (!ev) return;
+    this.autoEvents[leg] = { ...ev };
+    if (this.events[leg]?.source !== 'manual') this.events[leg] = ev;
+  }
   markOut(s) {if(!s.onGround || this.events.off || this.unix==null)throw new Error('Cannot mark OUT now');this.events.out=this.event(s,'manual');}
+  setManualEvent(leg, { unix, time } = {}) {
+    if (!OOOI_LEGS.includes(leg)) throw new Error('Unknown OOOI leg');
+    const resolvedUnix = finite(unix) ? Math.round(unix) : parseOooiTimeInput(time, this.plannedAnchorFor(leg));
+    if (!finite(resolvedUnix) || resolvedUnix <= 0) throw new Error('Invalid OOOI timestamp');
+    const existing = this.events[leg] ?? this.autoEvents[leg];
+    this.events[leg] = {
+      unix: resolvedUnix,
+      simulatorUnix: resolvedUnix,
+      realUnix: resolvedUnix,
+      simTimeSec: finite(existing?.simTimeSec) ? existing.simTimeSec : (finite(this.latest?.simTimeSec) ? this.latest.simTimeSec : null),
+      fuelKg: finite(existing?.fuelKg) ? existing.fuelKg : (finite(this.latest?.fuelKg) ? this.latest.fuelKg : null),
+      massKg: finite(existing?.massKg) ? existing.massKg : (finite(this.latest?.totalMassKg) ? this.latest.totalMassKg : null),
+      source: 'manual',
+    };
+    return this.events[leg];
+  }
+  resetEvent(leg, { toAuto = true } = {}) {
+    if (!OOOI_LEGS.includes(leg)) throw new Error('Unknown OOOI leg');
+    if (toAuto && this.autoEvents[leg]) {
+      const restored = { ...this.autoEvents[leg] };
+      restored.unix = this.timeSource === 'real' ? restored.realUnix : restored.simulatorUnix;
+      this.events[leg] = restored;
+    } else {
+      this.events[leg] = null;
+    }
+    return this.events[leg];
+  }
   serialize() {
     return {
       timeSource: this.timeSource,
@@ -54,6 +120,12 @@ export class LiveFlight {
         off: this.events.off ? { ...this.events.off } : null,
         on: this.events.on ? { ...this.events.on } : null,
         in: this.events.in ? { ...this.events.in } : null,
+      },
+      autoEvents: {
+        out: this.autoEvents.out ? { ...this.autoEvents.out } : null,
+        off: this.autoEvents.off ? { ...this.autoEvents.off } : null,
+        on: this.autoEvents.on ? { ...this.autoEvents.on } : null,
+        in: this.autoEvents.in ? { ...this.autoEvents.in } : null,
       },
       armed: this.armed,
       warning: this.warning,
@@ -82,6 +154,12 @@ export class LiveFlight {
       off: validEvent(saved.events?.off),
       on: validEvent(saved.events?.on),
       in: validEvent(saved.events?.in),
+    };
+    this.autoEvents = {
+      out: validEvent(saved.autoEvents?.out) ?? (this.events.out?.source !== 'manual' ? (this.events.out ? { ...this.events.out } : null) : null),
+      off: validEvent(saved.autoEvents?.off) ?? (this.events.off?.source !== 'manual' ? (this.events.off ? { ...this.events.off } : null) : null),
+      on: validEvent(saved.autoEvents?.on) ?? (this.events.on?.source !== 'manual' ? (this.events.on ? { ...this.events.on } : null) : null),
+      in: validEvent(saved.autoEvents?.in) ?? (this.events.in?.source !== 'manual' ? (this.events.in ? { ...this.events.in } : null) : null),
     };
     this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.events.on);
     this.warning = typeof saved.warning === 'string' ? saved.warning : null;
@@ -116,26 +194,32 @@ export class LiveFlight {
     const originDistance=[f.originLatitude,f.originLongitude].every(finite)?distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude):null;
     if((!prev || prev.paused || prev.replay) && s.onGround && originDistance!=null && originDistance<10 && !this.events.off)this.armed=true;
     if(!this.armed)return;
-    if(!this.events.out && !this.events.off) {
+    if(!this.autoEvents.out && !this.autoEvents.off && !this.events.off) {
       const outEvent=this.outDetector.update(s,sample=>this.event(sample,'inferred'));
-      if(outEvent) this.events.out=outEvent;
+      if(outEvent) this.recordAutoEvent('out', outEvent);
     }
-    if(!this.events.off && prev?.onGround && !prev.paused && !prev.replay && !s.onGround)this.events.off=this.event(s);
-    if(!this.events.off || this.events.in)return;
+    if(!this.autoEvents.off && prev?.onGround && !prev.paused && !prev.replay && !s.onGround) {
+      this.recordAutoEvent('off', this.event(s));
+    }
+    if(!(this.events.off || this.autoEvents.off) || this.autoEvents.in)return;
     if(!s.onGround) {
-      this.events.on=null;this.events.in=null;this.onCandidate=null;
+      this.autoEvents.on=null;this.autoEvents.in=null;this.onCandidate=null;
+      if(this.events.on?.source!=='manual') this.events.on=null;
+      if(this.events.in?.source!=='manual') this.events.in=null;
       return;
     }
-    if(!this.events.on) {
+    if(!this.autoEvents.on) {
       if(!this.onCandidate)this.onCandidate={event:this.event(s),seconds:0};
       else if(prev?.onGround && !prev.paused && !prev.replay)this.onCandidate.seconds+=s.simTimeSec-prev.simTimeSec;
-      if(this.onCandidate.seconds>=3)this.events.on=this.onCandidate.event;
+      if(this.onCandidate.seconds>=3)this.recordAutoEvent('on', this.onCandidate.event);
     }
     const distance=this.distance(s);
     // IN is the first engine shutdown inside the destination: as soon as every engine is
     // below 3% N1 the aircraft is on blocks, so there is nothing left to wait for. Ground
     // speed is not consulted, because a parked aircraft keeps reporting a fraction of a knot.
-    if(this.events.on && distance!=null && distance<5 && enginesShutDown(s)) this.events.in ??= this.event(s,'inferred');
+    if((this.events.on || this.autoEvents.on) && distance!=null && distance<5 && enginesShutDown(s) && !this.autoEvents.in) {
+      this.recordAutoEvent('in', this.event(s,'inferred'));
+    }
   }
   distance(s) {
     const f=this.plan.flight;
@@ -156,7 +240,13 @@ export class LiveFlight {
     const estimateExpired=!this.events.in && finite(etaUnix) && finite(this.unix) && etaUnix<this.unix;
     if(estimateExpired || s?.replay || s && this.unix==null)etaUnix=null;
     const scheduledArrival=t.onBlockUnix;
-    return {flightKey:this.key,clockSource:this.timeSource==='real'?'Computer UTC':this.clockLabel,timeSource:this.timeSource,clockUnix:this.unix ?? null,simulatorUnix:this.simulatorUnix ?? null,realUnix:this.realUnix ?? null,warning:this.warning,events:this.events,
+    const autoAvailable = {
+      out: Boolean(this.autoEvents.out),
+      off: Boolean(this.autoEvents.off),
+      on: Boolean(this.autoEvents.on),
+      in: Boolean(this.autoEvents.in),
+    };
+    return {flightKey:this.key,clockSource:this.timeSource==='real'?'Computer UTC':this.clockLabel,timeSource:this.timeSource,clockUnix:this.unix ?? null,simulatorUnix:this.simulatorUnix ?? null,realUnix:this.realUnix ?? null,warning:this.warning,events:this.events,autoAvailable,
       zfwKg:s && finite(s.totalMassKg) && finite(s.fuelKg)?s.totalMassKg-s.fuelKg:null,
       towKg:this.events.off?.massKg ?? (this.armed && !this.warning && s?.onGround && !this.events.on?s.totalMassKg:null),
       lwKg:this.events.on?.massKg ?? null,

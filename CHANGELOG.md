@@ -2,6 +2,28 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.13.0] - 2026-12-09
+
+### Added
+- **Manual OOOI Time Editing & Provenance Badges (`AUTO` / `MAN`)**:
+  - Added an inline UTC time editor (`HH:MM`, `Now`, save, restore `Auto`, `Clear`) for `OUT`, `OFF`, `ON`, and `IN` on the **OTP** page (`IOC` Flight Status rail), backed by `POST /api/xplane/oooi`.
+  - Tracked per-leg OOOI provenance (`auto` vs. `manual`) across live flight state, OPS conclusion reports, and AppData history archives, preventing auto-detection or airborne resets from overwriting pilot-entered times while preserving cached auto-detected timestamps for one-tap restoration.
+  - Added distinct `AUTO` (cyan) and `MAN` (amber) provenance badges across **OTP**, the **DASH** OTP overview card, and **OPS Conclusion** reports (live & archived) in Original, Airline Day, and Airline Night modes.
+- **Native In-Process Bridge Cabin Audio Engine (`NativeAudioServer`)**:
+  - Replaced external `powershell.exe` child processes (`scripts/play-cabin.ps1`) with an in-process WPF `MediaPlayer` audio server (`tools/bridge/NativeAudio.cs`) running on a dedicated STA `Dispatcher` thread inside `AkiEFBBridge.exe`.
+  - Routed Node Cabin PA playback, live volume, 20% ducking, pause/resume, 1.5 s music fade-out, and completion waiting over an authenticated loopback Bridge HTTP endpoint (`X-AkiEFB-Audio-Key`).
+- **Embraer E-Jets (`E170` / `E175` / `E190` / `E195`) Normal Checklist & Reminder Gate**:
+  - Added the complete **Embraer E-Jets** strictly manual normal checklist (9 phases / 61 items) with ICAO auto-match (`E170`, `E175`, `E75L`, `E75S`, `E190`, `E195`, `E290`, `E295`, `ERJ170`–`ERJ195`) and OOOI prerequisite mapping (`OUT`, `OFF`, `ON`, `IN`).
+  - Added a persistent **`Enable Checklist Reminders`** toggle in **Settings → Simulator** (default **OFF**), suppressed OOOI checklist warnings for unmatched/unsupported aircraft types, and added a theme-aware **`Checklist Reminders Off`** modal notice when opening **CHECKLIST** while reminders are disabled (`Dismiss`, `Open Settings`, `Turn On`).
+- **Frontend Version Mismatch Detection & Update Banner**:
+  - Exposed running `appVersion` and `bootId` via `GET /api/status`, `GET /api/simbrief`, SSE `/api/xplane/events`, and `X-AkiEFB-Version` response headers with `no-cache, must-revalidate` static entry assets.
+  - Added a theme-aware update banner (`AkiEFB updated to vX.Y.Z — Reload now to use the latest version`) for iPad / background tabs & PWAs with a one-tap cache-bypassing **`Reload Now`** button and temporary **`Later`** dismiss.
+
+### Fixed
+- **Persist GitHub Authorization Across Bridge Updates**:
+  - Migrated DPAPI-encrypted GitHub credentials (`github-login.bin`) for Cabin PA voice packs and Manuals from the install-relative `.local/` directory into stable `%LOCALAPPDATA%\AkiEFB\` with automatic one-time migration from legacy `.local\github-login.bin`.
+  - Defaulted `"Remember me on this PC"` to ON, loaded valid persisted sessions automatically on Bridge startup, and added silent background refresh (`--resume`) for expired 8-hour access tokens using valid refresh tokens.
+
 ## [0.12.0] - 2026-12-08
 
 ### Added

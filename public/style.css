@@ -168,7 +168,7 @@ body{
 dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog button.primary:disabled{background:#383838;color:#999}
 /* Live values retain the OFP column and explicit event weight semantics. */
 .actual-weight-empty{display:block;color:#171717!important;text-align:right;padding-right:2px}.aircraft-times b{color:#ddd}.actual-fuel-field b{color:#171717}#aircraft-delay[data-sign=late]{color:#ff6c6c}#aircraft-delay[data-sign=early]{color:#a6d900}.auto-indicator[data-live=true]{background:#496100}
-.otp-table .otp-event{width:19%}
+.otp-table .otp-event{width:28%}
 .otp-table th,.otp-table td{
   text-align:center;
   white-space:nowrap;
@@ -212,6 +212,40 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .otp-table .actual th::before{
   background:var(--green);
   border-color:var(--green);
+}
+.otp-table .actual[data-oooi-source="manual"] th::before{
+  background:#f59e0b;
+  border-color:#f59e0b;
+}
+.oooi-src{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:1px 5px;
+  border-radius:4px;
+  font:700 9.5px/1.25 'EFB Mono',monospace;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  vertical-align:middle;
+  white-space:nowrap;
+  user-select:none;
+}
+.oooi-src[data-source="auto"]{
+  background:rgba(56,189,248,.16);
+  border:1px solid rgba(125,211,252,.42);
+  color:#7dd3fc;
+}
+.oooi-src[data-source="manual"]{
+  background:rgba(245,158,11,.18);
+  border:1px solid rgba(251,191,36,.5);
+  color:#fcd34d;
+}
+.oooi-src-dash{
+  margin-left:3px;
+  padding:0 3px;
+  font-size:max(7.5px,calc(3.1 * var(--u)));
+  line-height:1.25;
+  vertical-align:1px;
 }
 .otp-zones{
   margin-top:calc(2 * var(--u));
@@ -401,6 +435,56 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .otp-brief div:last-child { border: 0; }
 .otp-brief dd { min-width: 0; margin: 0; font-family: 'EFB Mono', monospace; text-align: right; overflow-wrap: anywhere; }
 .otp-brief dd small { display: inline-block; margin-left: 6px; color: #4b5651; font-size: 9px; }
+.otp-brief div.is-editing { align-items: flex-start; }
+.otp-brief .oooi-src[data-source="auto"] { background: #e0f2fe; border-color: #38bdf8; color: #0369a1; }
+.otp-brief .oooi-src[data-source="manual"] { background: #fef3c7; border-color: #d97706; color: #92400e; }
+.otp-oooi-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  border-radius: 5px;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.otp-oooi-trigger:hover { background: rgba(0, 0, 0, .07); }
+.otp-oooi-val { font-variant-numeric: tabular-nums; }
+.otp-oooi-edit-icon { font-size: 11px; opacity: .45; transition: opacity .15s ease; }
+.otp-oooi-trigger:hover .otp-oooi-edit-icon { opacity: .95; }
+.otp-oooi-editor { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; width: 100%; }
+.otp-oooi-input {
+  width: 78px;
+  padding: 4px 6px;
+  border: 1px solid #8a9590;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #141918;
+  font: 600 13px/1.2 'EFB Mono', monospace;
+  text-align: center;
+}
+.otp-oooi-input:focus { outline: 2px solid #0284c7; outline-offset: 1px; border-color: #0284c7; }
+.otp-oooi-actions { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.otp-oooi-act {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #b0b8b4;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #191919;
+  font: 600 11px/1 'EFB Sans', sans-serif;
+  cursor: pointer;
+}
+.otp-oooi-act:hover:not(:disabled) { background: #dde3e0; }
+.otp-oooi-act.is-save { background: #15803d; border-color: #15803d; color: #ffffff; }
+.otp-oooi-act.is-save:hover:not(:disabled) { background: #166534; }
+.otp-oooi-act.is-reset { background: #fef3c7; border-color: #d97706; color: #92400e; }
+.otp-oooi-act.is-reset:hover:not(:disabled) { background: #fde68a; }
+.otp-oooi-error { display: block; margin-left: 0; color: #b91c1c; font: 600 11px/1.2 'EFB Sans', sans-serif; text-align: right; }
 .otp-timeline { position: relative; min-height: 0; }
 .otp-timeline-main { height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .otp-pts { display: flex; align-items: baseline; gap: 10px; color: #d5d5d5; font-size: clamp(13px, 1.12vw, 20px); }
@@ -1098,4 +1182,35 @@ dialog .secondary{margin-top:12px;width:100%;padding:12px;border-radius:4px;back
 .ctr-entry-status[hidden]{display:none}
 .ctr-entry-progress{position:relative;z-index:1;height:4px;background:#bae6fd}
 .ctr-entry-progress i{display:block;height:100%;background:#0284c7;transform-origin:left center}
+
+.version-update-banner{
+  position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:960;
+  pointer-events:auto;
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px;
+  width:min(640px,94vw);
+  padding:12px 16px;
+  border-radius:12px;
+  border:1px solid #38bdf8;
+  background:linear-gradient(180deg,#152534f8 0%,#0f1c28f8 100%);
+  color:#f0f8ff;
+  box-shadow:0 16px 42px rgba(0,0,0,.55);
+  font-family:'EFB Sans',Arial,sans-serif;letter-spacing:0;
+}
+.version-update-banner[hidden]{display:none}
+.version-update-icon{flex:none;width:20px;height:20px;color:#38bdf8}
+.version-update-text{flex:1 1 240px;min-width:0;font:600 13.5px/1.35 'EFB Sans',Arial,sans-serif;color:inherit}
+.version-update-actions{display:inline-flex;align-items:center;gap:8px;margin-left:auto}
+.version-update-reload{
+  min-height:34px;padding:0 14px;border-radius:7px;
+  border:1px solid #22c55e;background:#16a34a;color:#ffffff;
+  font:700 13px/1 'EFB Sans',Arial,sans-serif;cursor:pointer;white-space:nowrap;
+}
+.version-update-reload:hover:not(:disabled){background:#15803d;border-color:#15803d}
+.version-update-reload:disabled{opacity:.65;cursor:wait}
+.version-update-dismiss{
+  min-height:34px;padding:0 11px;border-radius:7px;
+  border:1px solid #475569;background:rgba(255,255,255,.06);color:#cbd5e1;
+  font:600 12.5px/1 'EFB Sans',Arial,sans-serif;cursor:pointer;white-space:nowrap;
+}
+.version-update-dismiss:hover{background:rgba(255,255,255,.14);color:#ffffff}
 @media(prefers-reduced-motion:reduce){.runway-alert-banner{animation:none}}

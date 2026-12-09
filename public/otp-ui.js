@@ -4,7 +4,7 @@ import { effectiveRecord, navlogSignature } from '/navlog-model.js';
 import { markXp, simulatorLabel } from '/data-source.js';
 import { routeProgress } from '/route-progress.js';
 import { zoneOffset } from '/local-time.js';
-import { currentLive } from '/efficiency-ui.js';
+import { currentLive, applyLiveSnapshot } from '/efficiency-ui.js';
 
 // OTP detail page. Visual reference: dark flight-ops console — left map, right
 // communications rail, waypoint timeline underneath.
@@ -35,12 +35,17 @@ let axisDrag = null;
 const IDLE_MS = 15000;
 let channel = 'ioc';
 let showRoute = true;
+let editingLeg = null;
+let editBusy = false;
+let editError = '';
 
 const finite = Number.isFinite;
 const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const visible = () => !$('otp-view').hidden;
 
 const utcText = unix => finite(unix) ? new Date(unix * 1000).toISOString().slice(11, 16).replace(':', '') : '—';
+const utcColonText = unix => finite(unix) ? new Date(unix * 1000).toISOString().slice(11, 16) : '';
+const oooiSourceOf = ev => (ev && finite(ev.unix) ? (ev.source === 'manual' ? 'manual' : 'auto') : null);
 
 function deltaText(seconds) {
   if (!finite(seconds)) return '—';
@@ -239,8 +244,43 @@ function renderPtsState() {
     : points.some(point => point.plannedUnix != null) ? 'OFP · Planned' : 'OFP · Waypoint times unavailable';
 }
 
+function createSourceBadge(source) {
+  const badge = document.createElement('span');
+  badge.className = 'oooi-src';
+  badge.dataset.source = source;
+  badge.textContent = source === 'manual' ? 'MAN' : 'AUTO';
+  badge.title = source === 'manual'
+    ? 'Manually entered by pilot'
+    : 'Auto-detected from simulator telemetry';
+  return badge;
+}
+
+async function submitOooiEdit(payload) {
+  if (editBusy) return;
+  editBusy = true;
+  editError = '';
+  try {
+    const response = await fetch('/api/xplane/oooi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, flightKey: stamp }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Unable to update OOOI time');
+    editingLeg = null;
+    editBusy = false;
+    applyLiveSnapshot(data);
+    renderComm({ force: true });
+  } catch (error) {
+    editBusy = false;
+    editError = error.message || 'Invalid UTC time';
+    renderComm({ force: true });
+  }
+}
+
 // ── communications rail ────────────────────────────────────────────────────
-function renderComm() {
+function renderComm({ force = false } = {}) {
+  if (editingLeg && !force) return;
   const date = $('otp-comm-date');
   const body = $('otp-comm-body');
   const times = plan?.planned?.times;
@@ -251,8 +291,10 @@ function renderComm() {
   }).format(new Date(off * 1000)).split(' ').reverse().join(' ').toUpperCase() : '—';
 
   const { snapshot, fresh } = currentLive();
-  const status = fresh && snapshot?.live?.flightKey === stamp ? snapshot.live : null;
-  const events = status?.events;
+  const liveMatch = snapshot?.live?.flightKey === stamp ? snapshot.live : null;
+  const status = fresh && liveMatch ? liveMatch : null;
+  const events = liveMatch?.events;
+  const autoAvailable = liveMatch?.autoAvailable ?? {};
   const eta = status ? status.etaUnix : times?.estimatedOnBlockUnix ?? times?.onBlockUnix;
   const timeLabel = unix => finite(unix) ? utcText(unix) + 'z' : '—';
   const sections = {
@@ -266,11 +308,11 @@ function renderComm() {
       ['Cruise', finite(flight?.cruiseAltitudeFt) ? 'FL' + Math.round(flight.cruiseAltitudeFt / 100) : null],
     ]],
     ioc: ['Flight status', [
-      ['OUT', timeLabel(events?.out?.unix ?? times?.offBlockUnix), events?.out ? 'ACT' : 'OFP'],
-      ['OFF', timeLabel(events?.off?.unix ?? times?.takeoffUnix), events?.off ? 'ACT' : 'OFP'],
-      ['ON', timeLabel(events?.on?.unix ?? times?.landingUnix), events?.on ? 'ACT' : 'OFP'],
-      ['IN', timeLabel(events?.in?.unix ?? times?.onBlockUnix), events?.in ? 'ACT' : 'OFP'],
-      ['ETA', timeLabel(eta), status ? 'EST' : 'OFP'],
+      ['OUT', timeLabel(events?.out?.unix ?? times?.offBlockUnix), events?.out ? 'ACT' : 'OFP', 'out', events?.out ?? null, times?.offBlockUnix],
+      ['OFF', timeLabel(events?.off?.unix ?? times?.takeoffUnix), events?.off ? 'ACT' : 'OFP', 'off', events?.off ?? null, times?.takeoffUnix],
+      ['ON', timeLabel(events?.on?.unix ?? times?.landingUnix), events?.on ? 'ACT' : 'OFP', 'on', events?.on ?? null, times?.landingUnix ?? times?.estimatedLandingUnix],
+      ['IN', timeLabel(events?.in?.unix ?? times?.onBlockUnix), events?.in ? 'ACT' : 'OFP', 'in', events?.in ?? null, times?.onBlockUnix ?? times?.estimatedOnBlockUnix],
+      ['ETA', timeLabel(eta), status ? 'EST' : 'OFP', null, null, null],
     ]],
   };
   const [title, rows] = sections[channel];
@@ -283,17 +325,128 @@ function renderComm() {
   heading.append(label, source);
   const list = document.createElement('dl');
   list.className = 'otp-brief';
-  for (const [name, value, basis] of rows) {
+  for (const [name, value, basis, leg, actualEvent, plannedUnix] of rows) {
     const row = document.createElement('div');
+    if (leg) row.dataset.oooiLeg = leg;
     const term = document.createElement('dt');
     const detail = document.createElement('dd');
     term.textContent = name;
-    detail.textContent = value ?? '—';
-    markXp(detail,value!=null && value!=='—' && (basis==='ACT' || basis==='EST' && status?.etaSource!=='SimBrief'));
-    if (basis && status) {
-      const unit = document.createElement('small');
-      unit.textContent = basis;
-      detail.append(unit);
+
+    if (leg && editingLeg === leg && plan) {
+      row.classList.add('is-editing');
+      const form = document.createElement('form');
+      form.className = 'otp-oooi-editor';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'otp-oooi-input';
+      input.inputMode = 'numeric';
+      input.maxLength = 6;
+      input.placeholder = 'HH:MM';
+      input.setAttribute('aria-label', `${name} UTC time (HH:MM)`);
+      input.value = utcColonText(actualEvent?.unix ?? plannedUnix);
+
+      const actions = document.createElement('span');
+      actions.className = 'otp-oooi-actions';
+
+      const nowBtn = document.createElement('button');
+      nowBtn.type = 'button';
+      nowBtn.className = 'otp-oooi-act';
+      nowBtn.textContent = 'Now';
+      nowBtn.title = 'Fill current UTC time';
+      nowBtn.onclick = () => {
+        const nowUnix = finite(liveMatch?.clockUnix) ? liveMatch.clockUnix : Math.floor(Date.now() / 1000);
+        input.value = utcColonText(nowUnix);
+        input.focus();
+      };
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'submit';
+      saveBtn.className = 'otp-oooi-act is-save';
+      saveBtn.textContent = '✓';
+      saveBtn.title = 'Save manual UTC time';
+      saveBtn.disabled = editBusy;
+
+      actions.append(nowBtn, saveBtn);
+
+      if (actualEvent) {
+        const canRestoreAuto = Boolean(autoAvailable[leg] && actualEvent.source === 'manual');
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'otp-oooi-act is-reset';
+        resetBtn.textContent = canRestoreAuto ? 'Auto' : 'Clear';
+        resetBtn.title = canRestoreAuto ? 'Restore auto-detected simulator time' : 'Clear this OOOI timestamp';
+        resetBtn.disabled = editBusy;
+        resetBtn.onclick = () => void submitOooiEdit({ leg, action: canRestoreAuto ? 'reset' : 'clear' });
+        actions.append(resetBtn);
+      }
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'otp-oooi-act';
+      cancelBtn.textContent = '×';
+      cancelBtn.title = 'Cancel';
+      cancelBtn.onclick = () => { editingLeg = null; editError = ''; renderComm({ force: true }); };
+      actions.append(cancelBtn);
+
+      form.onsubmit = event => {
+        event.preventDefault();
+        void submitOooiEdit({ leg, action: 'set', time: input.value });
+      };
+      input.onkeydown = event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          editingLeg = null;
+          editError = '';
+          renderComm({ force: true });
+        }
+      };
+
+      form.append(input, actions);
+      if (editError) {
+        const err = document.createElement('small');
+        err.className = 'otp-oooi-error';
+        err.textContent = editError;
+        form.append(err);
+      }
+      detail.append(form);
+      queueMicrotask(() => { input.focus(); input.select(); });
+    } else if (leg && plan) {
+      const prov = oooiSourceOf(actualEvent);
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'otp-oooi-trigger';
+      trigger.title = `Click to edit ${name} UTC time`;
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'otp-oooi-val';
+      timeSpan.textContent = value ?? '—';
+      markXp(timeSpan, value != null && value !== '—' && prov === 'auto');
+      trigger.append(timeSpan);
+      if (prov) {
+        trigger.append(createSourceBadge(prov));
+      } else if (basis) {
+        const unit = document.createElement('small');
+        unit.textContent = basis;
+        trigger.append(unit);
+      }
+      const editHint = document.createElement('span');
+      editHint.className = 'otp-oooi-edit-icon';
+      editHint.setAttribute('aria-hidden', 'true');
+      editHint.textContent = '✎';
+      trigger.append(editHint);
+      trigger.onclick = () => {
+        editingLeg = leg;
+        editError = '';
+        renderComm({ force: true });
+      };
+      detail.append(trigger);
+    } else {
+      detail.textContent = value ?? '—';
+      markXp(detail, value != null && value !== '—' && (basis === 'ACT' || basis === 'EST' && status?.etaSource !== 'SimBrief'));
+      if (basis && status) {
+        const unit = document.createElement('small');
+        unit.textContent = basis;
+        detail.append(unit);
+      }
     }
     row.append(term, detail);
     list.append(row);
@@ -426,6 +579,8 @@ export function setOtpPlan(next) {
   axisDrag = null;
   lastLiveUnix = null;
   lastUpdateAt = null;
+  editingLeg = null;
+  editError = '';
   renderAll();
 }
 
@@ -452,7 +607,7 @@ $('otp-route-toggle').onclick = event => {
 };
 
 document.querySelectorAll('.otp-channel').forEach(button => {
-  button.onclick = () => { channel = button.dataset.channel; renderComm(); };
+  button.onclick = () => { channel = button.dataset.channel; editingLeg = null; editError = ''; renderComm({ force: true }); };
 });
 
 // Axis: drag to pan the window, tap to select a node, idle to re-centre on the aircraft.

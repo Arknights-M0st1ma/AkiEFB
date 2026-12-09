@@ -46,7 +46,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 
 ### Live Simulator Telemetry & Three-Gate ACARS OOOI
 - **X-Plane 12 & MSFS 2024**: Streams real-time aircraft position, attitude, ground speed, altitude, fuel, gross weight, wind, OAT/TAT, cloud/precipitation, and surface contamination telemetry.
-- **Three-Gate OOOI Detection**: Accurately detects **OUT** (Beacon ON + dynamic Parking Brake release + roll gate), **OFF** (liftoff), **ON** (touchdown), and **IN** (on-blocks shutdown) with live UTC/local OTP comparisons against the SimBrief OFP.
+- **Three-Gate OOOI Detection & Manual Editing**: Accurately detects **OUT** (Beacon ON + dynamic Parking Brake release + roll gate), **OFF** (liftoff), **ON** (touchdown), and **IN** (on-blocks shutdown) with live UTC/local OTP comparisons against the SimBrief OFP, inline manual UTC editing on **OTP**, and distinct `AUTO` vs. `MAN` provenance badges across **OTP**, **DASH**, and **OPS Conclusion** reports.
 - **Landing Analysis**: Captures touchdown vertical speed (fpm), peak G-load, bounce count, flare profile curves, touchdown runway/distance, and rollout telemetry.
 - **Flight Session Auto-Save & Recovery**: Persists active flights locally with 1-hour session recovery across launcher or browser restarts.
 
@@ -67,9 +67,9 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **16 Bundled Offline Airport Layouts**: High-resolution OpenStreetMap ground layouts with aprons, named taxiways, terminals, and stands (`EDDM`, `EFHK`, `EGLL`, `KJFK`, `KSEA`, `LFPG`, `RJAA`, `RJBB`, `RJCC`, `RJFF`, `RJOO`, `RJTT`, `ROAH`, `UUEE`, `VHHH`, `ZSPD`) merged with user Little Navmap runways and direct BAY linking.
 
 ### Interactive Normal Checklists & OOOI Verification
-- **Fleet Checklists**: Strictly manual, compact centered checklists (`560px` single-line Challenge / Response cards with full-width Below-the-Line dividers and bold green `Checklist Complete` banners) covering **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), and **Boeing B777** (10 phases / 45 items).
+- **Fleet Checklists**: Strictly manual, compact centered checklists (`560px` single-line Challenge / Response cards with full-width Below-the-Line dividers and bold green `Checklist Complete` banners) covering **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), **Boeing B777** (10 phases / 45 items), and **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** (9 phases / 61 items).
 - **Auto-Match & Manual Override**: Launches from the green **`CHECKLIST`** button on **DASH**, automatically matching the active flight plan aircraft type while allowing persistent manual pack switching and one-click **`Auto-Match`** reset.
-- **OOOI Prerequisite Warnings**: Automatically verifies prerequisite checklist phases on `OUT`, `OFF`, `ON`, and `IN` events and alerts the crew with a pale-yellow warning card (`<Phase Name> Checklist not complete`) when required phases remain unfinished.
+- **Opt-In OOOI Prerequisite Warnings**: Controlled by the **`Enable Checklist Reminders`** toggle in **Settings → Simulator** (default OFF) and automatically suppressed for unmatched aircraft types; when enabled for a matched or manually selected checklist, alerts the crew with a pale-yellow warning card (`<Phase Name> Checklist not complete`) on `OUT`, `OFF`, `ON`, and `IN` events.
 
 ### SimBrief OFP Integration & Local OFP Vault
 - **One-Click OFP Import**: Imports flight routing, navlog, fuel & weight margins, alternates, weather, NOTAMs, and ATC flight plans directly from SimBrief.
@@ -81,7 +81,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 
 ### Multi-Airline Themes & Automated Cabin PA
 - **18 WCAG AA Airline Themes (Day & Night + Original)**: Dynamic airline branding with custom marks and Bridge launcher icons for `JAL`, `ANA`, `SKY`, `CES`, `CCA`, `HKE`, `CSN`, `APJ`, `ADO`, `FIN`, `AFR`, `BAW`, `KLM`, `DLH`, `DAL`, `AFL`, `UAL`, and `DKH`, alongside the stock Original cockpit theme (`CPA` and unconfigured carriers).
-- **Automated & Manual Cabin PA**: Supports 11 airline cabin announcement packs (`JAL Domestic`, `JAL Domestic Haneda Departure`, `JAL International`, `ANA Domestic`, `ANA International`, `HK Express`, `China Eastern`, `Cathay Pacific`, `Cathay Pacific Regional`, `Lufthansa`, and `Finnair`) with automated flight-phase cues, manual `doors_closed` trigger, Previous / Now Playing / Up Next queue preview, Finnair randomized 2-of-4 music pool, and balanced boarding music playback.
+- **Automated & Manual Cabin PA (Native Bridge Audio)**: Supports 11 airline cabin announcement packs (`JAL Domestic`, `JAL Domestic Haneda Departure`, `JAL International`, `ANA Domestic`, `ANA International`, `HK Express`, `China Eastern`, `Cathay Pacific`, `Cathay Pacific Regional`, `Lufthansa`, and `Finnair`) played natively in-process inside `AkiEFBBridge.exe` (WPF `MediaPlayer`, zero external PowerShell processes) with automated flight-phase cues, manual `doors_closed` trigger, Previous / Now Playing / Up Next queue preview, Finnair randomized 2-of-4 music pool, and balanced boarding music playback.
 
 ## Workspace Pages
 
@@ -138,14 +138,14 @@ AkiEFB does **not** bundle proprietary navigation databases, flight manuals, or 
 The Windows launcher checks for newer GitHub Releases automatically on startup, or manually via **Check for updates**—no GitHub token is required for public releases. When an update or file repair is available, click **Download and update**:
 
 - Downloads only changed files via HTTP Range requests (with automatic mirror and verified full-ZIP fallbacks) and verifies size, SHA-256 digest, and internal manifest before staging changes.
-- Preserves `.local/` (settings, cached weather, navdata backups, and local resources) and OS AppData (`%LOCALAPPDATA%\AkiEFB\` OPS history and Recent OFPs).
+- Preserves `.local/` (settings, cached weather, navdata backups, and local resources) and OS AppData (`%LOCALAPPDATA%\AkiEFB\` OPS history, Recent OFPs, and DPAPI-encrypted GitHub authorization), while notifying open iPad/browser tabs with a one-tap **Reload Now** banner whenever the Bridge version advances.
 - An optional read-only GitHub token remains supported for private pre-releases or avoiding unauthenticated GitHub API rate limits.
 
 See [docs/updates.md](docs/updates.md) for details.
 
 ## Development & Contributing
 
-AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`341` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
+AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`354` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
 
 ```powershell
 # Clone the repository

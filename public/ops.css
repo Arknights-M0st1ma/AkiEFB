@@ -180,7 +180,8 @@
   .time[data-status="major"] { --status: var(--brand-danger); }
   .time b { display: block; font-size: 23px; line-height: 1.15; }
   .time .delta { color: var(--status); font-size: 13px; font-weight: 650; white-space: nowrap; }
-  .time-head,.fuel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
+  .time-head,.fuel-head { display: flex; justify-content: space-between; align-items: center; gap: 4px 8px; }
+  .time-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .durations { margin-top: 9px; }
   .durations dd { font-weight: 650; }
   .durations small { font-weight: 400; }

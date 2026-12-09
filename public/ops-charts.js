@@ -3,7 +3,7 @@ const ticksX = [-15, -10, -5, 0, 5];
 const axisNumber = value => String(value).replace('-', '−');
 
 function channels(landing) {
-  const series = landing.series.filter(point => finite(point.t) && point.t >= -15 && point.t <= 5);
+  const series = (Array.isArray(landing?.series) ? landing.series : []).filter(point => finite(point.t) && point.t >= -15 && point.t <= 5);
   const values = (key, scale) => series.filter(point => finite(point[key]) &&
     (key !== 'input' || Math.abs(point.input) <= 1.01)).map(point => ({ t: point.t, value: point[key] * scale }));
   const pitch = values('pitch', 1);

@@ -1,5 +1,4 @@
-﻿import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+﻿import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cabinRules, CabinRules } from './cabin-rules.mjs';
@@ -42,7 +41,6 @@ export const cabinPackMusic = {
   'finnair': finnairMusic,
 };
 const defaultRoot = fileURLToPath(new URL('../.local/cabin-packs/', import.meta.url));
-const playerScript = fileURLToPath(new URL('../scripts/play-cabin.ps1', import.meta.url));
 export const validCabinVolume = value => Number.isInteger(value) && value >= 0 && value <= 100;
 const defaultCabinVolume = 40;
 // The music bed is mixed below the announcements; the music volume slider scales it.
@@ -63,41 +61,118 @@ function cabinSample(state) {
     Date.now() - sample.receivedAtMs <= 5000 ? sample : null;
 }
 
-export function playOnPc(file, signal, {
-  loop = false, volume = 0.8, masterVolume = defaultCabinVolume, ducked = false, setDuck, setVolume,
-} = {}) {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) { resolve(); return; }
-    if (process.platform !== 'win32') { reject(new Error('PC playback requires Windows')); return; }
-    const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-    const player = spawn(powershell, [
-      '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', playerScript,
-      '-Track', file, '-BridgePid', String(process.pid), '-Volume', String(volume),
-      '-MasterVolume', String(masterVolume),
-      ...(loop ? ['-Loop'] : []), ...(ducked ? ['-Ducked'] : []),
-    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
-    const send = byte => { if (player.stdin.writable) player.stdin.write(Buffer.from([byte])); };
-    player.stdin.on('error', () => {}); // Playback may finish while a command is in flight.
-    if (loop) setDuck?.(value => send(value ? 49 : 48));
-    // High bytes carry the master level; ASCII 0/1/2 continue to control ducking and fade-out.
-    setVolume?.(percent => send(128 + percent));
-    let error = '';
-    player.stderr.setEncoding('utf8').on('data', chunk => { if (error.length < 2000) error += chunk; });
-    let fadeTimeout;
-    const stop = () => {
-      if (!loop) { player.kill(); return; }
-      send(50);
-      fadeTimeout = setTimeout(() => player.kill(), 3000).unref();
-    };
-    signal.addEventListener('abort', stop, { once: true });
-    player.once('error', reject);
-    player.once('close', code => {
-      signal.removeEventListener('abort', stop);
-      clearTimeout(fadeTimeout);
-      if (code === 0 || signal.aborted) resolve();
-      else reject(new Error(error.trim() || 'Windows could not play this announcement'));
-    });
+export function validBridgeAudioConfig(config) {
+  if (!config || typeof config !== 'object') return false;
+  return typeof config.url === 'string' && /^http:\/\/127\.0\.0\.1:\d{1,5}$/u.test(config.url)
+    && typeof config.token === 'string' && /^[a-f0-9]{64}$/u.test(config.token);
+}
+
+export function createBridgeAudioPlayer({ url, token, fetcher = fetch, waitTimeoutMs = 25000 } = {}) {
+  const baseUrl = String(url || '').replace(/\/+$/u, '');
+  const headers = (withBody = false) => ({
+    'X-AkiEFB-Audio-Key': token,
+    ...(withBody ? { 'Content-Type': 'application/json' } : {}),
   });
+
+  async function requestJson(path, { method = 'GET', body, signal } = {}) {
+    const response = await fetcher(baseUrl + path, {
+      method,
+      headers: headers(body !== undefined),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    let payload = null;
+    try { payload = await response.json(); } catch { /* Non-JSON response handled below. */ }
+    if (!response.ok) {
+      throw new Error(payload?.error || `Bridge audio error (${response.status})`);
+    }
+    return payload || {};
+  }
+
+  return async function bridgePlay(file, signal, {
+    loop = false, volume = 0.8, masterVolume = defaultCabinVolume, ducked = false, setDuck, setVolume,
+  } = {}) {
+    if (signal?.aborted) return;
+    const started = await requestJson('/audio/play', {
+      method: 'POST',
+      body: { file, volume, masterVolume, loop: Boolean(loop), ducked: Boolean(ducked) },
+    });
+    const trackId = started?.id;
+    if (!trackId) throw new Error(started?.error || 'Bridge audio engine did not return a track id');
+
+    const sendControl = payload => {
+      void requestJson('/audio/control', {
+        method: 'POST',
+        body: { id: trackId, ...payload },
+      }).catch(() => {});
+    };
+
+    if (loop) setDuck?.(value => sendControl({ action: 'duck', ducked: Boolean(value) }));
+    setVolume?.(percent => sendControl({ action: 'volume', masterVolume: percent }));
+
+    const waitAbort = new AbortController();
+    let fadeSafetyTimer = null;
+    let stopSent = false;
+
+    const onAbort = () => {
+      if (stopSent) return;
+      stopSent = true;
+      sendControl({ action: 'stop', fade: Boolean(loop) });
+      if (loop) {
+        fadeSafetyTimer = setTimeout(() => waitAbort.abort(), 3000);
+        fadeSafetyTimer.unref?.();
+      } else {
+        // Let the immediate stop wake /audio/wait quickly, with a short fallback abort.
+        fadeSafetyTimer = setTimeout(() => waitAbort.abort(), 1000);
+        fadeSafetyTimer.unref?.();
+      }
+    };
+
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    try {
+      while (true) {
+        let status;
+        try {
+          status = await requestJson(
+            `/audio/wait?id=${encodeURIComponent(trackId)}&timeoutMs=${waitTimeoutMs}`,
+            { method: 'GET', signal: waitAbort.signal },
+          );
+        } catch (error) {
+          if (signal?.aborted || waitAbort.signal.aborted) return;
+          throw error;
+        }
+        const state = status?.state;
+        if (state === 'ended' || state === 'stopped') return;
+        if (state === 'error') {
+          if (signal?.aborted) return;
+          throw new Error(status.error || 'Windows could not play this announcement');
+        }
+        if (waitAbort.signal.aborted) return;
+      }
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (fadeSafetyTimer) clearTimeout(fadeSafetyTimer);
+    }
+  };
+}
+
+export function playOnPc(file, signal, options = {}) {
+  if (signal?.aborted) return Promise.resolve();
+  const envConfig = {
+    url: process.env.AKIEFB_BRIDGE_AUDIO_URL,
+    token: process.env.AKIEFB_BRIDGE_AUDIO_TOKEN,
+  };
+  if (validBridgeAudioConfig(envConfig)) {
+    return createBridgeAudioPlayer(envConfig)(file, signal, options);
+  }
+  if (process.platform !== 'win32') {
+    return Promise.reject(new Error('Native cabin audio playback requires AkiEFBBridge.exe on Windows'));
+  }
+  return Promise.reject(new Error('Native cabin audio playback requires launching via AkiEFBBridge.exe'));
 }
 
 export class Cabin {

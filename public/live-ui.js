@@ -545,9 +545,20 @@ function renderOtp(p,live) {
     const values=[utc(scheduled),formatLocalTime(scheduled,zone),utc(actual?.unix),formatLocalTime(actual?.unix,zone)];
     for(const value of values)row.insertCell().textContent=value;
     if(actual) {
+      const prov = actual.source === 'manual' ? 'manual' : 'auto';
       row.classList.add('actual');
-      row.cells[3].title=row.cells[4].title=`Actual (${actual.source}) · ${live.clockSource}`;
-      markXp(row.cells[3],actual.unix!=null);markXp(row.cells[4],actual.unix!=null);
+      row.dataset.oooiSource = prov;
+      const badge = document.createElement('span');
+      badge.className = 'oooi-src oooi-src-dash';
+      badge.dataset.source = prov;
+      badge.textContent = prov === 'manual' ? 'MAN' : 'AUTO';
+      badge.title = prov === 'manual' ? 'Manually entered by pilot' : `Auto-detected (${actual.source}) · ${live.clockSource}`;
+      heading.append(badge);
+      row.cells[3].title=row.cells[4].title=prov==='manual'
+        ? 'Manual UTC entry'
+        : `Actual (${actual.source}) · ${live.clockSource}`;
+      markXp(row.cells[3],prov==='auto' && actual.unix!=null);
+      markXp(row.cells[4],prov==='auto' && actual.unix!=null);
     }
     return row;
   }));
