@@ -11,7 +11,8 @@ import { setGroundPlan, refreshGround } from '/ground-ui.js';
 import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
-import { currentLive, setEfficiencyPlan } from '/efficiency-ui.js';
+import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
+import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
 import { simulatorLabel } from '/data-source.js';
 import { setOtpPlan, refreshOtp } from '/otp-ui.js';
 import { opsTouchdown, refreshOps } from '/ops-ui.js';
@@ -321,6 +322,12 @@ $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
   document.addEventListener('akiefb:settings-open', () => {
     void hydrateSettings();
   });
+  document.addEventListener('akiefb:open-settings-tab', event => {
+    const { tab, focusId } = event.detail || {};
+    flightSetup.openSettings();
+    if (tab) selectSettingsTab(tab);
+    if (focusId) queueMicrotask(() => $(focusId)?.focus());
+  });
   const openEff = $('settings-open-efficiency');
   if (openEff) openEff.onclick = () => { $('settings-dialog').close(); $('efficiency-dialog').showModal(); };
   const openCabin = $('settings-open-cabin');
@@ -412,7 +419,7 @@ $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
 $('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open) return;
+  if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open || $('checklist-reminder-dialog')?.open) return;
   if (!$('otp-view').hidden && $('otp-map').classList.contains('is-expanded')) {
     $('otp-fullscreen').click();
   } else if (!$('docs-view').hidden && !event.defaultPrevented) {
@@ -480,6 +487,80 @@ $('undo-routes').onclick = () => {
   safeWrite(HIGHLIGHT_KEY, { hash: atsSignature, count: 0 });
   toast('Route check cleared');
 };
+
+// ── Frontend version mismatch monitor (iPad / background tabs & PWAs) ──────
+{
+  try {
+    const cleanUrl = new URL(window.location.href);
+    if (cleanUrl.searchParams.has('_akiefb_v')) {
+      cleanUrl.searchParams.delete('_akiefb_v');
+      window.history.replaceState(null, '', cleanUrl.toString());
+    }
+  } catch { /* Keep current URL if history API is restricted. */ }
+
+  const monitor = createVersionMonitor();
+  const banner = $('version-update-banner');
+  const label = $('version-update-text');
+  const reloadBtn = $('version-update-reload');
+  const dismissBtn = $('version-update-dismiss');
+
+  const syncBanner = st => {
+    if (!banner || !label) return;
+    if (st.shouldPrompt) {
+      label.textContent = formatVersionUpdateMessage(st.serverVersion);
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  };
+
+  const observeVersion = (version, bootId) => {
+    if (!version) return;
+    syncBanner(monitor.observe({ version, bootId }));
+  };
+
+  let polling = false;
+  const pollStatus = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const response = await fetch('/api/status', { cache: 'no-store' });
+      const headerVersion = response.headers.get('X-AkiEFB-Version');
+      const headerBootId = response.headers.get('X-AkiEFB-Boot-Id');
+      if (response.ok) {
+        const data = await response.json().catch(() => null);
+        observeVersion(data?.version || headerVersion, data?.bootId || headerBootId);
+      } else if (headerVersion) {
+        observeVersion(headerVersion, headerBootId);
+      }
+    } catch { /* Bridge may be restarting during an update; SSE or next poll will catch it. */ }
+    finally { polling = false; }
+  };
+
+  if (reloadBtn) {
+    reloadBtn.onclick = () => {
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = 'Reloading…';
+      void performCacheBypassReload({ version: monitor.state().serverVersion });
+    };
+  }
+  if (dismissBtn) {
+    dismissBtn.onclick = () => {
+      syncBanner(monitor.dismiss());
+    };
+  }
+
+  document.addEventListener(TELEMETRY_EVENT, () => {
+    const { snapshot } = currentLive();
+    if (snapshot?.appVersion) observeVersion(snapshot.appVersion, snapshot.bootId);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void pollStatus();
+  });
+  window.addEventListener('focus', () => { void pollStatus(); });
+  setInterval(() => { if (!document.hidden) void pollStatus(); }, 60_000);
+  void pollStatus();
+}
 function notepad(){if(!plan)return;$('notepad-dialog').showModal();}
 $('notepad-open').onclick=notepad;$('notepad-nav').onclick=notepad;$('close-notepad').onclick=()=>$('notepad-dialog').close();
 $('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};

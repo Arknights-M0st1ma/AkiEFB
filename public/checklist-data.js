@@ -1588,7 +1588,464 @@ const B777_CHECKLIST = Object.freeze({
   ]),
 });
 
-export const AIRCRAFT_CHECKLISTS = Object.freeze([A330_CHECKLIST, A350_CHECKLIST, A350_ENHANCED_CHECKLIST, B777_CHECKLIST]);
+// Standard Embraer E-Jets (E170 / E175 / E190 / E195 / E2) Normal Checklist.
+const EJETS_CHECKLIST = Object.freeze({
+  id: 'EJETS',
+  familyGroup: 'EJETS',
+  family: 'Embraer E-Jets',
+  label: 'E170/175/190/195',
+  source: 'E170/175/190/195 Normal Checklist',
+  variants: Object.freeze([
+    'E170', 'E175', 'E75L', 'E75S', 'E190', 'E195', 'E290', 'E295',
+    'ERJ170', 'ERJ175', 'ERJ190', 'ERJ195',
+    'E170-100', 'E170-200', 'E190-100', 'E190-200', 'E190-E2', 'E195-E2',
+  ]),
+  oooiPrerequisites: Object.freeze({
+    out: Object.freeze(['before-start']),
+    off: Object.freeze(['before-takeoff']),
+    on: Object.freeze(['before-landing']),
+    in: Object.freeze(['parking-securing']),
+  }),
+  phases: Object.freeze([
+    {
+      id: 'safety-power-on',
+      title: 'Safety & Power On',
+      trigger: 'Flight deck safety inspection and electrical power-up',
+      items: [
+        {
+          id: 'ej-sp-batt',
+          challenge: 'Battery 1 & 2',
+          response: 'AUTO / ON',
+          note: 'Set Battery 1 to ON and Battery 2 to AUTO on the overhead electrical panel.',
+        },
+        {
+          id: 'ej-sp-gpu-apu',
+          challenge: 'GPU / APU',
+          response: 'CONNECTED / AVAIL',
+          note: 'Establish external GPU power or start the APU and verify normal electrical indications on EICAS.',
+        },
+        {
+          id: 'ej-sp-emer-lt',
+          challenge: 'Emergency Lights',
+          response: 'ARMED',
+          note: 'Position the overhead emergency lighting switch to ARMED.',
+        },
+        {
+          id: 'ej-sp-pax-signs',
+          challenge: 'Passenger Signs',
+          response: 'ON / AUTO',
+          note: 'Verify No Smoking and Fasten Belts passenger signs are ON or AUTO as required.',
+        },
+        {
+          id: 'ej-sp-gear',
+          challenge: 'Landing Gear Lever',
+          response: 'DOWN (3 GREEN)',
+          note: 'Confirm the landing gear lever is DOWN with three green indications on EICAS.',
+        },
+        {
+          id: 'ej-sp-flaps',
+          challenge: 'Flap Lever',
+          response: 'MATCH POSITION (0)',
+          note: 'Verify the flap selector agrees with the indicated flap position (0).',
+        },
+        {
+          id: 'ej-sp-spdbrk',
+          challenge: 'Speedbrake Lever',
+          response: 'CLOSED',
+          note: 'Confirm the speedbrake lever is fully forward in the CLOSED detent.',
+        },
+        {
+          id: 'ej-sp-thrust',
+          challenge: 'Thrust Levers',
+          response: 'IDLE',
+          note: 'Confirm both thrust levers are fully aft at IDLE.',
+        },
+        {
+          id: 'ej-sp-park-brk',
+          challenge: 'Parking Brake',
+          response: 'ON',
+          note: 'Verify the parking brake is set ON with normal brake pressure.',
+        },
+      ],
+    },
+    {
+      id: 'before-start',
+      title: 'Before Start',
+      trigger: 'Cockpit preparation completed, prior to pushback or engine start',
+      items: [
+        {
+          id: 'ej-bs-cockpit-prep',
+          challenge: 'Cockpit Preparation',
+          response: 'COMPLETED',
+          note: 'Confirm overhead, glareshield, and pedestal flow checks are complete with no abnormal EICAS messages.',
+        },
+        {
+          id: 'ej-bs-irs-displays',
+          challenge: 'IRS / EICAS / PFD / MFD',
+          response: 'ALIGNED & CHECKED',
+          note: 'Verify IRS alignment is complete and PFD, MFD, and EICAS displays are normal.',
+        },
+        {
+          id: 'ej-bs-fms-mcdu',
+          challenge: 'FMS / MCDU (RTE, PERF, V-Speeds)',
+          response: 'SET & CROSSCHECKED',
+          note: 'Verify active route, weights, takeoff performance, and V-speeds are set and crosschecked.',
+        },
+        {
+          id: 'ej-bs-to-brief',
+          challenge: 'Takeoff Briefing',
+          response: 'COMPLETED',
+          note: 'Complete departure, runway, SID, and engine-out contingency briefing.',
+        },
+        {
+          id: 'ej-bs-altimeters',
+          challenge: 'Altimeters & STBY',
+          response: 'SET & CROSSCHECKED',
+          note: 'Set local QNH on primary and standby altimeters and crosscheck field elevation.',
+        },
+        {
+          id: 'ej-bs-fuel',
+          challenge: 'Fuel Quantity & Balance',
+          response: 'CHECKED',
+          note: 'Confirm total fuel on board and left/right wing balance match the flight plan.',
+        },
+        {
+          id: 'ej-bs-trim',
+          challenge: 'Trim (Pitch / Roll / Yaw)',
+          response: 'GREEN BAND / SET',
+          note: 'Set takeoff pitch trim in the green band and confirm roll and yaw trims are centered.',
+        },
+        {
+          id: 'ej-bs-doors',
+          challenge: 'Doors & Windows',
+          response: 'CLOSED & LOCKED',
+          note: 'Confirm all cabin, cargo, and flight deck doors and windows are closed and locked.',
+        },
+        {
+          id: 'ej-bs-beacon',
+          challenge: 'Beacon Light',
+          response: 'ON',
+          note: 'Verify the red anti-collision beacon light is ON prior to pushback or start.',
+        },
+      ],
+    },
+    {
+      id: 'after-start-before-taxi',
+      title: 'After Start & Before Taxi',
+      trigger: 'Engines stabilized, prior to taxi',
+      items: [
+        {
+          id: 'ej-as-bleeds',
+          challenge: 'APU Bleed / Engine Bleed',
+          response: 'SET',
+          note: 'Verify engine bleeds are ON and APU bleed is configured as required for takeoff.',
+        },
+        {
+          id: 'ej-as-ice',
+          challenge: 'Ice Protection (ENG / WING)',
+          response: 'AUTO / AS REQUIRED',
+          note: 'Set engine and wing ice protection to AUTO or ON as required by icing conditions.',
+        },
+        {
+          id: 'ej-as-flaps',
+          challenge: 'Flaps',
+          response: 'SET FOR TAKEOFF (FLAPS 1 / 2 / 4)',
+          note: 'Select planned takeoff flap setting (Flaps 1, 2, or 4) and verify EICAS indication.',
+        },
+        {
+          id: 'ej-as-flt-ctrls',
+          challenge: 'Flight Controls',
+          response: 'FREE & CORRECT',
+          note: 'Check full and free movement of ailerons, elevators, and rudder on the flight controls synoptic.',
+        },
+        {
+          id: 'ej-as-autobrake',
+          challenge: 'Autobrake',
+          response: 'RTO',
+          note: 'Select RTO on the autobrake selector.',
+        },
+        {
+          id: 'ej-as-xpdr',
+          challenge: 'Transponder / TCAS',
+          response: 'TA/RA / SET',
+          note: 'Verify assigned squawk code and set transponder / TCAS mode as required.',
+        },
+        {
+          id: 'ej-as-taxi-lt',
+          challenge: 'Taxi Clearance & Lights',
+          response: 'OBTAINED / ON',
+          note: 'Confirm ATC taxi clearance and switch taxi lights ON.',
+        },
+      ],
+    },
+    {
+      id: 'before-takeoff',
+      title: 'Before Takeoff',
+      trigger: 'Approaching departure runway / line-up',
+      items: [
+        {
+          id: 'ej-bto-config',
+          challenge: 'Takeoff Config Button',
+          response: 'PRESSED (NO RED/AMBER)',
+          note: 'Press the T/O CONFIG test button and confirm "Takeoff OK" with no red or amber EICAS alerts.',
+        },
+        {
+          id: 'ej-bto-cabin',
+          challenge: 'Cabin / Crew',
+          response: 'ADVISED / READY',
+          note: 'Confirm cabin crew has been notified and cabin is ready for takeoff.',
+        },
+        {
+          id: 'ej-bto-packs',
+          challenge: 'Packs / Bleeds',
+          response: 'CHECKED',
+          note: 'Confirm air conditioning packs and bleed configuration match takeoff performance.',
+        },
+        {
+          id: 'ej-bto-lights',
+          challenge: 'Strobe & Landing Lights',
+          response: 'ON',
+          note: 'Switch strobe and landing lights ON when cleared to line up and take off.',
+        },
+        {
+          id: 'ej-bto-wx-terr',
+          challenge: 'WX Radar / Terrain',
+          response: 'ON / AS REQUIRED',
+          note: 'Select weather radar and terrain display on the MFD as required.',
+        },
+        {
+          id: 'ej-bto-clearance',
+          challenge: 'Takeoff Clearance',
+          response: 'OBTAINED',
+          note: 'Confirm runway identification and ATC takeoff clearance.',
+        },
+      ],
+    },
+    {
+      id: 'after-takeoff-climb',
+      title: 'After Takeoff / Climb',
+      trigger: 'Clean configuration established in climb',
+      items: [
+        {
+          id: 'ej-ato-gear',
+          challenge: 'Landing Gear',
+          response: 'UP & OFF',
+          note: 'Verify landing gear is retracted and all gear indications are extinguished.',
+        },
+        {
+          id: 'ej-ato-flaps',
+          challenge: 'Flaps',
+          response: 'UP (0)',
+          note: 'Confirm flaps are fully retracted to 0.',
+        },
+        {
+          id: 'ej-ato-thrust',
+          challenge: 'Thrust / Climb Mode',
+          response: 'CLB / AUTO',
+          note: 'Confirm climb thrust rating (CLB) and autothrottle mode on FMA and EICAS.',
+        },
+        {
+          id: 'ej-ato-altimeters',
+          challenge: 'Altimeters (Transition Alt)',
+          response: 'STD (1013 / 29.92)',
+          note: 'Set STD (1013 hPa / 29.92 inHg) on all altimeters passing transition altitude.',
+        },
+        {
+          id: 'ej-ato-apu',
+          challenge: 'APU',
+          response: 'OFF (AS REQUIRED)',
+          note: 'Verify the APU is shut down if no longer required after departure.',
+        },
+      ],
+    },
+    {
+      id: 'descent-approach',
+      title: 'Descent & Approach',
+      trigger: 'Prior to descent / approaching destination',
+      items: [
+        {
+          id: 'ej-da-atis-brief',
+          challenge: 'ATIS & Approach Briefing',
+          response: 'OBTAINED & COMPLETED',
+          note: 'Obtain destination ATIS and complete arrival, runway, and missed-approach briefing.',
+        },
+        {
+          id: 'ej-da-fms-minima',
+          challenge: 'FMS / Navaids / Minima',
+          response: 'SET & CROSSCHECKED',
+          note: 'Verify arrival procedure, approach frequencies/courses, VREF, and decision/minimum descent altitude.',
+        },
+        {
+          id: 'ej-da-autobrake',
+          challenge: 'Autobrake',
+          response: 'SET (LOW / MED)',
+          note: 'Select LOW, MED, or HI autobrake for landing runway conditions.',
+        },
+        {
+          id: 'ej-da-seat-belts',
+          challenge: 'Seat Belts',
+          response: 'ON',
+          note: 'Verify Fasten Belts sign is switched ON for descent and approach.',
+        },
+        {
+          id: 'ej-da-altimeters',
+          challenge: 'Altimeters (Transition Lvl)',
+          response: 'LOCAL QNH SET',
+          note: 'Set local QNH on primary and standby altimeters descending through transition level.',
+        },
+      ],
+    },
+    {
+      id: 'before-landing',
+      title: 'Before Landing',
+      trigger: 'Established on final approach',
+      items: [
+        {
+          id: 'ej-bl-cabin',
+          challenge: 'Cabin',
+          response: 'READY FOR LANDING',
+          note: 'Confirm cabin ready notification has been received.',
+        },
+        {
+          id: 'ej-bl-gear',
+          challenge: 'Landing Gear',
+          response: 'DOWN (3 GREEN)',
+          note: 'Verify landing gear is down with three green indications on EICAS.',
+        },
+        {
+          id: 'ej-bl-flaps',
+          challenge: 'Flaps',
+          response: 'SET FOR LANDING (FLAPS 5 / FULL)',
+          note: 'Confirm landing flap configuration (Flaps 5 or FULL) matches FMS landing performance.',
+        },
+        {
+          id: 'ej-bl-spdbrk',
+          challenge: 'Speedbrake',
+          response: 'ARMED',
+          note: 'Verify speedbrakes / ground spoilers are armed for touchdown.',
+        },
+        {
+          id: 'ej-bl-lights',
+          challenge: 'Landing Lights',
+          response: 'ON',
+          note: 'Confirm landing lights are ON for approach and landing.',
+        },
+        {
+          id: 'ej-bl-ga-alt',
+          challenge: 'Go-Around Altitude',
+          response: 'SET',
+          note: 'Verify missed-approach altitude is set in the flight guidance altitude selector.',
+        },
+      ],
+    },
+    {
+      id: 'after-landing',
+      title: 'After Landing',
+      trigger: 'Vacated landing runway',
+      items: [
+        {
+          id: 'ej-al-lights',
+          challenge: 'Landing & Strobe Lights',
+          response: 'OFF',
+          note: 'Switch landing and strobe lights OFF after vacating the runway.',
+        },
+        {
+          id: 'ej-al-spdbrk',
+          challenge: 'Speedbrake',
+          response: 'RETRACTED',
+          note: 'Confirm speedbrake lever is CLOSED and spoilers are retracted.',
+        },
+        {
+          id: 'ej-al-flaps',
+          challenge: 'Flaps',
+          response: 'UP (0)',
+          note: 'Retract flaps to 0 (or leave as required for slush/icing inspection).',
+        },
+        {
+          id: 'ej-al-xpdr',
+          challenge: 'Transponder / TCAS',
+          response: 'STBY / AS REQUIRED',
+          note: 'Set transponder / TCAS to STBY or ground mode as required by airport procedures.',
+        },
+        {
+          id: 'ej-al-apu',
+          challenge: 'APU',
+          response: 'START / RUNNING',
+          note: 'Start the APU as required prior to gate arrival.',
+        },
+        {
+          id: 'ej-al-ice',
+          challenge: 'Ice Protection',
+          response: 'OFF / AS REQUIRED',
+          note: 'Switch engine and wing ice protection OFF or as required for taxi-in.',
+        },
+      ],
+    },
+    {
+      id: 'parking-securing',
+      title: 'Parking & Securing',
+      trigger: 'Parked at gate / stand',
+      items: [
+        {
+          id: 'ej-ps-park-brk',
+          challenge: 'Parking Brake',
+          response: 'SET (ON)',
+          note: 'Confirm parking brake is set ON before shutting down engines.',
+        },
+        {
+          id: 'ej-ps-power',
+          challenge: 'APU / GPU Power',
+          response: 'CONNECTED',
+          note: 'Verify APU generator or external GPU is supplying electrical power.',
+        },
+        {
+          id: 'ej-ps-engines',
+          challenge: 'Engine Start / Stop Selectors',
+          response: 'STOP',
+          note: 'Rotate Engine 1 and Engine 2 start/stop selectors to STOP.',
+        },
+        {
+          id: 'ej-ps-belts-beacon',
+          challenge: 'Seat Belts & Beacon Light',
+          response: 'OFF',
+          note: 'Switch Fasten Belts sign and anti-collision beacon light OFF once engines spool down.',
+        },
+        {
+          id: 'ej-ps-fuel-pumps',
+          challenge: 'Fuel Pumps',
+          response: 'OFF',
+          note: 'Verify electric fuel pumps are set OFF or AUTO as required.',
+        },
+        {
+          id: 'ej-ps-hyd-pumps',
+          challenge: 'Hydraulic Pumps',
+          response: 'OFF / AUTO',
+          note: 'Verify electric hydraulic pumps are OFF / AUTO as required for parking.',
+        },
+        {
+          id: 'ej-ps-chocks',
+          challenge: 'Chocks',
+          response: 'IN PLACE',
+          note: 'Confirm wheel chocks are positioned before releasing parking brake if required.',
+        },
+        {
+          id: 'ej-ps-ext-lt',
+          challenge: 'External Lights',
+          response: 'OFF',
+          note: 'Switch remaining exterior lights OFF as required.',
+        },
+      ],
+    },
+  ]),
+});
+
+export const AIRCRAFT_CHECKLISTS = Object.freeze([
+  A330_CHECKLIST,
+  A350_CHECKLIST,
+  A350_ENHANCED_CHECKLIST,
+  B777_CHECKLIST,
+  EJETS_CHECKLIST,
+]);
 
 /**
  * Prerequisite checklist phases expected to be completed when each OOOI event is detected.
@@ -1607,9 +2064,10 @@ export const OOOI_PREREQUISITE_PHASES = Object.freeze({
 const A330_VARIANT_RE = /(?:^|[^A-Z0-9])(?:A?33(?:0|2|3|8|9|F))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
 const A350_VARIANT_RE = /(?:^|[^A-Z0-9])(?:A?35(?:0|9|K|F))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
 const B777_VARIANT_RE = /(?:^|[^A-Z0-9])(?:B?77(?:7|2|3|L|W|F|X|8|9))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
+const EJETS_VARIANT_RE = /(?:^|[^A-Z0-9])(?:(?:ERJ|EMB|EMBRAER)[-\s]?(?:170|175|190|195)|E-?(?:170|175|190|195|290|295|75[LS]))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
 
 /**
- * Match an aircraft type/variant string (e.g. "A332", "A359", "A35K", "B77W", "B777-300ER")
+ * Match an aircraft type/variant string (e.g. "A332", "A359", "A35K", "B77W", "E190", "E75L", "E295")
  * to its corresponding checklist family pack, or null if no pack is registered yet.
  */
 export function resolveChecklistFamily(aircraft) {
@@ -1619,6 +2077,7 @@ export function resolveChecklistFamily(aircraft) {
   if (A330_VARIANT_RE.test(normalized)) return A330_CHECKLIST;
   if (A350_VARIANT_RE.test(normalized)) return A350_CHECKLIST;
   if (B777_VARIANT_RE.test(normalized)) return B777_CHECKLIST;
+  if (EJETS_VARIANT_RE.test(normalized)) return EJETS_CHECKLIST;
   return null;
 }
 
@@ -1628,6 +2087,43 @@ export function getChecklistPack(packId) {
 
 export function listChecklistPacks() {
   return AIRCRAFT_CHECKLISTS;
+}
+
+export const DEFAULT_CHECKLIST_REMINDERS_ENABLED = false;
+export const CHECKLIST_REMINDERS_STORAGE_KEY = 'akiefb-checklist-reminders';
+
+/**
+ * Determine whether the active checklist session legitimately applies to the current flight.
+ * Applies ONLY when:
+ *   1. The pilot explicitly selected a checklist pack manually (`manualPackOverride === true`), OR
+ *   2. The OFP aircraft type Auto-Matches the active checklist family (`A330`, `A350`, `B777`, `EJETS`, etc.).
+ * Unmatched/unsupported OFP aircraft types never fall back to an unrelated default checklist.
+ */
+export function isChecklistApplicableForFlight(aircraft, session) {
+  if (!session?.pack) return false;
+  if (session.manualPackOverride === true) return true;
+  const matched = resolveChecklistFamily(aircraft);
+  if (!matched) return false;
+  return matched.id === session.pack.id || session.pack.familyGroup === matched.id;
+}
+
+/**
+ * Evaluate OOOI prerequisite checklist warnings with both required gates enforced:
+ *   1. "Enable Checklist Reminders" setting is explicitly ON (`remindersEnabled === true`), AND
+ *   2. A valid checklist applies to the current flight (Auto-Matched or manually selected).
+ */
+export function evaluateGatedOooiChecklistWarning(event, session, { aircraft = null, remindersEnabled = DEFAULT_CHECKLIST_REMINDERS_ENABLED } = {}) {
+  if (remindersEnabled !== true || !isChecklistApplicableForFlight(aircraft, session)) {
+    return { incomplete: false, missingPhases: [], messages: [], primaryMessage: null };
+  }
+  return evaluateOooiChecklistWarning(event, session);
+}
+
+/**
+ * Determine whether opening the CHECKLIST page should show the "Checklist Reminders Off" modal notice.
+ */
+export function shouldShowChecklistReminderNotice({ remindersEnabled = DEFAULT_CHECKLIST_REMINDERS_ENABLED, noticeDismissed = false } = {}) {
+  return remindersEnabled !== true && noticeDismissed !== true;
 }
 
 /**

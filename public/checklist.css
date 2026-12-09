@@ -471,6 +471,48 @@
 .checklist-next-btn:hover { background: #15803d; }
 .checklist-next-btn[hidden] { display: none; }
 
+/* Checklist reminders-off notice dialog */
+#checklist-reminder-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px 22px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-family: 'EFB Sans', Arial, sans-serif;
+  letter-spacing: 0;
+}
+#checklist-reminder-dialog .dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+#checklist-reminder-dialog .dialog-heading h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+.checklist-reminder-desc {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.checklist-reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.checklist-reminder-actions button {
+  margin-top: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  font: 600 13px/1 'EFB Sans', Arial, sans-serif;
+}
+
 @media (max-width: 720px) {
   .checklist-layout {
     grid-template-columns: minmax(0, 1fr);

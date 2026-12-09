@@ -1,21 +1,129 @@
 // Interactive QRH / Normal Checklist UI controller (two-column phase sidebar, centered manual cards,
 // and OOOI prerequisite checking).
 import {
+  CHECKLIST_REMINDERS_STORAGE_KEY,
   ChecklistSessionState,
-  evaluateOooiChecklistWarning,
+  DEFAULT_CHECKLIST_REMINDERS_ENABLED,
+  evaluateGatedOooiChecklistWarning,
   getChecklistPack,
   listChecklistPacks,
   resolveChecklistFamily,
+  shouldShowChecklistReminderNotice,
 } from '/checklist-data.js';
 
 const $ = id => document.getElementById(id);
 const STORAGE_PREFIX = 'akiefb-checklist-v1:';
 
+function readChecklistRemindersPref() {
+  try {
+    return localStorage.getItem(CHECKLIST_REMINDERS_STORAGE_KEY) === 'true';
+  } catch {
+    return DEFAULT_CHECKLIST_REMINDERS_ENABLED;
+  }
+}
+
 const state = new ChecklistSessionState(getChecklistPack('A330'));
 let activePlan = null;
 let storageKey = `${STORAGE_PREFIX}session`;
 let uiBound = false;
-let userInteracted = false;
+let reminderUiBound = false;
+let checklistRemindersEnabled = readChecklistRemindersPref();
+let reminderNoticeDismissed = false;
+
+export function getChecklistRemindersEnabled() {
+  return checklistRemindersEnabled;
+}
+
+export function setChecklistRemindersEnabled(enabled) {
+  const next = Boolean(enabled);
+  const turnedOff = checklistRemindersEnabled && !next;
+  checklistRemindersEnabled = next;
+  if (next || turnedOff) {
+    reminderNoticeDismissed = false;
+  }
+  try {
+    localStorage.setItem(CHECKLIST_REMINDERS_STORAGE_KEY, String(next));
+  } catch { /* Session-only fallback. */ }
+  const toggle = $('settings-checklist-reminders');
+  if (toggle) toggle.checked = next;
+  return checklistRemindersEnabled;
+}
+
+function bindReminderControls() {
+  if (reminderUiBound || typeof document === 'undefined') return;
+  reminderUiBound = true;
+
+  const toggle = $('settings-checklist-reminders');
+  if (toggle) {
+    toggle.checked = checklistRemindersEnabled;
+    toggle.onchange = () => {
+      setChecklistRemindersEnabled(toggle.checked);
+    };
+  }
+  document.addEventListener('akiefb:settings-open', () => {
+    const el = $('settings-checklist-reminders');
+    if (el) el.checked = checklistRemindersEnabled;
+  });
+
+  const dialog = $('checklist-reminder-dialog');
+  const closeBtn = $('checklist-reminder-close');
+  const dismissBtn = $('checklist-reminder-dismiss');
+  const openSettingsBtn = $('checklist-reminder-open-settings');
+  const enableBtn = $('checklist-reminder-enable');
+
+  const dismissNotice = () => {
+    reminderNoticeDismissed = true;
+    if (dialog?.open) dialog.close();
+  };
+  if (closeBtn) closeBtn.onclick = dismissNotice;
+  if (dismissBtn) dismissBtn.onclick = dismissNotice;
+  if (enableBtn) {
+    enableBtn.onclick = () => {
+      setChecklistRemindersEnabled(true);
+      if (dialog?.open) dialog.close();
+    };
+  }
+  if (openSettingsBtn) {
+    openSettingsBtn.onclick = () => {
+      reminderNoticeDismissed = true;
+      if (dialog?.open) dialog.close();
+      document.dispatchEvent(new CustomEvent('akiefb:open-settings-tab', {
+        detail: { tab: 'simulator', focusId: 'settings-checklist-reminders' },
+      }));
+    };
+  }
+  if (dialog) {
+    dialog.addEventListener('cancel', () => {
+      reminderNoticeDismissed = true;
+    });
+    dialog.addEventListener('click', event => {
+      if (event.target !== dialog) return;
+      const { top, right, bottom, left } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        dismissNotice();
+      }
+    });
+  }
+}
+
+function maybeShowReminderOffNotice() {
+  if (typeof document === 'undefined') return false;
+  if (!shouldShowChecklistReminderNotice({
+    remindersEnabled: checklistRemindersEnabled,
+    noticeDismissed: reminderNoticeDismissed,
+  })) {
+    return false;
+  }
+  const dialog = $('checklist-reminder-dialog');
+  if (!dialog || dialog.open || document.querySelector('dialog[open]')) return false;
+  dialog.showModal();
+  $('checklist-reminder-enable')?.focus();
+  return true;
+}
+
+if (typeof document !== 'undefined') {
+  bindReminderControls();
+}
 
 function flightKeyOf(plan) {
   if (!plan?.flight) return 'session';
@@ -113,7 +221,6 @@ function renderSidebar() {
 
     btn.append(dot, label, count);
     btn.onclick = () => {
-      userInteracted = true;
       if (state.setActivePhase(phase.id)) {
         saveState();
         renderAll({ scrollToActive: false });
@@ -207,7 +314,6 @@ function renderPhaseItems({ scrollToActive = false } = {}) {
 
       card.append(check, body);
       card.onclick = () => {
-        userInteracted = true;
         const result = state.toggleItem(item.id);
         if (!result) return;
         saveState();
@@ -233,7 +339,6 @@ function renderPhaseItems({ scrollToActive = false } = {}) {
     if (nextObj) {
       nextBtn.textContent = `Next: ${nextObj.title} ›`;
       nextBtn.onclick = () => {
-        userInteracted = true;
         state.setActivePhase(nextObj.id);
         saveState();
         renderAll({ scrollToActive: false });
@@ -267,7 +372,6 @@ function bindChecklistUi() {
 
   if (select) {
     select.onchange = () => {
-      userInteracted = true;
       const pack = getChecklistPack(select.value);
       state.selectManualPack(pack);
       saveState();
@@ -278,7 +382,6 @@ function bindChecklistUi() {
   }
   if (autoBtn) {
     autoBtn.onclick = () => {
-      userInteracted = true;
       state.resetToAutoMatch(activePlan?.flight?.aircraft);
       saveState();
       renderAll({ scrollToActive: false });
@@ -288,7 +391,6 @@ function bindChecklistUi() {
   }
   if (resetPhaseBtn) {
     resetPhaseBtn.onclick = () => {
-      userInteracted = true;
       state.resetPhase();
       saveState();
       renderAll({ scrollToActive: false });
@@ -296,7 +398,6 @@ function bindChecklistUi() {
   }
   if (resetAllBtn) {
     resetAllBtn.onclick = () => {
-      userInteracted = true;
       state.resetAll();
       saveState();
       renderAll({ scrollToActive: false });
@@ -310,7 +411,6 @@ export function setChecklistPlan(plan) {
   const isNewFlight = nextKey !== storageKey;
   if (isNewFlight) {
     storageKey = nextKey;
-    userInteracted = false;
     state.syncPlanAircraft(plan?.flight?.aircraft, { isNewFlight: true });
     loadState();
   } else {
@@ -320,23 +420,22 @@ export function setChecklistPlan(plan) {
 }
 
 export function refreshChecklist() {
+  bindReminderControls();
   bindChecklistUi();
-  userInteracted = true;
   loadState();
   renderAll({ scrollToActive: false });
+  maybeShowReminderOffNotice();
 }
 
 /**
  * Evaluate prerequisite checklists for an OOOI event ('out'|'off'|'on'|'in').
- * Active whenever the flight's aircraft matches the active checklist family (e.g. A330/A350/B777),
- * the crew manually selected a checklist pack, or the crew has actively opened/used the Checklist.
+ * Fires ONLY when:
+ *   1. "Enable Checklist Reminders" in Settings is ON (`true`), AND
+ *   2. A valid checklist applies to the current flight (Auto-Matched or manually selected).
  */
 export function checkOooiChecklistPrerequisites(event) {
-  const matched = resolveChecklistFamily(activePlan?.flight?.aircraft);
-  const packMatches = Boolean(matched && (matched.id === state.pack.id || state.pack.familyGroup === matched.id));
-  const applicable = Boolean(packMatches || state.manualPackOverride || userInteracted);
-  if (!applicable) {
-    return { incomplete: false, missingPhases: [], messages: [], primaryMessage: null };
-  }
-  return evaluateOooiChecklistWarning(event, state);
+  return evaluateGatedOooiChecklistWarning(event, state, {
+    aircraft: activePlan?.flight?.aircraft,
+    remindersEnabled: checklistRemindersEnabled,
+  });
 }

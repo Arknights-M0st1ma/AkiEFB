@@ -280,6 +280,10 @@ export class OpsRecorder {
       planned: resolvedPlanned,
       plannedDurations: { airborneSec: plannedAirborneSec, blockSec: plannedBlockSec },
       actual: Object.fromEntries(Object.keys(plannedTimes).map(key => [key, live?.events[key]?.unix ?? null])),
+      actualSources: Object.fromEntries(Object.keys(plannedTimes).map(key => {
+        const ev = live?.events[key];
+        return [key, ev && finite(ev.unix) ? (ev.source === 'manual' ? 'manual' : 'auto') : null];
+      })),
       clockSource: live?.timeSource ?? 'simulator',
       fuel: {
         taxiOut: { actual: usedKg('out', 'off'), planned: planKg(planned.fuel?.taxi) },
@@ -300,4 +304,16 @@ export class OpsRecorder {
     this.landing = null;
     return this.report;
   }
+}
+
+export function syncReportOooi(report, live) {
+  if (!report || !live?.events) return false;
+  report.actual ??= { out: null, off: null, on: null, in: null };
+  report.actualSources ??= { out: null, off: null, on: null, in: null };
+  for (const key of Object.keys(plannedTimes)) {
+    const ev = live.events[key];
+    report.actual[key] = finite(ev?.unix) ? ev.unix : null;
+    report.actualSources[key] = ev && finite(ev.unix) ? (ev.source === 'manual' ? 'manual' : 'auto') : null;
+  }
+  return true;
 }

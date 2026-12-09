@@ -146,6 +146,12 @@ export function summarizeOpsReport(report) {
       on: finite(actual.on) ? actual.on : null,
       in: finite(actual.in) ? actual.in : null,
     },
+    actualSources: {
+      out: report.actualSources?.out ?? (finite(actual.out) ? 'auto' : null),
+      off: report.actualSources?.off ?? (finite(actual.off) ? 'auto' : null),
+      on: report.actualSources?.on ?? (finite(actual.on) ? 'auto' : null),
+      in: report.actualSources?.in ?? (finite(actual.in) ? 'auto' : null),
+    },
     blockSec,
     airborneSec,
     landingRateFpm: finite(firstContact?.rateFpm) ? Math.round(firstContact.rateFpm) : null,

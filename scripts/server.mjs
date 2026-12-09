@@ -5,12 +5,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createPlanStore } from '../src/plan-store.mjs';
-import { OpsRecorder, matchTouchdownRunway } from '../src/ops.mjs';
+import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
 import { chartProcedureQuery, chartQuery, readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readGroundNavdata } from '../src/navdata.mjs';
 import { createDepartureData } from '../src/departure-data.mjs';
-import { Cabin, validCabinVolume } from '../src/cabin.mjs';
+import { Cabin, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
 import { createWxData } from '../src/wx-data.mjs';
 import { createRadarData } from '../src/radar-data.mjs';
@@ -46,9 +46,10 @@ const manualsPath = await readFile(new URL('../.local/manuals-path.txt', import.
   return '';
 });
 const manualsDirectory = process.env.AKIEFB_MANUALS_PATH || manualsPath.replace(/^\uFEFF/u, '').trim() || fileURLToPath(localManuals);
-// The launcher supplies a per-process key over its private stdin pipe.
+// The launcher supplies a per-process key (and optional native audio endpoint) over its private stdin pipe.
 let launcherKey;
 let launcherSession;
+let launcherAudio;
 function validResourceSession(session) {
   return typeof session?.login === 'string' && session.login
     && typeof session.token === 'string' && /^ghu_[A-Za-z0-9]+$/u.test(session.token)
@@ -56,13 +57,18 @@ function validResourceSession(session) {
 }
 try {
   if (!process.stdin.isTTY && process.argv.includes('--launcher-auth')) {
-    const { key, session } = JSON.parse(readFileSync(0, 'utf8'));
+    const { key, session, audio } = JSON.parse(readFileSync(0, 'utf8'));
     if (typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key)) {
       launcherKey = key;
       if (validResourceSession(session)) launcherSession = session;
+      if (validBridgeAudioConfig(audio)) launcherAudio = audio;
     }
   }
 } catch { /* Standalone mode can still serve local features. */ }
+if (!launcherAudio) {
+  const envAudio = { url: process.env.AKIEFB_BRIDGE_AUDIO_URL, token: process.env.AKIEFB_BRIDGE_AUDIO_TOKEN };
+  if (validBridgeAudioConfig(envAudio)) launcherAudio = envAudio;
+}
 let githubAccess = createGitHubAccess({ initialSession: launcherSession });
 launcherSession = undefined;
 let loginRequestUntil = 0;
@@ -87,6 +93,9 @@ try {
 } catch(e) {if(e.code!=='ENOENT')console.warn('Navlog records could not be loaded:',e.message);}
 const simulators = {xplane:new XPlaneService({navlogRecords}),msfs2024:new MsfsService({navlogRecords})};
 let simulator = simulators.xplane;
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const appVersion = String(process.env.AKIEFB_APP_VERSION || pkg.version || '0.0.0').trim();
+const bootId = String(process.env.AKIEFB_BOOT_ID || randomUUID()).trim();
 const bridgeId = randomUUID(), flightPreviews = new Map();
 let activeFlight = null;
 const conclusionFile = new URL('../.local/flight-conclusion.json', import.meta.url);
@@ -121,7 +130,12 @@ function currentRecoverySummary() {
 function oooiSignature(live) {
   const e = live?.events;
   if (!e) return '';
-  return [e.out?.unix ?? '', e.off?.unix ?? '', e.on?.unix ?? '', e.in?.unix ?? ''].join('|');
+  return [
+    `${e.out?.unix ?? ''}:${e.out?.source ?? ''}`,
+    `${e.off?.unix ?? ''}:${e.off?.source ?? ''}`,
+    `${e.on?.unix ?? ''}:${e.on?.source ?? ''}`,
+    `${e.in?.unix ?? ''}:${e.in?.source ?? ''}`,
+  ].join('|');
 }
 function scheduleSessionSave(immediate = false) {
   if (pendingRecovery) return;
@@ -139,10 +153,10 @@ function scheduleSessionSave(immediate = false) {
   const snapshot = buildSessionSnapshot({ activeFlight, simulator, ops, cabin, now });
   void sessionStore.save(snapshot).catch(error => console.warn('Flight session save failed:', error.message));
 }
-const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, flight: activeFlight, seenEvents, recovery: currentRecoverySummary() });
-const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, flightId: activeFlight?.id ?? null, ops: opsState(), recovery: currentRecoverySummary() });
+const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, appVersion, bootId, flight: activeFlight, seenEvents, recovery: currentRecoverySummary() });
+const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, appVersion, bootId, flightId: activeFlight?.id ?? null, ops: opsState(), recovery: currentRecoverySummary() });
 let xplaneTarget = [process.env.XPLANE_HOST || '127.0.0.1',Number(process.env.XPLANE_PORT || 8086)];
-const cabin = new Cabin();
+const cabin = new Cabin({ play: launcherAudio ? createBridgeAudioPlayer(launcherAudio) : playOnPc });
 const cabinPacks = createGitHubCabinPacks({ cabin, token: () => githubAccess.launcherSession()?.token });
 const events = new EventEmitter();
 events.on('state', state => {
@@ -329,8 +343,14 @@ async function jsonBody(req) {
   return JSON.parse(body || '{}');
 }
 const server = createServer(async (req, res) => {
+  res.setHeader('X-AkiEFB-Version', appVersion);
+  res.setHeader('X-AkiEFB-Boot-Id', bootId);
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/status' && req.method === 'GET') {
+      flightReply(res, 200, { ok: true, version: appVersion, bootId, bridgeId });
+      return;
+    }
     if (url.pathname === '/api/github/login' && ['GET', 'POST'].includes(req.method)) {
       if (!isLocalAccessRequest(req) || (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}`)) {
         res.writeHead(403, accessHeaders).end();
@@ -504,6 +524,23 @@ const server = createServer(async (req, res) => {
             scheduleSessionSave(true); break;
           }
           case '/api/xplane/out': simulator.markOut(); scheduleSessionSave(true); break;
+          case '/api/xplane/oooi': {
+            simulator.editOooi(b);
+            if (ops?.report && ops.id === activeFlight?.id) {
+              syncReportOooi(ops.report, simulator.live);
+              lastConclusion = ops.report;
+              void appData.saveOpsReport(ops.report).catch(error => console.warn('OPS history update failed:', error.message));
+              const json = JSON.stringify(ops.report);
+              conclusionSave = conclusionSave.catch(() => {}).then(async () => {
+                await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
+                const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
+                await writeFile(temp, json);
+                await rename(temp, conclusionFile);
+              });
+            }
+            scheduleSessionSave(true);
+            break;
+          }
           default: throw new Error('Unknown action');
         }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(telemetryState()));

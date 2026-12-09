@@ -55,7 +55,7 @@ function svg(tag, attrs) {
   return node;
 }
 
-function timingRows(planned, actual) {
+function timingRows(planned, actual, actualSources) {
   $('ops-times').replaceChildren(...['out', 'off', 'on', 'in'].map(key => {
     const card = element('div');
     card.className = 'time';
@@ -66,7 +66,18 @@ function timingRows(planned, actual) {
     const difference = delta == null ? '—' : delta === 0 ? 'On time' : `${signed.format(delta)} min`;
     const label = element('span', difference);
     label.className = 'delta';
-    head.append(element('strong', key.toUpperCase()), label);
+    const titleWrap = element('span');
+    titleWrap.className = 'time-title';
+    titleWrap.append(element('strong', key.toUpperCase()));
+    if (finite(actual[key])) {
+      const src = actualSources?.[key] === 'manual' ? 'manual' : 'auto';
+      const badge = element('span', src === 'manual' ? 'MAN' : 'AUTO');
+      badge.className = 'oooi-src';
+      badge.dataset.source = src;
+      badge.title = src === 'manual' ? 'Manually entered by pilot' : 'Auto-detected from simulator telemetry';
+      titleWrap.append(badge);
+    }
+    head.append(titleWrap, label);
     card.append(head, element('b', utc(actual[key])), element('small', `Plan ${utc(planned[key])}`));
     return card;
   }));
@@ -369,7 +380,7 @@ function renderLanding(landing) {
   renderWind(location?.wind);
   $('ops-contact-rows').replaceChildren(...(landing?.contacts ?? []).map((contact, index) => {
     const row = element('tr');
-    row.append(element('td', index ? `Bounce ${index}` : 'First'), element('td', `${contact.offsetSec.toFixed(2)} s`),
+    row.append(element('td', index ? `Bounce ${index}` : 'First'), element('td', finite(contact.offsetSec) ? `${contact.offsetSec.toFixed(2)} s` : '—'),
       element('td', fpm(contact.rateFpm)), element('td', g(contact.peakG)));
     return row;
   }));
@@ -425,7 +436,7 @@ function renderFlight() {
     field.append(element('dt', label), value);
     return field;
   }));
-  timingRows(planned, actual);
+  timingRows(planned, actual, report.actualSources);
   renderFuel(report.fuel);
 }
 

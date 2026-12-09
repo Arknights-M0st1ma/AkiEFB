@@ -917,6 +917,13 @@
               <input id="settings-icing-popup" type="checkbox" checked>
             </label>
           </div>
+          <div class="settings-section">
+            <h3>Checklist</h3>
+            <label class="settings-switch">
+              <span>Enable Checklist Reminders</span>
+              <input id="settings-checklist-reminders" type="checkbox">
+            </label>
+          </div>
         </section>
 
         <section id="settings-pane-map" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-map" hidden>
@@ -1103,6 +1110,18 @@
   </div>
   <div class="oooi-progress" aria-hidden="true"><i id="oooi-progress"></i></div>
 </dialog>
+<dialog id="checklist-reminder-dialog" aria-labelledby="checklist-reminder-title" aria-describedby="checklist-reminder-desc">
+  <div class="dialog-heading">
+    <h2 id="checklist-reminder-title">Checklist Reminders Off</h2>
+    <button type="button" class="icon-button" id="checklist-reminder-close" aria-label="Close notice">×</button>
+  </div>
+  <p id="checklist-reminder-desc" class="checklist-reminder-desc">OOOI checklist reminders are currently turned off in Settings.</p>
+  <div class="checklist-reminder-actions">
+    <button type="button" class="secondary" id="checklist-reminder-dismiss">Dismiss</button>
+    <button type="button" class="secondary" id="checklist-reminder-open-settings">Open Settings</button>
+    <button type="button" class="primary" id="checklist-reminder-enable">Turn On</button>
+  </div>
+</dialog>
 <dialog id="metar-dialog" aria-labelledby="metar-title" aria-describedby="metar-new-text metar-old-text">
   <div class="metar-body">
     <p class="metar-eyebrow"><i aria-hidden="true"></i><span>METAR</span></p>
@@ -1172,6 +1191,16 @@
   <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
 </dialog>
 <div class="efb-alert-stage" aria-live="assertive">
+  <section id="version-update-banner" class="version-update-banner" role="alert" aria-live="polite" hidden>
+    <svg class="version-update-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span id="version-update-text" class="version-update-text"></span>
+    <div class="version-update-actions">
+      <button id="version-update-reload" type="button" class="version-update-reload">Reload Now</button>
+      <button id="version-update-dismiss" type="button" class="version-update-dismiss" aria-label="Dismiss update notice">Later</button>
+    </div>
+  </section>
   <button id="runway-alert-banner" class="runway-alert-banner" type="button" role="alert" hidden>
     <span class="runway-alert-icon" aria-hidden="true">⚠</span>
     <strong id="runway-alert-title" class="runway-alert-title">APPROACHING RWY —</strong>

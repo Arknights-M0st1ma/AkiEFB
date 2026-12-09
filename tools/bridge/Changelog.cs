@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.13.0", "9 Dec 2026", new string[]
+            {
+                "Manual OOOI UTC editing on OTP with AUTO/MAN provenance badges",
+                "Native in-process Bridge cabin audio engine (zero PowerShell)",
+                "Embraer E-Jets (E170/175/190/195) 9-phase Normal Checklist",
+                "Default-OFF Checklist Reminders toggle & unmatched-aircraft gate",
+                "Persist GitHub auth in LocalAppData across Bridge upgrades",
+                "Frontend version mismatch banner with cache-bypass reload",
+            }),
             new ReleaseNote("0.12.0", "8 Dec 2026", new string[]
             {
                 "Interactive Normal Checklists for A330, A350, and B777 fleets",
@@ -58,15 +67,6 @@ namespace AkiEFB
                 "Dedicated Manuals tab in Bridge with logos and offline cache",
                 "Strict GitHub Sign-In Only access for manuals and voice packs",
                 "Redesigned Light and Night Flight Recovery dialog in Bridge",
-            }),
-            new ReleaseNote("0.8.0", "4 Dec 2026", new string[]
-            {
-                "Incremental Range updates, China mirrors, and themed update dialog",
-                "Manual doors_closed announcement trigger across all 9 cabin packs",
-                "Opt-in Minimize to tray on close with single-instance restore",
-                "Flight session auto-save and 1-hour recovery in launcher and EFB",
-                "Historical flight track on MAP with Track toggle and Clear Track",
-                "WCAG AA text contrast and dialog theming across all 15 airlines",
             }),
         };
     }

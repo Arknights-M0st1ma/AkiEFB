@@ -24,6 +24,12 @@ namespace AkiEFB.Bridge
             return DateTime.UtcNow >= new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(expiresAt);
         }
 
+        public bool CanRefresh()
+        {
+            return !String.IsNullOrEmpty(refreshToken)
+                && DateTime.UtcNow < new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(refreshExpiresAt);
+        }
+
         public string Serialize()
         {
             return new JavaScriptSerializer().Serialize(this);
@@ -37,15 +43,36 @@ namespace AkiEFB.Bridge
 
     internal static class GitHubSessionStore
     {
-        static string PathFor(string root) { return Path.Combine(root, ".local", "github-login.bin"); }
-
-        public static GitHubSession Load(string root)
+        public static string ResolveAppDataDir()
         {
+            string envOverride = Environment.GetEnvironmentVariable("AKIEFB_APPDATA_DIR");
+            if (!String.IsNullOrWhiteSpace(envOverride)) return Path.GetFullPath(envOverride.Trim());
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (String.IsNullOrWhiteSpace(local)) local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (String.IsNullOrWhiteSpace(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Path.Combine(local, "AkiEFB");
+        }
+
+        public static string PrimaryPath()
+        {
+            return Path.Combine(ResolveAppDataDir(), "github-login.bin");
+        }
+
+        public static string LegacyPath(string root)
+        {
+            return String.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, ".local", "github-login.bin");
+        }
+
+        static GitHubSession ReadFromPath(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
             try
             {
-                byte[] protectedData = File.ReadAllBytes(PathFor(root));
+                byte[] protectedData = File.ReadAllBytes(path);
                 byte[] data = ProtectedData.Unprotect(protectedData, null, DataProtectionScope.CurrentUser);
-                return new JavaScriptSerializer().Deserialize<GitHubSession>(Encoding.UTF8.GetString(data));
+                var session = new JavaScriptSerializer().Deserialize<GitHubSession>(Encoding.UTF8.GetString(data));
+                if (session == null || String.IsNullOrEmpty(session.login) || String.IsNullOrEmpty(session.token)) return null;
+                return session;
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
@@ -54,9 +81,26 @@ namespace AkiEFB.Bridge
             catch (InvalidOperationException) { return null; }
         }
 
+        public static GitHubSession Load(string root)
+        {
+            GitHubSession primary = ReadFromPath(PrimaryPath());
+            if (primary != null) return primary;
+
+            string legacyPath = LegacyPath(root);
+            GitHubSession legacy = ReadFromPath(legacyPath);
+            if (legacy != null)
+            {
+                // Automatic one-time migration from legacy relative .local/ store into stable %LOCALAPPDATA%\AkiEFB\.
+                try { Save(root, legacy); }
+                catch { /* Keep functioning even if AppData write fails transiently. */ }
+                return legacy;
+            }
+            return null;
+        }
+
         public static void Save(string root, GitHubSession session)
         {
-            string path = PathFor(root);
+            string path = PrimaryPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -66,13 +110,85 @@ namespace AkiEFB.Bridge
                 if (File.Exists(path)) File.Replace(temp, path, null);
                 else File.Move(temp, path);
             }
-            finally { File.Delete(temp); }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
         }
 
         public static void Forget(string root)
         {
-            try { File.Delete(PathFor(root)); }
-            catch (DirectoryNotFoundException) { }
+            string[] paths = new string[] { PrimaryPath(), LegacyPath(root) };
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if (String.IsNullOrWhiteSpace(paths[i])) continue;
+                try { if (File.Exists(paths[i])) File.Delete(paths[i]); }
+                catch (DirectoryNotFoundException) { }
+            }
+        }
+
+        /// <summary>
+        /// Silently resumes/refreshes a saved GitHub session using scripts/github-login.mjs --resume
+        /// without prompting the user. Persists refreshed or rotated tokens into AppData.
+        /// </summary>
+        public static Task<GitHubSession> ResumeQuietAsync(string root, string node, GitHubSession saved)
+        {
+            return Task.Run(delegate()
+            {
+                if (saved == null || String.IsNullOrWhiteSpace(root) || String.IsNullOrWhiteSpace(node)) return null;
+                Process child = null;
+                try
+                {
+                    var info = new ProcessStartInfo(node, "\"scripts/github-login.mjs\" --resume")
+                    {
+                        WorkingDirectory = root,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        StandardOutputEncoding = Encoding.UTF8,
+                    };
+                    child = Process.Start(info);
+                    child.StandardInput.WriteLine(saved.Serialize());
+                    child.StandardInput.Close();
+                    var json = new JavaScriptSerializer();
+                    string line;
+                    while ((line = child.StandardOutput.ReadLine()) != null)
+                    {
+                        var message = json.Deserialize<Dictionary<string, object>>(line);
+                        if (message == null) continue;
+                        string state = message.ContainsKey("state") ? message["state"] as string : null;
+                        if (state == "authorized" && message.ContainsKey("session"))
+                        {
+                            var renewed = json.ConvertToType<GitHubSession>(message["session"]);
+                            if (renewed != null && !renewed.IsExpired() && !String.IsNullOrEmpty(renewed.token))
+                            {
+                                try { Save(root, renewed); } catch { }
+                                return renewed;
+                            }
+                        }
+                        object rotated;
+                        if (message.TryGetValue("renewed", out rotated) && rotated != null)
+                        {
+                            var rotatedSession = json.ConvertToType<GitHubSession>(rotated);
+                            if (rotatedSession != null && !String.IsNullOrEmpty(rotatedSession.token))
+                            {
+                                try { Save(root, rotatedSession); } catch { }
+                            }
+                        }
+                    }
+                    return null;
+                }
+                catch { return null; }
+                finally
+                {
+                    if (child != null)
+                    {
+                        try { if (!child.HasExited) child.Kill(); } catch { }
+                        child.Dispose();
+                    }
+                }
+            });
         }
     }
 
@@ -117,7 +233,7 @@ namespace AkiEFB.Bridge
             _openGitHub = new Button { Text = "Open GitHub", Bounds = new Rectangle(289, 116, 99, 32), Visible = false };
             var saved = GitHubSessionStore.Load(root);
             _remember = new CheckBox {
-                Text = "Remember me on this PC", Bounds = new Rectangle(22, 160, 366, 27), Checked = saved != null,
+                Text = "Remember me on this PC", Bounds = new Rectangle(22, 160, 366, 27), Checked = true,
             };
             _signIn = new Button {
                 Text = "Sign in with GitHub", Bounds = new Rectangle(22, 204, 172, 35), Enabled = node != null,

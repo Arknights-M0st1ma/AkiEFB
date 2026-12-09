@@ -69,3 +69,9 @@ export function currentLive() {
   const fresh = streamLive && snapshot?.connection==='connected' && Date.now()-(snapshot.latest?.receivedAtMs ?? 0)<5000;
   return { snapshot, fresh };
 }
+
+export function applyLiveSnapshot(next) {
+  if (!next || typeof next !== 'object') return;
+  snapshot = next;
+  renderTelemetry();
+}

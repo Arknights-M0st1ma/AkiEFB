@@ -1,19 +1,26 @@
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
   AIRCRAFT_CHECKLISTS,
+  CHECKLIST_REMINDERS_STORAGE_KEY,
   ChecklistSessionState,
+  DEFAULT_CHECKLIST_REMINDERS_ENABLED,
   OOOI_PREREQUISITE_PHASES,
+  evaluateGatedOooiChecklistWarning,
   evaluateOooiChecklistWarning,
   getChecklistPack,
+  isChecklistApplicableForFlight,
   listChecklistPacks,
   resolveChecklistFamily,
+  shouldShowChecklistReminderNotice,
 } from '../public/checklist-data.js';
 
 const CJK_RE = /[\u4e00-\u9fff]/u;
 const CREW_ROLE_RE = /\b(?:PF|PM|CM1|CM2|pilot flying|pilot monitoring)\b|\(Both\)/iu;
 
-test('resolveChecklistFamily matches Airbus A330, A350, and Boeing B777 variants and rejects unrelated types', () => {
+test('resolveChecklistFamily matches Airbus A330, A350, Boeing B777, and Embraer E-Jets variants and rejects unrelated types', () => {
   const a330Matching = [
     'A330', 'A332', 'A333', 'A338', 'A339', 'A33F',
     'A330-200', 'A330-300', 'A330-800', 'A330-900', 'A330-200F', 'A330-900neo',
@@ -47,7 +54,18 @@ test('resolveChecklistFamily matches Airbus A330, A350, and Boeing B777 variants
     assert.equal(pack.id, 'B777');
   }
 
-  for (const other of ['A320', 'A321', 'B350', 'C350', 'B737', 'B738', 'B744', 'B763', 'B787', 'B789', 'E195', 'C172', '', null, undefined]) {
+  const ejetsMatching = [
+    'E170', 'E175', 'E75L', 'E75S', 'E190', 'E195', 'E290', 'E295',
+    'ERJ170', 'ERJ175', 'ERJ190', 'ERJ195', 'ERJ-175', 'EMB-190',
+    'Embraer 195', 'E190-100LR', 'E195-E2', 'e75l', ' E190 ',
+  ];
+  for (const code of ejetsMatching) {
+    const pack = resolveChecklistFamily(code);
+    assert.ok(pack, `Expected ${code} to match EJETS checklist pack`);
+    assert.equal(pack.id, 'EJETS');
+  }
+
+  for (const other of ['A320', 'A321', 'B350', 'C350', 'B737', 'B738', 'B744', 'B763', 'B787', 'B789', 'E135', 'E145', 'ERJ145', 'E55P', 'C172', '', null, undefined]) {
     assert.equal(resolveChecklistFamily(other), null, `Expected ${String(other)} not to match any checklist`);
   }
 });
@@ -335,6 +353,83 @@ test('Boeing B777 FCOM Chapter NC checklist has all 10 phases, 45 English strict
   assert.equal(evaluateOooiChecklistWarning('in', session).incomplete, false);
 });
 
+test('Embraer E-Jets checklist has all 9 phases, 61 English strictly-manual items, and OOOI rules', () => {
+  const ejets = getChecklistPack('EJETS');
+  assert.equal(ejets.id, 'EJETS');
+  assert.ok(listChecklistPacks().some(p => p.id === 'EJETS'), 'EJETS must be registered in listChecklistPacks()');
+  assert.deepEqual(
+    ejets.phases.map(p => p.id),
+    [
+      'safety-power-on',
+      'before-start',
+      'after-start-before-taxi',
+      'before-takeoff',
+      'after-takeoff-climb',
+      'descent-approach',
+      'before-landing',
+      'after-landing',
+      'parking-securing',
+    ],
+  );
+  assert.deepEqual(
+    ejets.phases.map(p => p.items.length),
+    [9, 9, 7, 6, 5, 5, 6, 6, 8],
+  );
+
+  const ids = new Set();
+  for (const phase of ejets.phases) {
+    assert.ok(phase.title && !CJK_RE.test(phase.title), `English phase title: ${phase.title}`);
+    for (const item of phase.items) {
+      assert.ok(item.id && !ids.has(item.id), `Unique item id: ${item.id}`);
+      ids.add(item.id);
+      assert.ok(item.challenge && !CJK_RE.test(item.challenge), `English challenge: ${item.id}`);
+      assert.ok(item.response && !CJK_RE.test(item.response), `English response: ${item.id}`);
+      assert.ok(item.note && !CJK_RE.test(item.note), `English note: ${item.id}`);
+      assert.equal(CREW_ROLE_RE.test(item.response), false, `No crew role in response: ${item.id}`);
+      assert.equal(CREW_ROLE_RE.test(item.note), false, `No crew role in note: ${item.id}`);
+      assert.equal(item.autoDetect, undefined, `Strictly manual: ${item.id}`);
+      assert.equal(item.autoCheck, undefined, `Strictly manual: ${item.id}`);
+    }
+  }
+  assert.equal(ids.size, 61, 'E-Jets normal checklist defines 61 items across 9 phases');
+
+  // Verify OOOI prerequisite checks for Embraer E-Jets
+  const session = new ChecklistSessionState(ejets);
+  const completePhase = phaseId => {
+    for (const item of ejets.phases.find(p => p.id === phaseId).items) {
+      if (!session.isCompleted(item.id)) session.toggleItem(item.id);
+    }
+  };
+
+  assert.deepEqual(evaluateOooiChecklistWarning('out', session).messages, ['Before Start Checklist not complete']);
+  completePhase('before-start');
+  assert.equal(evaluateOooiChecklistWarning('out', session).incomplete, false);
+
+  assert.deepEqual(evaluateOooiChecklistWarning('off', session).messages, ['Before Takeoff Checklist not complete']);
+  completePhase('before-takeoff');
+  assert.equal(evaluateOooiChecklistWarning('off', session).incomplete, false);
+
+  assert.deepEqual(evaluateOooiChecklistWarning('on', session).messages, ['Before Landing Checklist not complete']);
+  completePhase('before-landing');
+  assert.equal(evaluateOooiChecklistWarning('on', session).incomplete, false);
+
+  assert.deepEqual(evaluateOooiChecklistWarning('in', session).messages, ['Parking & Securing Checklist not complete']);
+  completePhase('parking-securing');
+  assert.equal(evaluateOooiChecklistWarning('in', session).incomplete, false);
+
+  // Verify Auto-Match & manual override for E-Jets OFPs
+  const autoSession = new ChecklistSessionState(getChecklistPack('A330'));
+  autoSession.syncPlanAircraft('E75L', { isNewFlight: true });
+  assert.equal(autoSession.pack.id, 'EJETS');
+  assert.equal(autoSession.manualPackOverride, false);
+  autoSession.selectManualPack(getChecklistPack('B777'));
+  assert.equal(autoSession.syncPlanAircraft('E75L', { isNewFlight: false }).overridden, true);
+  assert.equal(autoSession.pack.id, 'B777');
+  autoSession.resetToAutoMatch('E295');
+  assert.equal(autoSession.manualPackOverride, false);
+  assert.equal(autoSession.pack.id, 'EJETS');
+});
+
 test('ChecklistSessionState supports flight plan auto-match, persistent manual override, and Auto-Match reset', () => {
   const session = new ChecklistSessionState(getChecklistPack('A330'));
 
@@ -376,4 +471,79 @@ test('ChecklistSessionState supports flight plan auto-match, persistent manual o
   restored.syncPlanAircraft('A333', { isNewFlight: true });
   assert.equal(restored.manualPackOverride, false);
   assert.equal(restored.pack.id, 'A330');
+});
+
+test('Checklist reminder gate defaults OFF, suppresses unmatched aircraft, and requires both toggle ON and applicable checklist', () => {
+  assert.equal(DEFAULT_CHECKLIST_REMINDERS_ENABLED, false);
+  assert.equal(CHECKLIST_REMINDERS_STORAGE_KEY, 'akiefb-checklist-reminders');
+
+  // 1. Matched aircraft (E190) with reminders OFF (default) -> suppressed on all OOOI events.
+  const ejetsSession = new ChecklistSessionState(getChecklistPack('A330'));
+  ejetsSession.syncPlanAircraft('E190', { isNewFlight: true });
+  assert.equal(ejetsSession.pack.id, 'EJETS');
+  assert.equal(isChecklistApplicableForFlight('E190', ejetsSession), true);
+  for (const ev of ['out', 'off', 'on', 'in']) {
+    const resDefault = evaluateGatedOooiChecklistWarning(ev, ejetsSession, { aircraft: 'E190' });
+    assert.equal(resDefault.incomplete, false, `Default OFF must suppress ${ev}`);
+    const resOff = evaluateGatedOooiChecklistWarning(ev, ejetsSession, { aircraft: 'E190', remindersEnabled: false });
+    assert.equal(resOff.incomplete, false, `Explicit OFF must suppress ${ev}`);
+  }
+
+  // 2. Matched aircraft (E190) with reminders ON -> fires E-Jets prerequisite warnings.
+  assert.deepEqual(
+    evaluateGatedOooiChecklistWarning('out', ejetsSession, { aircraft: 'E190', remindersEnabled: true }).messages,
+    ['Before Start Checklist not complete'],
+  );
+  assert.deepEqual(
+    evaluateGatedOooiChecklistWarning('off', ejetsSession, { aircraft: 'E190', remindersEnabled: true }).messages,
+    ['Before Takeoff Checklist not complete'],
+  );
+
+  // 3. Unmatched/unsupported aircraft (B738, A320, B789, null) even with reminders ON -> suppressed,
+  //    never falling back to default A330 pack!
+  for (const unsupported of ['B738', 'A320', 'B789', 'C172', '', null]) {
+    const unmatchedSession = new ChecklistSessionState(getChecklistPack('A330'));
+    unmatchedSession.syncPlanAircraft(unsupported, { isNewFlight: true });
+    assert.equal(unmatchedSession.pack.id, 'A330'); // default display pack only
+    assert.equal(unmatchedSession.manualPackOverride, false);
+    assert.equal(isChecklistApplicableForFlight(unsupported, unmatchedSession), false);
+    for (const ev of ['out', 'off', 'on', 'in']) {
+      const warn = evaluateGatedOooiChecklistWarning(ev, unmatchedSession, {
+        aircraft: unsupported,
+        remindersEnabled: true,
+      });
+      assert.equal(warn.incomplete, false, `Unsupported aircraft ${String(unsupported)} must suppress ${ev}`);
+    }
+  }
+
+  // 4. Unmatched aircraft (B738) where pilot explicitly manually chooses a checklist + reminders ON -> fires!
+  const manualSession = new ChecklistSessionState(getChecklistPack('A330'));
+  manualSession.syncPlanAircraft('B738', { isNewFlight: true });
+  manualSession.selectManualPack(getChecklistPack('B777'));
+  assert.equal(isChecklistApplicableForFlight('B738', manualSession), true);
+  assert.deepEqual(
+    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B738', remindersEnabled: true }).messages,
+    ['Shutdown Checklist not complete'],
+  );
+  // Still suppressed if reminders are OFF even with manual pack override.
+  assert.equal(
+    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B738', remindersEnabled: false }).incomplete,
+    false,
+  );
+});
+
+test('CHECKLIST reminders-off notice logic and Settings/dialog markup match defaults', () => {
+  assert.equal(shouldShowChecklistReminderNotice({ remindersEnabled: false, noticeDismissed: false }), true);
+  assert.equal(shouldShowChecklistReminderNotice({ remindersEnabled: false, noticeDismissed: true }), false);
+  assert.equal(shouldShowChecklistReminderNotice({ remindersEnabled: true, noticeDismissed: false }), false);
+  assert.equal(shouldShowChecklistReminderNotice({ remindersEnabled: true, noticeDismissed: true }), false);
+
+  const html = readFileSync(fileURLToPath(new URL('../public/index.html', import.meta.url)), 'utf8');
+  const toggleMatch = html.match(/<input\s+id="settings-checklist-reminders"[^>]*>/u);
+  assert.ok(toggleMatch, 'Settings must include #settings-checklist-reminders toggle');
+  assert.equal(/\bchecked\b/u.test(toggleMatch[0]), false, '#settings-checklist-reminders must default to unchecked (OFF)');
+  assert.ok(html.includes('id="checklist-reminder-dialog"'), 'index.html must include #checklist-reminder-dialog');
+  assert.ok(html.includes('id="checklist-reminder-open-settings"'), 'dialog must include Open Settings action');
+  assert.ok(html.includes('id="checklist-reminder-enable"'), 'dialog must include Turn On action');
+  assert.ok(html.includes('id="checklist-reminder-dismiss"'), 'dialog must include Dismiss action');
 });

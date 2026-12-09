@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setImmediate as settle } from 'node:timers/promises';
-import { Cabin, boardingMusicBoostGain, cabinMusic, finnairMusic, jalMusicPacks, musicGain, musicGainFor } from '../src/cabin.mjs';
+import { fileURLToPath } from 'node:url';
+import { Cabin, boardingMusicBoostGain, cabinMusic, createBridgeAudioPlayer, finnairMusic, jalMusicPacks, musicGain, musicGainFor, playOnPc, validBridgeAudioConfig } from '../src/cabin.mjs';
 import { CabinRules, cabinRules } from '../src/cabin-rules.mjs';
 
 const sample = (t, overrides={}) => ({
@@ -836,4 +839,229 @@ test('boarding music volume boost applies to all non-JAL packs while leaving JAL
     cabin.command({ action: 'stop' });
   }
 });
+
+test('src/cabin.mjs uses zero PowerShell child processes and validates bridge audio config strictly', async () => {
+  const cabinSource = await readFile(fileURLToPath(new URL('../src/cabin.mjs', import.meta.url)), 'utf8');
+  assert.doesNotMatch(cabinSource, /powershell/iu, 'src/cabin.mjs must never spawn powershell.exe');
+  assert.doesNotMatch(cabinSource, /child_process/iu, 'src/cabin.mjs must not import child_process');
+  assert.equal(existsSync(fileURLToPath(new URL('../scripts/play-cabin.ps1', import.meta.url))), false, 'obsolete play-cabin.ps1 must be removed');
+
+  const validToken = 'a'.repeat(64);
+  assert.equal(validBridgeAudioConfig({ url: 'http://127.0.0.1:51234', token: validToken }), true);
+  assert.equal(validBridgeAudioConfig({ url: 'http://192.168.1.5:51234', token: validToken }), false);
+  assert.equal(validBridgeAudioConfig({ url: 'http://127.0.0.1:51234', token: 'short' }), false);
+  assert.equal(validBridgeAudioConfig(null), false);
+
+  const prevUrl = process.env.AKIEFB_BRIDGE_AUDIO_URL;
+  const prevTok = process.env.AKIEFB_BRIDGE_AUDIO_TOKEN;
+  delete process.env.AKIEFB_BRIDGE_AUDIO_URL;
+  delete process.env.AKIEFB_BRIDGE_AUDIO_TOKEN;
+  try {
+    await assert.rejects(() => playOnPc('C:\\fake\\clip.mp3', new AbortController().signal), /AkiEFBBridge\.exe/u);
+  } finally {
+    if (prevUrl !== undefined) process.env.AKIEFB_BRIDGE_AUDIO_URL = prevUrl;
+    if (prevTok !== undefined) process.env.AKIEFB_BRIDGE_AUDIO_TOKEN = prevTok;
+  }
+});
+
+test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and errors over Bridge HTTP', async () => {
+  const token = 'b'.repeat(64);
+  const requests = [];
+  let waitCalls = 0;
+  let releaseFadeWait;
+  const fadeWaitGate = new Promise(resolve => { releaseFadeWait = resolve; });
+
+  const fetcher = async (url, init = {}) => {
+    const parsedUrl = new URL(url);
+    assert.equal(init.headers['X-AkiEFB-Audio-Key'], token, 'every request must send the bridge audio token');
+    const body = init.body ? JSON.parse(init.body) : null;
+    requests.push({ method: init.method || 'GET', path: parsedUrl.pathname + parsedUrl.search, body });
+
+    if (parsedUrl.pathname === '/audio/play') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, id: 't1', state: 'opening' }) };
+    }
+    if (parsedUrl.pathname === '/audio/control') {
+      if (body.action === 'stop') releaseFadeWait?.();
+      return { ok: true, status: 200, json: async () => ({ ok: true, id: 't1', state: body.fade ? 'fading' : 'stopped' }) };
+    }
+    if (parsedUrl.pathname === '/audio/wait') {
+      waitCalls++;
+      if (waitCalls === 1) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, id: 't1', state: 'playing' }) };
+      }
+      await fadeWaitGate;
+      return { ok: true, status: 200, json: async () => ({ ok: true, id: 't1', state: 'stopped' }) };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false, error: 'Not found' }) };
+  };
+
+  const bridgePlay = createBridgeAudioPlayer({ url: 'http://127.0.0.1:54321', token, fetcher, waitTimeoutMs: 500 });
+  const ac = new AbortController();
+  let setDuckFn;
+  let setVolFn;
+  const playPromise = bridgePlay('C:\\packs\\music.mp3', ac.signal, {
+    loop: true,
+    volume: 0.48,
+    masterVolume: 75,
+    ducked: false,
+    setDuck: fn => { setDuckFn = fn; },
+    setVolume: fn => { setVolFn = fn; },
+  });
+
+  // Allow play + first wait to register hooks.
+  await settle();
+  await settle();
+  assert.equal(typeof setDuckFn, 'function');
+  assert.equal(typeof setVolFn, 'function');
+
+  setVolFn(60);
+  setDuckFn(true);
+  ac.abort();
+  await playPromise;
+
+  const playReq = requests.find(r => r.path === '/audio/play');
+  assert.deepEqual(playReq.body, {
+    file: 'C:\\packs\\music.mp3',
+    volume: 0.48,
+    masterVolume: 75,
+    loop: true,
+    ducked: false,
+  });
+  assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'volume' && r.body.masterVolume === 60));
+  assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'duck' && r.body.ducked === true));
+  assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'stop' && r.body.fade === true));
+
+  // Verify error state rejects cleanly when not aborted.
+  const errorPlayer = createBridgeAudioPlayer({
+    url: 'http://127.0.0.1:54321',
+    token,
+    fetcher: async (url) => {
+      if (url.endsWith('/audio/play')) return { ok: true, status: 200, json: async () => ({ ok: true, id: 't2', state: 'opening' }) };
+      return { ok: true, status: 200, json: async () => ({ ok: false, id: 't2', state: 'error', error: 'Decoder failure' }) };
+    },
+  });
+  await assert.rejects(() => errorPlayer('C:\\packs\\bad.mp3', new AbortController().signal), /Decoder failure/u);
+});
+
+test('NativeAudioServer compiles and serves authenticated health, play, pause/resume, volume, and stop natively in-process', async t => {
+  const framework = process.env.SystemRoot ?? 'C:\\Windows';
+  const csc = [
+    join(framework, 'Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'),
+    join(framework, 'Microsoft.NET\\Framework\\v4.0.30319\\csc.exe'),
+  ].find(existsSync);
+  if (!csc) return t.skip('csc.exe is not available');
+
+  const dir = await mkdtemp(join(tmpdir(), 'aki-native-audio-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Generate a valid 0.35s silent PCM WAV file (16-bit mono 22050 Hz).
+  const sampleRate = 22050;
+  const numSamples = Math.floor(sampleRate * 0.35);
+  const dataBytes = numSamples * 2;
+  const wav = Buffer.alloc(44 + dataBytes);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write('WAVE', 8);
+  wav.write('fmt ', 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataBytes, 40);
+  const wavPath = join(dir, 'silent.wav');
+  await writeFile(wavPath, wav);
+
+  const probeCs = join(dir, 'AudioProbe.cs');
+  const probeExe = join(dir, 'AudioProbe.exe');
+  await writeFile(probeCs, `using System;
+using System.IO;
+using System.Net;
+using System.Text;
+using AkiEFB;
+
+static class AudioProbe
+{
+    static int Main(string[] args)
+    {
+        string wavFile = args[0];
+        using (var server = new NativeAudioServer())
+        {
+            server.Start();
+            if (!server.IsRunning || String.IsNullOrEmpty(server.BaseUrl) || String.IsNullOrEmpty(server.Token)) return 2;
+
+            // 1. Unauthorized request must fail with 401.
+            try
+            {
+                var unauth = (HttpWebRequest)WebRequest.Create(server.BaseUrl + "/audio/health");
+                unauth.Proxy = null;
+                using (unauth.GetResponse()) return 3;
+            }
+            catch (WebException ex)
+            {
+                var resp = ex.Response as HttpWebResponse;
+                if (resp == null || (int)resp.StatusCode != 401) return 4;
+            }
+
+            // 2. Authorized health check.
+            string health = Req("GET", server.BaseUrl + "/audio/health", server.Token, null);
+            if (!health.Contains("wpf-mediaplayer")) return 5;
+
+            // 3. Play silent wav, adjust volume, pause, resume, then stop cleanly.
+            string escaped = wavFile.Replace("\\\\", "\\\\\\\\");
+            string played = Req("POST", server.BaseUrl + "/audio/play", server.Token,
+                "{\\"file\\":\\"" + escaped + "\\",\\"volume\\":0.5,\\"masterVolume\\":80,\\"loop\\":true}");
+            if (!played.Contains("\\"id\\":\\"t1\\"")) return 6;
+
+            Req("POST", server.BaseUrl + "/audio/control", server.Token, "{\\"id\\":\\"t1\\",\\"action\\":\\"volume\\",\\"masterVolume\\":40}");
+            Req("POST", server.BaseUrl + "/audio/control", server.Token, "{\\"id\\":\\"t1\\",\\"action\\":\\"pause\\"}");
+            Req("POST", server.BaseUrl + "/audio/control", server.Token, "{\\"id\\":\\"t1\\",\\"action\\":\\"resume\\"}");
+            Req("POST", server.BaseUrl + "/audio/control", server.Token, "{\\"id\\":\\"t1\\",\\"action\\":\\"stop\\",\\"fade\\":false}");
+            string waited = Req("GET", server.BaseUrl + "/audio/wait?id=t1&timeoutMs=3000", server.Token, null);
+            if (!waited.Contains("\\"state\\":\\"stopped\\"")) return 7;
+        }
+        return 0;
+    }
+
+    static string Req(string method, string url, string token, string body)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.Method = method;
+        req.Proxy = null;
+        req.Headers["X-AkiEFB-Audio-Key"] = token;
+        if (body != null)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(body);
+            req.ContentType = "application/json";
+            req.ContentLength = data.Length;
+            using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+        }
+        using (WebResponse res = req.GetResponse())
+        using (var sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+            return sr.ReadToEnd();
+    }
+}
+`, 'utf8');
+
+  const wpfDir = join(dirname(csc), 'WPF');
+  try {
+    execFileSync(csc, [
+      '/nologo', '/target:exe', '/platform:anycpu', '/codepage:65001',
+      '/main:AudioProbe', '/out:' + probeExe,
+      '/r:System.dll', '/r:System.Web.Extensions.dll',
+      '/r:' + join(wpfDir, 'PresentationCore.dll'),
+      '/r:' + join(wpfDir, 'WindowsBase.dll'),
+      fileURLToPath(new URL('../tools/bridge/NativeAudio.cs', import.meta.url)),
+      probeCs,
+    ], { stdio: 'pipe' });
+    execFileSync(probeExe, [wavPath], { stdio: 'pipe', timeout: 15000 });
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('this sandbox cannot spawn the compiler');
+    throw error;
+  }
+});
+
 

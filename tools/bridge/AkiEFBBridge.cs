@@ -88,6 +88,9 @@ namespace AkiEFB.Bridge
         readonly string _nodeExe;
         readonly string _base;
         GitHubSession _githubSession;
+        GitHubSession _pendingAutoResume;
+        bool _autoResuming;
+        DateTime _nextAutoResumeAttemptUtc = DateTime.MinValue;
         string _launcherKey;
         bool _checkingLoginRequest;
         bool _signingIn;
@@ -96,6 +99,7 @@ namespace AkiEFB.Bridge
         Font _fTitle, _fTag, _fLabel, _fValue, _fUrl, _fChip, _fBtn, _fMsg;
 
         Process _proc;
+        NativeAudioServer _audio;
         bool _external;
         volatile bool _exit;
         volatile bool _sseUp;
@@ -236,6 +240,25 @@ namespace AkiEFB.Bridge
             Thread navdata = new Thread(NavdataLoop);
             navdata.IsBackground = true;
             navdata.Start();
+
+            try
+            {
+                _audio = new NativeAudioServer();
+                _audio.Start();
+            }
+            catch (Exception) { _audio = null; }
+
+            // Restore persisted GitHub authorization from %LOCALAPPDATA%\AkiEFB\ (migrating
+            // any legacy .local\github-login.bin automatically) before starting the Node engine.
+            GitHubSession savedGitHub = GitHubSessionStore.Load(_root);
+            if (savedGitHub != null && !savedGitHub.IsExpired() && !String.IsNullOrEmpty(savedGitHub.token))
+            {
+                _githubSession = savedGitHub;
+            }
+            else if (savedGitHub != null && savedGitHub.CanRefresh())
+            {
+                _pendingAutoResume = savedGitHub;
+            }
 
             if (Probe()) { _external = true; }
             else { StartEngine(); }
@@ -1546,7 +1569,10 @@ namespace AkiEFB.Bridge
                 try
                 {
                     string session = _githubSession != null && !_githubSession.IsExpired() ? _githubSession.SerializeAccess() : "null";
-                    p.StandardInput.WriteLine("{\"key\":\"" + launcherKey + "\",\"session\":" + session + "}");
+                    string audioJson = _audio != null && _audio.IsRunning
+                        ? "{\"url\":\"" + _audio.BaseUrl + "\",\"token\":\"" + _audio.Token + "\"}"
+                        : "null";
+                    p.StandardInput.WriteLine("{\"key\":\"" + launcherKey + "\",\"session\":" + session + ",\"audio\":" + audioJson + "}");
                     p.StandardInput.Close();
                 }
                 catch
@@ -1573,6 +1599,7 @@ namespace AkiEFB.Bridge
 
         void StopEngine()
         {
+            if (_audio != null) _audio.StopAll();
             Process p = _proc;
             _proc = null;
             if (p == null) return;
@@ -1618,6 +1645,19 @@ namespace AkiEFB.Bridge
             if (_exit) return;
             _tick++;
             if (EngineOwned() && !_checkingLoginRequest && !_signingIn) { Task check = PollResourceLogin(); }
+            if (EngineOwned() && _sseUp && !_signingIn && !_autoResuming && DateTime.UtcNow >= _nextAutoResumeAttemptUtc)
+            {
+                if (_pendingAutoResume != null)
+                {
+                    GitHubSession toResume = _pendingAutoResume;
+                    _pendingAutoResume = null;
+                    Task resume = AutoResumeGitHubAsync(toResume);
+                }
+                else if (_githubSession != null && _githubSession.IsExpired() && _githubSession.CanRefresh())
+                {
+                    Task resume = AutoResumeGitHubAsync(_githubSession);
+                }
+            }
             if (_tab == 1 && (_cabinActive || _tick % 15 == 0)) { Task refreshPacks = RefreshCabinPacks(); }
             if (_tab == 2 && (_manualsActive || _tick % 15 == 0)) { Task refreshManuals = RefreshManuals(); }
             // Preload saved account IDs as soon as the local service comes up so opening
@@ -1672,6 +1712,29 @@ namespace AkiEFB.Bridge
             return Task.Run(() => LocalRequest("/api/github/launcher", payload, key));
         }
 
+        async Task AutoResumeGitHubAsync(GitHubSession saved)
+        {
+            if (_autoResuming || _signingIn || _exit || !EngineOwned() || saved == null) return;
+            _autoResuming = true;
+            _nextAutoResumeAttemptUtc = DateTime.UtcNow.AddSeconds(60);
+            string key = _launcherKey;
+            try
+            {
+                GitHubSession refreshed = await GitHubSessionStore.ResumeQuietAsync(_root, _nodeExe, saved);
+                if (refreshed == null || _exit || !EngineOwned() || key != _launcherKey) return;
+                _githubSession = refreshed;
+                await SendResourceSession(key, "session", refreshed);
+                if (!_exit)
+                {
+                    _manualsSignature = "";
+                    if (_tab == 1) { Task r1 = RefreshCabinPacks(); }
+                    if (_tab == 2) { Task r2 = RefreshManuals(); }
+                }
+            }
+            catch (Exception) { /* Silent background refresh; user can still click Sign in if needed. */ }
+            finally { _autoResuming = false; }
+        }
+
         async Task<bool> ShowResourceLogin()
         {
             if (_signingIn || _exit || !EngineOwned()) return false;
@@ -1709,6 +1772,7 @@ namespace AkiEFB.Bridge
                 return;
             }
             _githubSession = null;
+            _pendingAutoResume = null;
             try { if (EngineOwned()) await SendResourceSession(_launcherKey, "logout"); }
             catch (Exception ex) { if (!_exit) MessageBox.Show(this, ex.Message, "GitHub sign-out"); }
             if (!_exit)
@@ -4014,6 +4078,11 @@ namespace AkiEFB.Bridge
             }
             _exit = true;
             StopEngine();
+            if (_audio != null)
+            {
+                _audio.Dispose();
+                _audio = null;
+            }
             base.OnFormClosing(e);
         }
 

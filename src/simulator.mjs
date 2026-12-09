@@ -125,6 +125,22 @@ export class SimulatorService extends EventEmitter {
     this.tracker.markOut(this.latest); this.publish();
     this.live?.markOut(this.latest);this.publish();
   }
+  editOooi(body) {
+    if (!this.live) throw new Error('Confirm a flight plan first.');
+    if (body?.flightKey && body.flightKey !== this.live.key) throw new Error('The flight plan changed. Refresh OTP.');
+    const leg = String(body?.leg ?? '').trim().toLowerCase();
+    const action = String(body?.action ?? 'set').trim().toLowerCase();
+    if (action === 'set') {
+      this.live.setManualEvent(leg, { unix: body?.unix, time: body?.time });
+    } else if (action === 'reset') {
+      this.live.resetEvent(leg, { toAuto: true });
+    } else if (action === 'clear') {
+      this.live.resetEvent(leg, { toAuto: false });
+    } else {
+      throw new Error('Unknown OOOI action');
+    }
+    this.publish();
+  }
   async tuneCom1Standby() {
     throw new Error('COM1 standby tuning is unavailable for this simulator.');
   }
