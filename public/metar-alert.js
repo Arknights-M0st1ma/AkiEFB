@@ -3,7 +3,7 @@
 // polling and the card.
 import { currentLive } from '/efficiency-ui.js';
 import { distanceNm } from '/navlog-model.js';
-import { DEPARTURE_RANGE_NM, MetarWatch, metarTime } from '/metar-watch.js';
+import { DEFAULT_TRANSITION_ALT_FT, MetarWatch, metarTime } from '/metar-watch.js';
 
 const $ = id => document.getElementById(id);
 const REFRESH_MS = 60_000;
@@ -22,14 +22,19 @@ export function metarClock(report) {
 export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (...args) => fetch(...args) }) {
   const dialog = $('metar-dialog');
   const watch = new MetarWatch();
+  const navdataTaCache = new Map();
   let timer, animation, flightKey = null, polling = false;
 
   function close() { if (dialog.open) dialog.close(); }
 
-  function show({ role, icao, report, previous, rangeNm }) {
+  function show({ role, icao, report, previous, rangeNm, onGround, transitionAltitudeFt }) {
     $('metar-title').textContent = role === 'arrival' ? 'Arrival METAR Updated' : 'Departure METAR Updated';
     $('metar-airport').textContent = icao;
-    $('metar-role').textContent = role === 'arrival' ? `Within ${Math.round(rangeNm)} NM` : 'Before departure';
+    $('metar-role').textContent = role === 'arrival'
+      ? `Within ${Math.round(rangeNm)} NM`
+      : onGround === false
+        ? `Below TA (${Math.round(transitionAltitudeFt ?? DEFAULT_TRANSITION_ALT_FT)} ft)`
+        : 'Before departure';
     $('metar-new-time').textContent = metarClock(report);
     $('metar-new-text').textContent = report?.text ?? '';
     const oldText = previous?.text ?? '';
@@ -47,6 +52,26 @@ export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (..
     if (!response.ok) return null;
     const data = await response.json();
     return data?.metar ?? null;
+  }
+
+  async function resolveDepartureTransitionAltFt(path) {
+    if (Number.isFinite(path?.originTransitionAltitudeFt) && path.originTransitionAltitudeFt > 0) {
+      return path.originTransitionAltitudeFt;
+    }
+    const icao = path?.origin;
+    if (!icao) return DEFAULT_TRANSITION_ALT_FT;
+    if (navdataTaCache.has(icao)) return navdataTaCache.get(icao);
+    try {
+      const response = await fetcher('/api/airport-runways?icao=' + encodeURIComponent(icao), { cache: 'no-store' });
+      if (response.ok) {
+        const data = await response.json();
+        const ta = data?.brief?.transitionAltitudeFt;
+        const resolved = Number.isFinite(ta) && ta > 0 ? ta : DEFAULT_TRANSITION_ALT_FT;
+        navdataTaCache.set(icao, resolved);
+        return resolved;
+      }
+    } catch { /* Fall back to default transition altitude if navdata lookup fails. */ }
+    return DEFAULT_TRANSITION_ALT_FT;
   }
 
   async function poll() {
@@ -67,35 +92,61 @@ export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (..
     try {
       const { snapshot } = currentLive();
       const live = snapshot?.latest ?? null;
-      const events = snapshot?.live?.events ?? null;
+      const events = snapshot?.live?.flightKey === key ? snapshot.live.events : null;
       const departed = Boolean(events?.off || events?.on || events?.in);
+      const landed = Boolean(events?.on || events?.in);
+      const altitudeFt = live && Number.isFinite(live.elevationM) ? live.elevationM / 0.3048 : null;
       const originRange = live && Number.isFinite(live.latitude) && Number.isFinite(live.longitude)
         ? distanceNm(
           { latitude: live.latitude, longitude: live.longitude },
           { latitude: path.originLatitude, longitude: path.originLongitude })
         : null;
-      const watchDeparture = !departed && live?.onGround !== false
-        && !(Number.isFinite(originRange) && originRange > DEPARTURE_RANGE_NM);
+      const destRange = path.destination && live && Number.isFinite(live.latitude) && Number.isFinite(live.longitude)
+        ? distanceNm(
+          { latitude: live.latitude, longitude: live.longitude },
+          { latitude: path.destinationLatitude, longitude: path.destinationLongitude })
+        : null;
+      const transitionAltitudeFt = await resolveDepartureTransitionAltFt(path);
+      const watchDeparture = watch.shouldWatchDeparture({
+        onGround: live?.onGround,
+        departed,
+        landed,
+        altitudeFt,
+        transitionAltitudeFt,
+        originRangeNm: originRange,
+      });
+      const watchArrival = Boolean(path.destination) && watch.shouldWatchArrival({
+        onGround: live?.onGround,
+        departed,
+        landed,
+        rangeNm: destRange,
+      });
       const [departure, arrival] = await Promise.all([
         watchDeparture ? readMetar(path.origin) : Promise.resolve(null),
-        path.destination ? readMetar(path.destination) : Promise.resolve(null),
+        watchArrival ? readMetar(path.destination) : Promise.resolve(null),
       ]);
       const departureHit = watch.observe({
         role: 'departure',
         icao: path.origin,
         report: departure,
-        onGround: live?.onGround === true,
+        onGround: live?.onGround,
         departed,
+        landed,
+        altitudeFt,
+        transitionAltitudeFt,
         originRangeNm: originRange,
       });
       if (departureHit) show(departureHit);
       if (path.destination) {
-        const range = live && Number.isFinite(live.latitude) && Number.isFinite(live.longitude)
-          ? distanceNm(
-            { latitude: live.latitude, longitude: live.longitude },
-            { latitude: path.destinationLatitude, longitude: path.destinationLongitude })
-          : null;
-        const arrivalHit = watch.observe({ role: 'arrival', icao: path.destination, report: arrival, rangeNm: range });
+        const arrivalHit = watch.observe({
+          role: 'arrival',
+          icao: path.destination,
+          report: arrival,
+          onGround: live?.onGround,
+          departed,
+          landed,
+          rangeNm: destRange,
+        });
         if (arrivalHit) show(arrivalHit);
       }
     } catch {

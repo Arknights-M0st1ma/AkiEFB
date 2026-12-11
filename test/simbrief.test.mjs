@@ -175,6 +175,8 @@ test('maps OFP briefing data without manufacturing live telemetry', () => {
   f.origin.metar = 'RJTT TEST METAR';
   f.origin.taf = {};
   f.origin.plan_rwy = '34R';
+  f.origin.trans_alt = '14000';
+  f.destination.trans_level = '6000';
   f.origin.atis = [{ network: 'vatsim', letter: 'C', message: 'RJTT ATIS C', issued: {} }];
   f.general.route_distance = '4931';
   f.general.avg_wind_comp = '103';
@@ -186,6 +188,8 @@ test('maps OFP briefing data without manufacturing live telemetry', () => {
   const p = parseSimBrief(f);
   assert.equal(p.generatedUnix, 1793678868);
   assert.equal(p.flight.departureRunway, '34R');
+  assert.equal(p.flight.originTransitionAltitudeFt, 14000);
+  assert.equal(p.flight.destinationTransitionLevelFt, 6000);
   assert.equal(p.flight.passengers, 386);
   assert.equal(p.flight.distanceNm, 4931);
   assert.equal(p.flight.averageWindComponentKt, 103);

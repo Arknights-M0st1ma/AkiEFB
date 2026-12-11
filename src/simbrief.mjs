@@ -138,6 +138,8 @@ export function parseSimBrief(input, brands = {}) {
       originLongitude: numeric(raw.origin?.pos_long),
       destinationLatitude: numeric(raw.destination?.pos_lat),
       destinationLongitude: numeric(raw.destination?.pos_long),
+      originTransitionAltitudeFt: numeric(raw.origin?.trans_alt),
+      destinationTransitionLevelFt: numeric(raw.destination?.trans_level),
       alternate: upper(alternates[0]?.icao_code),
       aircraft: upper(raw.aircraft?.icaocode ?? raw.general.icao_aircraft),
       aircraftName: value(raw.aircraft?.name),
