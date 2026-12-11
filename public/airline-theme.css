@@ -547,18 +547,6 @@
 [data-airline-theme] .chart-view .chart-route-toggle:hover:not(:disabled) {
   background-color: var(--chart-control);
 }
-[data-airline-theme] .chart-view .chart-toolbar .map-mode-switch {
-  border-color: color-mix(in srgb, var(--brand-accent) 60%, #6081a8);
-}
-[data-airline-theme] .chart-view .chart-toolbar .map-mode-switch .map-mode-btn:hover:not([aria-pressed="true"]) {
-  background-color: #223854;
-  color: #ffffff;
-}
-[data-airline-theme] .chart-view .chart-toolbar .map-mode-switch .map-mode-btn[aria-pressed="true"],
-[data-airline-theme] .chart-view .chart-toolbar .map-mode-switch .map-mode-btn[aria-pressed="true"]:hover {
-  background-color: var(--brand-accent);
-  color: var(--brand-on-accent);
-}
 [data-airline-theme] .chart-view .chart-tools .chart-theme-toggle:hover:not(:disabled) {
   background-color: #213856;
 }
@@ -585,22 +573,6 @@
   --gm-border: var(--brand-border);
 }
 [data-airline-theme] .gm-view button:hover:not(:disabled) { background: var(--brand-raised); }
-[data-airline-theme] .gm-view .map-mode-switch {
-  background: var(--brand-surface);
-  border-color: var(--brand-border);
-}
-[data-airline-theme] .gm-view .map-mode-switch .map-mode-btn {
-  color: var(--brand-text);
-}
-[data-airline-theme] .gm-view .map-mode-switch .map-mode-btn:hover:not([aria-pressed="true"]) {
-  background: var(--brand-raised);
-  color: var(--brand-text);
-}
-[data-airline-theme] .gm-view .map-mode-switch .map-mode-btn[aria-pressed="true"],
-[data-airline-theme] .gm-view .map-mode-switch .map-mode-btn[aria-pressed="true"]:hover {
-  background: var(--brand-accent);
-  color: var(--brand-on-accent);
-}
 [data-airline-theme] :is(.gm-field input, .gm-field button) { color: var(--brand-text); }
 [data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty, .gm-credits small, .gm-credits a) {
   color: var(--brand-muted);

@@ -600,6 +600,107 @@ export function chartProcedureQuery(params) {
   return { icao, side, ...values };
 }
 
+export function chartRouteQuery(params) {
+  const route = params.get('route')?.trim().toUpperCase() ?? '';
+  const origin = params.get('origin')?.toUpperCase() ?? '';
+  const destination = params.get('destination')?.toUpperCase() ?? '';
+  if (!route || route.length > 1200 || !/^[A-Z0-9]{4}$/u.test(origin) ||
+      !/^[A-Z0-9]{4}$/u.test(destination)) return null;
+  return { route, origin, destination };
+}
+
+function airwayPath(rows, start, end) {
+  const nodes = new Map(), links = new Map();
+  for (const row of rows) {
+    for (const [id, ident, lat, lon] of [
+      [row.from_id, row.from_ident, row.from_laty, row.from_lonx],
+      [row.to_id, row.to_ident, row.to_laty, row.to_lonx],
+    ]) {
+      if (!nodes.has(id)) {
+        nodes.set(id, { ident, lat, lon });
+        links.set(id, []);
+      }
+    }
+    if (row.direction !== 'B') links.get(row.from_id).push(row.to_id);
+    if (row.direction !== 'F') links.get(row.to_id).push(row.from_id);
+  }
+  const entry = [...nodes.keys()].find(id => {
+    const fix = nodes.get(id);
+    return fix.ident === start.ident && Math.abs(fix.lat - start.lat) < .01 &&
+      Math.abs(fix.lon - start.lon) < .01;
+  });
+  const pending = entry == null ? [] : [entry];
+  const previous = new Map([[entry, null]]);
+  for (let i = 0; i < pending.length; i++) {
+    const id = pending[i];
+    if (id !== entry && nodes.get(id).ident === end) {
+      const path = [];
+      for (let at = id; at !== entry; at = previous.get(at)) path.push(nodes.get(at));
+      return path.reverse();
+    }
+    for (const next of links.get(id)) {
+      if (previous.has(next)) continue;
+      previous.set(next, id);
+      pending.push(next);
+    }
+  }
+  return null;
+}
+
+export function readChartRoute({ route, origin, destination }, path) {
+  return withNavdata(path, { points: [] }, db => {
+    const invalid = error => ({ status: 'invalid', points: [], error });
+    const tokens = route.split(/\s+/u);
+    if (tokens.length > 120) return invalid('Route has too many entries');
+    if (!tokens.every(token => /^[A-Z0-9]{1,12}$/u.test(token))) {
+      return invalid('Use waypoint, airway or DCT identifiers separated by spaces');
+    }
+    if (tokens[0] === origin) tokens.shift();
+    if (tokens.at(-1) === destination) tokens.pop();
+    const originPoint = db.prepare('SELECT lonx AS lon, laty AS lat FROM airport WHERE ident = ? OR icao = ? LIMIT 1').get(origin, origin);
+    const lookups = ['waypoint', 'vor', 'ndb', 'airport']
+      .filter(table => tableColumns(db, table).has('lonx'))
+      .map(table => db.prepare(`SELECT ident, lonx AS lon, laty AS lat FROM ${table} WHERE ident = ?`));
+    const airway = db.prepare(`
+      SELECT a.direction, a.from_waypoint_id AS from_id, a.to_waypoint_id AS to_id,
+        f.ident AS from_ident, t.ident AS to_ident, a.from_laty, a.from_lonx, a.to_laty, a.to_lonx
+      FROM airway a JOIN waypoint f ON f.waypoint_id = a.from_waypoint_id
+      JOIN waypoint t ON t.waypoint_id = a.to_waypoint_id WHERE a.airway_name = ?
+      ORDER BY a.airway_fragment_no, a.sequence_no
+    `);
+    const points = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const ident = tokens[i], previous = points.at(-1);
+      if (ident === 'DCT') {
+        if (tokens[i + 1] === 'DCT') {
+          return invalid('DCT must connect two points');
+        }
+        continue;
+      }
+      const rows = i > 0 && tokens[i - 1] !== 'DCT' ? airway.all(ident) : [];
+      if (rows.length && previous) {
+        const exit = tokens[++i];
+        if (!exit || exit === 'DCT') return invalid(`Airway ${ident} needs an exit waypoint`);
+        const segment = airwayPath(rows, previous, exit);
+        if (!segment) return invalid(`${ident} does not connect ${previous.ident} to ${exit}`);
+        points.push(...segment.map(point => ({ ...point, viaAirway: ident })));
+        continue;
+      }
+      const candidates = lookups.flatMap(lookup => lookup.all(ident))
+        .filter(point => Number.isFinite(point.lat) && Number.isFinite(point.lon));
+      const reference = previous ?? originPoint;
+      if (reference) {
+        const distance = p => Math.hypot(p.lat - reference.lat,
+          (((p.lon - reference.lon + 540) % 360) - 180) * Math.cos(reference.lat * Math.PI / 180));
+        candidates.sort((a, b) => distance(a) - distance(b));
+      }
+      if (!candidates.length) return invalid(`Unrecognized waypoint or airway: ${ident}`);
+      points.push({ ...candidates[0], viaAirway: 'DCT' });
+    }
+    return { status: 'ready', points };
+  });
+}
+
 export function readChartProcedures({ icao, side, runway, procedure, transition, approach }, path) {
   const empty = { airac: null, runway: null, paths: [], unresolved: [] };
   return withAirport(icao, path, empty, (db, airport, airac) => {

@@ -12,6 +12,7 @@ import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartA
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
 import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
+import { createTakeoffDetector } from '/chart-flight.js';
 import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
 import { simulatorLabel } from '/data-source.js';
 import { setOtpPlan, refreshOtp } from '/otp-ui.js';
@@ -418,6 +419,10 @@ $('dep-airport-map').onclick=()=>openGround('DEP');
 $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
 $('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
+const detectMapTakeoff = createTakeoffDetector();
+document.addEventListener(TELEMETRY_EVENT, () => {
+  if (detectMapTakeoff(currentLive()) && activeView === 'ground') showView('chart');
+});
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open || $('checklist-reminder-dialog')?.open) return;
   if (!$('otp-view').hidden && $('otp-map').classList.contains('is-expanded')) {

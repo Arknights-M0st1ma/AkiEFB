@@ -8,7 +8,10 @@ import { createPlanStore } from '../src/plan-store.mjs';
 import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
-import { chartProcedureQuery, chartQuery, readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readGroundNavdata } from '../src/navdata.mjs';
+import {
+  chartProcedureQuery, chartQuery, chartRouteQuery, readAirportNavdata, readArrivalNavdata,
+  readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata,
+} from '../src/navdata.mjs';
 import { createDepartureData } from '../src/departure-data.mjs';
 import { Cabin, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
@@ -859,6 +862,14 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/navigraph/status') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(await navigraph.status())); return;
+    }
+    if (url.pathname === '/api/chart/route') {
+      const query = chartRouteQuery(url.searchParams);
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      if (!query) {
+        res.writeHead(400, headers).end(JSON.stringify({ error: 'Enter a route of up to 1,200 characters' })); return;
+      }
+      res.writeHead(200, headers).end(JSON.stringify(readChartRoute(query))); return;
     }
     if (url.pathname === '/api/chart' || url.pathname === '/api/chart/procedures') {
       const procedures = url.pathname.endsWith('/procedures');

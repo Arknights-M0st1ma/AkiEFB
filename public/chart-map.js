@@ -2,6 +2,7 @@ import { TILE, project, unproject, wrapNear } from '/map-projection.js';
 import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { routeProgress } from '/route-progress.js';
+import { aircraftZoom, easeAircraftZoom } from '/chart-flight.js';
 import { formatTrafficLabel, isTrafficOnGround } from '/vatsim-client.js';
 import {
   aircraftRunwayProfile,
@@ -77,6 +78,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   let width = 0, height = 0, center, labelCandidates, routeCorridor, hitFeatures, sigwxCallouts;
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
+  let zoomFrame = null, zoomTime = 0;
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
   let trafficList = [], trafficDetailed = false;
@@ -641,6 +643,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
 
     for (const [index, [x, y]] of positions.entries()) {
       const point = route[index];
+      if (point.connector) continue;
       const active = point.index === selected?.index;
       const tocTod = tocTodKind(point.ident);
       const isFlown = progress != null && progress > 0.02 && index <= Math.floor(progress);
@@ -1260,7 +1263,29 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   function setFollowing(next) {
     if (next === following) return;
     following = next;
+    if (!next) {
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = null;
+    }
     onFollow(next);
+  }
+  function animateFollowZoom(now) {
+    zoomFrame = null;
+    if (!following || !aircraft || !box.clientWidth) return;
+    const target = aircraftZoom(aircraft);
+    if (target == null || target === view.zoom) return;
+    if (now - zoomTime >= 32) {
+      view.zoom = easeAircraftZoom(view.zoom, target, Math.min(64, now - zoomTime));
+      zoomTime = now;
+      draw();
+      if (view.zoom === target || Math.abs(view.zoom - (lastLayerView?.zoom ?? 0)) >= .4) notifyView();
+    }
+    if (view.zoom !== target) zoomFrame = requestAnimationFrame(animateFollowZoom);
+  }
+  function queueFollowZoom() {
+    if (zoomFrame != null || !following || !aircraft) return;
+    zoomTime = performance.now();
+    zoomFrame = requestAnimationFrame(animateFollowZoom);
   }
   function centerOnAircraft() {
     view = { ...view, lat: Math.max(-85, Math.min(85, aircraft.lat)), lon: wrapNear(aircraft.lon, view.lon) };
@@ -1348,7 +1373,9 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       draw();
     },
     setAircraft(next) {
-      if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading) return;
+      queueFollowZoom();
+      if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading &&
+          aircraft?.altitudeFt === next?.altitudeFt && aircraft?.speedKt === next?.speedKt) return;
       aircraft = next;
       if (!aircraft) setFollowing(false);
       if (following) centerOnAircraft();
@@ -1369,6 +1396,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         fitOnResize = false;
         centerOnAircraft();
         refresh();
+        queueFollowZoom();
       }
     },
     setRoute(points, shapes, altnList = []) {
@@ -1454,6 +1482,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     clearInspection() { inspected = null; draw(); },
     zoom(delta) {
       gestures.finish();
+      setFollowing(false);
       fitOnResize = false;
       view.zoom = clampZoom(view.zoom + delta);
       refresh();

@@ -11,6 +11,7 @@ import {
   suaCategory,
 } from '/chart-symbology.js';
 import { procedureName } from '/clearance-procedures.js';
+import { joinMapRoute } from '/chart-route.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
 import { buildOfpSigwx, formatIcaoFl } from '/sigwx-model.js';
@@ -39,6 +40,9 @@ const routePanel = $('chart-route');
 const layerToggle = $('chart-layers-toggle');
 const layerCount = $('chart-layers-count');
 const routeToggle = $('chart-route-toggle');
+const routeEditor = $('chart-route-editor');
+const routeInput = $('chart-route-input');
+const routeMessage = $('chart-route-message');
 const presetButtons = [...layerPanel.querySelectorAll('[data-preset]')];
 const followToggle = $('chart-follow');
 const trackToggle = $('chart-track');
@@ -104,6 +108,7 @@ function syncLayerCount() {
 }
 syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
+let editedRoute = null, routeRequest = null;
 let terminals = {};
 let data = {}, lastQuery, timer, controller;
 const radar = createChartRadar({
@@ -509,7 +514,11 @@ function updateAircraft() {
   const available = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   followToggle.disabled = !available;
   panel.dataset.aircraft = String(available);
-  map.setAircraft(available ? { lat, lon, heading: Number.isFinite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null } : null);
+  map.setAircraft(available ? {
+    lat, lon, heading: Number.isFinite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null,
+    altitudeFt: Number.isFinite(latest.elevationM) ? latest.elevationM / .3048 : null,
+    speedKt: Number.isFinite(latest.groundSpeedMps) ? latest.groundSpeedMps * 3600 / 1852 : null,
+  } : null);
 }
 document.addEventListener(TELEMETRY_EVENT, updateAircraft);
 
@@ -749,6 +758,86 @@ function openRoute(open) {
   if (open) openLayers(false);
 }
 
+function closeRouteEditor(restoreFocus = false) {
+  routeRequest?.abort();
+  routeRequest = null;
+  routeEditor.hidden = true;
+  if (restoreFocus) (routeOpen ? $('chart-route-modify') : routeToggle).focus();
+}
+
+function applyMapRoute(edit) {
+  editedRoute = edit;
+  renderRoute();
+  map.refit();
+  closeRouteEditor(true);
+}
+
+$('chart-route-modify').onclick = () => {
+  if (window.matchMedia('(max-width: 650px)').matches) openRoute(false);
+  routeInput.value = editedRoute?.text ?? plan?.flight?.route ?? '';
+  routeInput.removeAttribute('aria-invalid');
+  routeMessage.textContent = '';
+  routeEditor.hidden = false;
+  routeInput.focus();
+};
+$('chart-route-cancel').onclick = () => closeRouteEditor(true);
+$('chart-route-reset').onclick = () => applyMapRoute(null);
+routeEditor.onkeydown = event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeRouteEditor(true);
+  }
+};
+routeEditor.onsubmit = async event => {
+  event.preventDefault();
+  const flight = plan.flight;
+  const text = routeInput.value.trim().toUpperCase().replace(/\s+/g, ' ');
+  routeRequest?.abort();
+  if (!text) {
+    routeInput.setAttribute('aria-invalid', 'true');
+    routeMessage.textContent = 'Enter a route or revert to the OFP';
+    return;
+  }
+  if (text === flight.route?.trim().toUpperCase().replace(/\s+/g, ' ')) {
+    applyMapRoute(null);
+    return;
+  }
+  const request = new AbortController();
+  routeRequest = request;
+  routeInput.removeAttribute('aria-invalid');
+  routeMessage.textContent = 'Resolving route…';
+  try {
+    const { origin, destination } = flight;
+    const tokens = text.split(' ');
+    if (tokens[0] === origin) tokens.shift();
+    if (tokens.at(-1) === destination) tokens.pop();
+    for (const name of [flight.sid, flight.sidTransition].map(procedureName).filter(Boolean)) {
+      if (tokens[0] === name) tokens.shift();
+    }
+    for (const name of [flight.arrivalApproach, flight.star, flight.starTransition].map(procedureName).filter(Boolean)) {
+      if (tokens.at(-1) === name) tokens.pop();
+    }
+    const query = new URLSearchParams({ route: tokens.join(' ') || 'DCT', origin, destination });
+    const response = await fetch('/api/chart/route?' + query, { signal: request.signal });
+    const result = await response.json();
+    if (request.signal.aborted) return;
+    if (!response.ok || result.status !== 'ready') {
+      throw new Error(result.error || (result.status === 'missing' ? 'Install Little Navmap navdata' : 'Could not resolve the route'));
+    }
+    const middle = result.points.map(point => ({ ...point, located: true }));
+    const departure = baseRoute.find(point => point.airport && point.ident === origin);
+    const arrival = baseRoute.findLast(point => point.airport && point.ident === destination);
+    applyMapRoute({ text, points: [departure, ...middle, arrival && { ...arrival, viaAirway: 'DCT' }].filter(Boolean) });
+  } catch (error) {
+    if (request.signal.aborted) return;
+    routeInput.setAttribute('aria-invalid', 'true');
+    routeMessage.textContent = error instanceof SyntaxError ? 'Could not read Little Navmap navdata' : error.message;
+  } finally {
+    if (routeRequest === request) routeRequest = null;
+  }
+};
+
 function routePoints(flightPlan) {
   const flight = flightPlan?.flight;
   if (!flight) return [];
@@ -813,11 +902,6 @@ function terminalPoints(entry, side) {
   return points;
 }
 
-function sameFix(first, second) {
-  return first?.located && second?.located && first.ident === second.ident &&
-    Math.abs(first.lat - second.lat) < .01 && Math.abs(first.lon - second.lon) < .01;
-}
-
 function renderTerminals() {
   const block = $('chart-terminal');
   const sides = Object.entries(terminals);
@@ -845,41 +929,14 @@ function renderTerminals() {
 
 function renderRoute() {
   const flight = plan?.flight;
-  const omit = new Set(), junctions = new Set();
   const dep = terminalPoints(terminals.departure, 'departure');
   const arr = terminalPoints(terminals.arrival, 'arrival');
-  for (const [side, entry] of Object.entries(terminals)) {
-    const depart = side === 'departure';
-    if (!entry.replace && !entry.result?.paths.some(path => path.kind === (depart ? 'sid' : 'star'))) continue;
-    const names = [entry.plannedProcedure, entry.plannedTransition].filter(Boolean);
-    // SimBrief uses the SID on the leading navlog legs and the STAR on the trailing legs.
-    // Leave enroute legs alone even if they contain the same airway name later in the plan.
-    let boundary;
-    for (let index = depart ? 0 : baseRoute.length - 1; index >= 0 && index < baseRoute.length; index += depart ? 1 : -1) {
-      const point = baseRoute[index];
-      if (!point.airport && !names.includes(procedureName(point.viaAirway))) break;
-      omit.add(index);
-      boundary = point;
-    }
-    const join = depart ? dep.at(-1) : arr[0];
-    if (!boundary?.airport && sameFix(boundary, join)) {
-      junctions.add(boundary.index);
-    }
-  }
-  const main = baseRoute.filter(point => !omit.has(point.index));
-  const sharedDeparture = sameFix(dep.at(-1), main[0]) ? main[0] : null;
-  const sharedArrival = sameFix(arr[0], main.at(-1)) ? main.at(-1) : null;
-  if (sharedDeparture) dep.pop();
-  if (sharedArrival) arr.shift();
-  route = [...dep, ...main, ...arr];
-  let routeIndex = dep.length;
-  const located = baseRoute.flatMap(point => {
-    if (junctions.has(point.index)) return [{ ...point, ident: null, index: -1 }];
-    if (omit.has(point.index)) return [];
-    const index = routeIndex++;
-    return point.located ? [{ ...point, index, junction: point === sharedDeparture || point === sharedArrival }] : [];
-  });
-  route = route.map((point, index) => ({ ...point, index }));
+  const planned = Object.fromEntries(Object.entries(terminals)
+    .filter(([side, entry]) => entry.result?.paths.some(path => path.kind === (side === 'departure' ? 'sid' : 'star')))
+    .map(([side, entry]) => [side, [entry.plannedProcedure, entry.plannedTransition].filter(Boolean)]));
+  const linked = joinMapRoute(editedRoute?.points ?? baseRoute, dep, arr, editedRoute ? {} : planned);
+  const { located } = linked;
+  route = linked.route;
   const shapes = Object.fromEntries(Object.entries(terminals).map(([side, entry]) => [side, entry.result]));
   const alternates = (plan?.alternates ?? [])
     .filter(a => a?.icao)
@@ -889,7 +946,8 @@ function renderRoute() {
   $('chart-route-title').textContent = flight?.origin && flight.destination
     ? `${flight.origin} → ${flight.destination}` : 'Flight plan';
   $('chart-route-distance').textContent = Number.isFinite(flight?.distanceNm) ? `${Math.round(flight.distanceNm)} NM` : '';
-  $('chart-route-text').textContent = flight?.route ?? '';
+  $('chart-route-text').textContent = editedRoute?.text ?? flight?.route ?? '';
+  $('chart-route-modify').disabled = !flight?.origin || !flight?.destination;
   routeWeather.update(plan, terminals);
   renderTerminals();
   $('chart-route-points').replaceChildren(...route.map(point => {
@@ -1025,6 +1083,8 @@ export function getChartAirac() { return latestAirac; }
 
 export function setChartPlan(next, departure, arrival) {
   if (next === plan) return;
+  closeRouteEditor();
+  editedRoute = null;
   plan = next;
   syncAirportFilter();
   syncOfpSigwx();
@@ -1068,6 +1128,7 @@ export function suspendChart() {
     entry.error = undefined;
   }
   openLayers(false);
+  closeRouteEditor();
   openSymbols(false);
   closeInspectCard(true);
 }

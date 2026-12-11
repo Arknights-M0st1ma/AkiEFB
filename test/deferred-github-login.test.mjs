@@ -35,7 +35,8 @@ test('local EFB starts signed out and one launcher session unlocks both private 
   `;
   const preload = 'data:text/javascript;base64,' + Buffer.from(fakeGitHub).toString('base64');
   const child = spawn(process.execPath, ['--import', preload, 'scripts/server.mjs', '--launcher-auth'], {
-    env: { ...process.env, PORT: '0', AKIEFB_MANUALS_PATH: root, AKIEFB_MANUALS_RELEASE_TAG: 'manuals' },
+    env: { ...process.env, PORT: '0', AKIEFB_SETTINGS_FILE: join(root, 'settings.json'),
+      AKIEFB_MANUALS_PATH: root, AKIEFB_MANUALS_RELEASE_TAG: 'manuals' },
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
   const closed = once(child, 'close');
