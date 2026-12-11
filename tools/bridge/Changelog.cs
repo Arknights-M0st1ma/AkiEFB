@@ -23,6 +23,13 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.13.1", "11 Dec 2026", new string[]
+            {
+                "Keep departure METAR pop-ups active until passing Transition Altitude",
+                "Resolve departure TA from SimBrief OFP, navdata, or 10,000 ft fallback",
+                "Stop arrival METAR pop-ups immediately after landing (#11)",
+                "Automatically re-enable arrival METAR alerts on go-around",
+            }),
             new ReleaseNote("0.13.0", "9 Dec 2026", new string[]
             {
                 "Manual OOOI UTC editing on OTP with AUTO/MAN provenance badges",
@@ -58,15 +65,6 @@ namespace AkiEFB
                 "Automatic startup update check & anchored Bridge modal dialogs",
                 "Cabin PA Previous / Now Playing / Up Next queue with triggers",
                 "SimBrief ESTIMATED Conclusion times & ICAO displaced thresholds",
-            }),
-            new ReleaseNote("0.9.0", "4 Dec 2026", new string[]
-            {
-                "Aero Chart Pro MAP with ICAO symbology, palettes, and presets",
-                "Grid MORA, SUA, airway arrows/MEA, holdings, and inspect card",
-                "Heavy aircraft runway filter and 5-category EFB Settings",
-                "Dedicated Manuals tab in Bridge with logos and offline cache",
-                "Strict GitHub Sign-In Only access for manuals and voice packs",
-                "Redesigned Light and Night Flight Recovery dialog in Bridge",
             }),
         };
     }

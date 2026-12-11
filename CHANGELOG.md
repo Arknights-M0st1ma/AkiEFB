@@ -2,6 +2,13 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.13.1] - 2026-12-11
+
+### Fixed
+- **Flight-Phase METAR Alert Lifecycle (#11)**:
+  - Departure METAR update pop-ups now stay active during initial climb below the departure Transition Altitude (resolved from SimBrief OFP `origin.trans_alt`, local Little Navmap navdata, or a `10,000 ft` fallback) and latch permanently off once passing Transition Altitude or outside climb range (`> 60 NM`).
+  - Arrival METAR update pop-ups now stop immediately upon touchdown/landing (via flight-key-matched OOOI `ON`/`IN` events or airborne-to-ground touchdown detection, including after post-landing browser reloads) while automatically re-enabling in the event of a go-around.
+
 ## [0.13.0] - 2026-12-09
 
 ### Added

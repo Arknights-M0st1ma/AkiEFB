@@ -145,7 +145,7 @@ See [docs/updates.md](docs/updates.md) for details.
 
 ## Development & Contributing
 
-AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`354` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
+AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`357` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
 
 ```powershell
 # Clone the repository
