@@ -2,6 +2,17 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.14.0] - 2026-12-11
+
+### Added
+- **Enlarged Bottom-Center Map Switcher, Liftoff Auto-Switch & Dynamic Auto-Zoom (#9)**:
+  - Repositioned and enlarged the `ENROUTE | AIRPORT MAP` pill switcher to the bottom-center of the map viewport for effortless iPad and desktop tapping across Original, Airline Day, and Airline Night modes.
+  - Added automatic switching from `AIRPORT MAP` to `ENROUTE` on liftoff / takeoff while preserving manual pilot mode toggles afterward.
+  - Added altitude and ground-speed dynamic auto-zoom while following the aircraft in `ENROUTE` mode (zooming closer during low-altitude climb/approach and smoothly zooming out for high-altitude cruise), pausing cleanly on manual pan/zoom with one-tap recenter/resume.
+- **Navigraph-Style `Route → Modify` Live Route Editor & Procedure Linkage (#9)**:
+  - Added a **`Modify`** button in the right-side **ROUTE** drawer opening a floating top-center route editor bar pre-populated with the active OFP route string.
+  - Added backend navdata airway/waypoint resolution and validation with live MAP route redraw, revert-to-OFP support, and seamless linkage with `DEP` (SID) and `ARR` (STAR/Approach) clearances while keeping **LOG** tied to the original OFP.
+
 ## [0.13.1] - 2026-12-11
 
 ### Fixed

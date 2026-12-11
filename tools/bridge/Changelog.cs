@@ -23,6 +23,14 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.14.0", "11 Dec 2026", new string[]
+            {
+                "Enlarged bottom-center ENROUTE | AIRPORT MAP pill switcher",
+                "Auto-switch from Airport Map to Enroute on takeoff liftoff",
+                "Altitude & ground-speed dynamic auto-zoom while following",
+                "Navigraph-style Route -> Modify editor with live navdata parse",
+                "Seamless DEP/ARR procedure linkage & revert-to-OFP support",
+            }),
             new ReleaseNote("0.13.1", "11 Dec 2026", new string[]
             {
                 "Keep departure METAR pop-ups active until passing Transition Altitude",
@@ -56,15 +64,6 @@ namespace AkiEFB
                 "Environmental Icing Conditions topbar advisory pill and modal",
                 "Local AppData OPS Flight History, SVG track map, and recent OFPs",
                 "ICAO SIGWX overlays, clean MAP defaults, and Airport Map switcher",
-            }),
-            new ReleaseNote("0.10.0", "5 Dec 2026", new string[]
-            {
-                "Live VATSIM traffic on MAP & Airport Map with CID self-filtering",
-                "Curved RNP AR (RF/AF) procedure arcs & auto-ground Airport Map",
-                "Aeroflot (AFL) Day/Night theme, logos, and UUEE ground layout",
-                "Automatic startup update check & anchored Bridge modal dialogs",
-                "Cabin PA Previous / Now Playing / Up Next queue with triggers",
-                "SimBrief ESTIMATED Conclusion times & ICAO displaced thresholds",
             }),
         };
     }

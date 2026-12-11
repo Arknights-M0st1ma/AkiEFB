@@ -55,7 +55,8 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **Topbar Status Pill & Interactive Modal**: Displays a frosted ice-blue topbar status pill (`#icing-pill`) whenever icing conditions are active and opens an **ICE CONDITIONS ADVISORY** modal (`#icing-dialog`) with live telemetry breakdowns across Original, Airline Day, and Airline Night modes.
 
 ### Enroute & Airport Maps (Aero Chart Pro)
-- **Dual-Mode Segmented Switcher**: Prominent `ENROUTE | AIRPORT MAP` pill switcher with Day, Night, Original, and chart-style palettes, plus automatic ground-view transitions.
+- **Dual-Mode Bottom-Center Switcher, Auto-Switch & Dynamic Auto-Zoom**: Enlarged bottom-center `ENROUTE | AIRPORT MAP` pill switcher with Day, Night, Original, and chart-style palettes, automatic ground-view transitions & liftoff switch to `ENROUTE`, and smooth altitude/ground-speed dynamic auto-zoom while following.
+- **Navigraph-Style Live Route Modification**: Edit routes directly on **MAP** via **`Route → Modify`** with navdata airway/waypoint parsing, instant map redraw, revert-to-OFP support, and live `DEP`/`ARR` procedure linkage.
 - **Aeronautical Symbology & Weather Layers**:
   - Clean decluttered High Airway labels, curved RNP AR (`RF`/`AF`) procedure arcs, zoom-gated **Grid MORA** (`zoom >= 6.5`), airspace boundaries (FIR, ACC/CTA, TMA, CTR, SUA), holdings, heavy-aircraft runway filtering, and tap-to-inspect detail cards.
   - Default-ON zero-config hybrid **Weather Radar Echo Layer** (RainViewer primary + automatic Open-Meteo GFS precipitation fallback).
@@ -145,7 +146,7 @@ See [docs/updates.md](docs/updates.md) for details.
 
 ## Development & Contributing
 
-AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`357` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
+AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`363` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
 
 ```powershell
 # Clone the repository
