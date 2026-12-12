@@ -388,6 +388,7 @@ const navigraph = createNavigraph({
 const groundMap = createGroundMap({
   readLayout: readProjectLayout,
   readDetail: process.env.AKIEFB_AIRPORT_DETAIL === '0' ? null : createAirportDetail({
+    appVersion,
     directory: fileURLToPath(new URL('../.local/airport-layouts/', import.meta.url)),
   }),
 });

@@ -15,6 +15,7 @@ import { formatLocalTime } from '/local-time.js';
 import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createTakeoffDetector } from '/chart-flight.js';
 import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
+import { bindUpdateTour } from '/update-tour.js';
 import { simulatorLabel } from '/data-source.js';
 import { setOtpPlan, refreshOtp } from '/otp-ui.js';
 import { opsTouchdown, refreshOps } from '/ops-ui.js';
@@ -33,6 +34,7 @@ const utc = v => v == null ? '—' : new Date(v * 1000).toISOString().slice(11,1
 const hhmm = v => v == null ? '—' : `${String(Math.floor(v / 3600)).padStart(2,'0')}${String(Math.floor(v % 3600 / 60)).padStart(2,'0')}`;
 const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const safeWrite = (key,data) => { try {localStorage.setItem(key,JSON.stringify(data));return true;} catch{return false;} };
+const updateTour = bindUpdateTour({ read: safeRead, write: safeWrite, currentLive });
 // The mark has a dark-background variant, so a tone change re-resolves it.
 document.addEventListener('akiefb-theme', () => showAirlineSymbol('brand', plan?.flight.airline.icao));
 const setAirlineTheme = bindAirlineTheme($('airline-theme-mode'), safeRead('akiefb-airline-theme'),
@@ -158,7 +160,7 @@ function finishLoading() {
   const loader = $('app-loader');
   if (!loader || loader.classList.contains('is-done')) return;
   loader.classList.add('is-done');
-  setTimeout(() => loader.remove(), 400);
+  setTimeout(() => { loader.remove(); updateTour.check(); }, 400);
 }
 function state(type,message) {
   $('data-state').dataset.state = type;
@@ -524,7 +526,9 @@ $('undo-routes').onclick = () => {
 
   const observeVersion = (version, bootId) => {
     if (!version) return;
-    syncBanner(monitor.observe({ version, bootId }));
+    const state = monitor.observe({ version, bootId });
+    syncBanner(state);
+    updateTour.observe(state);
   };
 
   let polling = false;

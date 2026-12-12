@@ -2,6 +2,25 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.15.0] - 2026-12-12
+
+### Added
+- **What’s new** highlights changed controls after you activate a flight. Tap a highlight to use it, or replay the tour from **Settings → System**.
+- **Original OFP** opens from the flight preview or the OFP button in the header. Route edits leave the imported document unchanged.
+- **DEP and ARR** now start with a runway. Choose an approach on ARR, then pick the applicable procedures and transitions. Labels identify the planned procedure and matches to the OFP route.
+- **AIRPORT MAP** can load additional ground detail on demand from OpenFreeMap. Local runways and stands remain available if the tile service is unreachable.
+- **NOTAM** adds locally generated headlines for supported international notices. The original text and operating conditions remain available.
+
+### Changed
+- **MAP** adapts airport and navaid density to zoom, simplifies procedure constraints and moves VATSIM traffic controls to **Layers**. ENROUTE shows airborne callsigns only. Airport labels retain aircraft type and omit altitude on the ground.
+- Updated the Bridge launcher and update card, shortened the startup update check and kept Notepad in the bottom bar.
+- Reduced repeated weather requests, bounded track and telemetry buffers and compressed map responses.
+
+### Fixed
+- Preserve OPS recovery data until the report is saved and keep deleted reports out of history after a restart.
+- Wait for MSFS radio tuning confirmation, validate replacement AIRAC data before switching and retry failed runway lookups.
+- Restore missing direct legs for SID-only or STAR-only routes and show the correct cabin playback status.
+
 ## [0.14.0] - 2026-12-11
 
 ### Added

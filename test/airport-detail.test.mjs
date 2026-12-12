@@ -42,6 +42,7 @@ test('same-airport callers share requests, all airports share three download slo
   const requests = [], batches = [];
   let active = 0, peak = 0;
   const detail = createAirportDetail({
+    appVersion: '1.2.3',
     async fetchImpl(url, options) {
       requests.push({ url, ...options });
       if (url === planet) return metadata();
@@ -58,7 +59,7 @@ test('same-airport callers share requests, all airports share three download slo
   assert.equal(peak, 3);
   assert.equal(requests.filter(r => r.url === planet).length, 1);
   assert.equal(requests.length, 9);
-  assert.ok(requests.every(r => r.redirect === 'error' && r.headers['User-Agent'] === 'AkiEFB/0.14 (airport map)'));
+  assert.ok(requests.every(r => r.redirect === 'error' && r.headers['User-Agent'] === 'AkiEFB/1.2.3 (airport map)'));
   assert.ok(requests.slice(1).every(r => r.url.startsWith(planet + '/20261122_124456_pt/13/')));
   assert.deepEqual(batches[0].tiles.map(({ x, y }) => [x, y]), [[8191, 4095], [0, 4095], [8191, 4096], [0, 4096]]);
   assert.ok(batches[0].tiles.every(t => t.z === 13 && t.bytes[0] === 42));

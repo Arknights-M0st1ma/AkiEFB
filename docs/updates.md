@@ -9,6 +9,12 @@ On startup Bridge checks the latest published version in the background. When a 
 1. Select **Check for updates** in the launcher to compare the installed files and calculate the incremental size where supported. You can close the card while it checks.
 2. Select **Download update** or **Repair installation**. Allow the launcher to finish staging, restart, and apply the update before refreshing the iPad.
 
+## What’s new in the EFB
+
+After you confirm or restore a flight, the EFB highlights new controls once per browser and version. Tap a highlighted control to use it, or choose **Next**, **Back** or **Skip tour**. You can replay the tour from **Settings → System → What’s new** with an active flight. Automatic tours stay out of the way when the aircraft is moving or airborne.
+
+Every release with interaction changes must include a tour. Update `highlights` in [public/update-tour.js](../public/update-tour.js) with a short instruction for each changed workflow. Use controls visible from DASH and verify the highlight, tap action, dismissal and replay in Original, airline day and airline night. Leave the list empty for releases with no interaction changes. The version comes from the running client.
+
 ## Incremental updates & full-package fallback
 
 - **Incremental by default**: Releases distribute a single Windows portable ZIP (`AkiEFB-X.Y.Z-win64.zip`) containing an internal `update-manifest.json`. The updater uses HTTP `Range` (`206 Partial Content`) requests to inspect the ZIP central directory, read `update-manifest.json`, compare SHA-256 digests against local files, and download **only new or modified files** (skipping unchanged large files such as `runtime/node.exe`).
