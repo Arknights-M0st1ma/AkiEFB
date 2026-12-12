@@ -52,7 +52,7 @@ async function store(directory, file, entry, cacheSize) {
 }
 
 export function createAirportDetail({
-  directory, fetchImpl = fetch, now = Date.now, decode = airportLayoutFromTiles,
+  directory, appVersion, fetchImpl = fetch, now = Date.now, decode = airportLayoutFromTiles,
   timeoutMs = 20000, ttlMs = 30 * 86400_000, cacheSize = 64, retryMs = 60000,
 } = {}) {
   const pending = new Map(), retryAt = new Map();
@@ -64,7 +64,7 @@ export function createAirportDetail({
       let response;
       try {
         response = await fetchImpl(url, {
-          signal, redirect: 'error', headers: { 'User-Agent': 'AkiEFB/0.14 (airport map)' },
+          signal, redirect: 'error', headers: { 'User-Agent': `AkiEFB${appVersion ? '/' + appVersion : ''} (airport map)` },
         });
       } catch (error) {
         if (retry && error instanceof TypeError && !signal.aborted) return read(url, budget, false);
