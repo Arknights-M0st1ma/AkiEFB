@@ -5,6 +5,7 @@ import { markXp } from '/data-source.js';
 import { navlogKey, navlogSignature, navlogRows, navlogEstimates, kgToPlan } from '/navlog-model.js';
 import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from '/wx-model.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
+import { setupProcedurePicker } from '/procedure-picker.js';
 import {
   arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
   diversionRows, arrivalAtisOrder, runwayApproaches, arrivalChecks,
@@ -21,6 +22,10 @@ const atisReports = $('arr-atis-reports');
 const refreshButton = $('arr-atis-refresh');
 const WIND_KEY = 'akiefb-arr-wind-v1';
 let key = null, airport = '', plan = null, flight = null, saved = {}, airportData = null, rows = [];
+const picker = setupProcedurePicker({
+  side: 'arrival', form, getPlan: () => plan, getAirport: () => airportData,
+  save: persist, refresh: updateSelection,
+});
 let dataRequest, atisRequest, weatherRequest, ofpWeather, liveWeather, atis = [];
 let windSource = 'metar';
 try { if (localStorage.getItem(WIND_KEY) === 'eta') windSource = 'eta'; } catch { /* Default to METAR. */ }
@@ -45,7 +50,7 @@ function readSaved() {
 
 /** The saved arrival clearance for the current plan. */
 export function arrivalClearance() {
-  return { rwy: saved.rwy ?? '', star: saved.star ?? '', trans: saved.trans ?? '', app: saved.app ?? '', bay: saved.bay ?? '' };
+  return { rwy: saved.rwy ?? '', star: saved.star ?? '', trans: saved.trans ?? '', app: saved.app ?? '', via: saved.via ?? '', bay: saved.bay ?? '' };
 }
 
 function announceClearance() {
@@ -54,22 +59,25 @@ function announceClearance() {
 
 function save(control) {
   if (!key || !controls.includes(control) || !control.name || control.value === (saved[control.name] ?? '')) return;
-  const next = { ...readSaved(), [control.name]: control.value };
+  const patch = { [control.name]: control.value };
+  if (control.name === 'app') patch.via = '';
+  persist(patch);
+}
+
+function persist(patch) {
+  if (!key) return false;
+  const next = { ...readSaved(), ...patch };
   try {
     localStorage.setItem(key, JSON.stringify(next));
     saved = next;
     $('arr-save-state').textContent = 'Saved on this device';
   } catch {
     $('arr-save-state').textContent = 'Save failed';
+    return false;
   }
-  if (['rwy', 'star', 'trans', 'app'].includes(control.name)) announceClearance();
-}
-
-function setField(name, value) {
-  const control = field(name);
-  if (!key || control.value === value) return;
-  control.value = value;
-  save(control);
+  for (const [name, value] of Object.entries(patch)) field(name).value = value;
+  if (['rwy', 'star', 'trans', 'app', 'via'].some(name => Object.hasOwn(patch, name))) announceClearance();
+  return true;
 }
 
 function options(id, values) {
@@ -194,7 +202,7 @@ function renderApproaches(runway) {
 }
 
 function updateSelection() {
-  const runway = field('rwy').value.trim().toUpperCase();
+  const runway = picker.runway ?? field('rwy').value.trim().toUpperCase();
   const visible = runway || flight?.arrivalRunway || '';
   for (const button of $('arr-runway-list').querySelectorAll('button')) {
     const active = button.value === runway;
@@ -207,7 +215,8 @@ function updateSelection() {
   options('arr-app-options', checks.approachOptions);
   const warnings = [checks.starMismatch && 'STAR does not serve this runway', checks.approachMismatch && 'Approach is for another runway'].filter(Boolean);
   $('arr-check-warning').textContent = warnings.join(' · ');
-  $('arr-check-warning').hidden = !warnings.length;
+  $('arr-check-warning').hidden = Boolean(picker.runway) || !warnings.length;
+  picker.updateVias();
   renderApproaches(visible);
 }
 
@@ -326,11 +335,13 @@ async function loadAirport() {
   try {
     const data = await fetchAirport('arrival', request.signal);
     if (dataRequest !== request || JSON.stringify(data) === JSON.stringify(airportData)) return;
+    picker.reset();
     airportData = data;
     renderRunways();
     renderBrief();
   } catch {
     if (dataRequest === request) {
+      picker.reset();
       airportData = null;
       renderRunways();
       renderBrief();
@@ -407,6 +418,7 @@ export function setArrivalPlan(next, pilotId) {
   const nextKey = arrivalKey(next, pilotId);
   if (key !== nextKey) {
     save(document.activeElement);
+    picker.reset();
     key = nextKey;
     saved = key ? readSaved() : {};
     for (const control of controls) {
@@ -456,21 +468,6 @@ document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target && form.contains(active)) save(active);
 }, true);
-$('arr-runway-list').addEventListener('click', event => {
-  const button = event.target.closest('button');
-  if (!button || !key) return;
-  setField('rwy', button.value);
-  updateSelection();
-  button.scrollIntoView({ block: 'nearest' });
-});
-$('arr-approach-list').addEventListener('click', event => {
-  const button = event.target.closest('button');
-  if (!button || !key) return;
-  const approach = airportData?.approaches?.find(row => row.label === button.value);
-  setField('app', button.value);
-  if (approach?.runway && !field('rwy').value.trim()) setField('rwy', approach.runway);
-  updateSelection();
-});
 for (const button of document.querySelectorAll('[data-wind]')) {
   button.addEventListener('click', () => {
     windSource = button.dataset.wind;

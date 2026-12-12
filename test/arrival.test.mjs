@@ -172,7 +172,9 @@ test('reads landing runways, STARs, approaches, ILS and frequencies from Little 
   assert.equal(data.runwayDetails['07C'].ldaFt, 11906);
   assert.equal(data.runwayDetails['07C'].ils, null);
   assert.deepEqual(data.stars, { '07C': ['SIER7A', 'TEST1'], '07L': ['SIER7A', 'TEST1'], '07R': ['ABEY4A', 'SIER7A', 'TEST1'], '25L': ['TEST1'] });
-  assert.deepEqual(data.starProcedures.find(row => row.star === 'ABEY4A'), { star: 'ABEY4A', runways: ['07R'], transitions: ['ABBEY'] });
+  assert.deepEqual(data.starProcedures.find(row => row.star === 'ABEY4A'), {
+    star: 'ABEY4A', runways: ['07R'], transitions: ['ABBEY'], entry: null, exit: null, transitionFixes: { ABBEY: null },
+  });
   assert.ok(!data.allStars.includes('DEP1'), 'SIDs are not arrivals');
   assert.deepEqual(data.approaches.map(row => row.label), ['ILS 07R', 'RNAV Z 07R', 'RNAV Y 07R', 'LOC 07R', 'VOR DME-A']);
   assert.deepEqual(data.approaches[0].transitions, ['LIMES', 'TD'], 'duplicate coding merges transitions');

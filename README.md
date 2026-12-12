@@ -91,6 +91,8 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **CHECKLIST** — Two-column interactive fleet normal checklists with auto-matching, manual override, and OOOI prerequisite verification.
 - **MAP** — Aero Chart Pro enroute chart and offline Airport Map with weather radar, SIGWX, Grid MORA, VATSIM traffic & `CTR` sectors, runway incursion alert, and historical flight track.
 - **DEP & ARR** — Runway-filtered SIDs, STARs, coded transitions, approaches, ILS details, wind components, NOAA AWC METAR/TAF, VATSIM simulation ATIS, ATC flight plan, and diversion fuel calculations.
+  - Tap a runway, then choose a SID on **DEP**, or an approach followed by a STAR on **ARR**. A single TRANS is shown on its card. Multiple branches open a separate choice. The final tap applies the selection immediately. **Undo** restores the previous selection.
+  - **OFP** marks a planned procedure or branch. **MATCH** marks an alternative with a matching route fix and position. **APP VIA** selects an approach transition independently of **STAR TRANS**. You can still type clearances directly.
 - **LOG** — Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates.
 - **WX** — Airport weather, ETA-linked TAF periods, international SIGMETs, and an offline route basemap with Open-Meteo GFS cloud, precipitation, and 10 m wind overlays.
 - **NOTAM** — Decoded SimBrief departure, arrival, alternate, and FIR NOTAM briefing with filterable categories and original text.

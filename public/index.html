@@ -326,15 +326,16 @@
     <form class="panel dep-clearance arr-clearance" id="arr-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Arrival</h2><small id="arr-save-state" class="dep-source" role="status">Manual entry</small></div>
       <dl class="dep-clearance-grid arr-clearance-grid">
-        <div><dt><label for="arr-field-star">STAR</label></dt><dd><input maxlength="40" disabled id="arr-field-star" name="star" list="arr-star-options"></dd></div>
-        <div><dt><label for="arr-field-trans">TRANS</label></dt><dd><input maxlength="40" disabled id="arr-field-trans" name="trans" list="arr-trans-options"></dd></div>
         <div><dt><label for="arr-field-rwy">RWY</label></dt><dd><input maxlength="40" disabled id="arr-field-rwy" name="rwy" list="arr-rwy-options"></dd></div>
         <div><dt><label for="arr-field-app">APP</label></dt><dd><input maxlength="40" disabled id="arr-field-app" name="app" list="arr-app-options"></dd></div>
+        <div><dt><label for="arr-field-star">STAR</label></dt><dd><input maxlength="40" disabled id="arr-field-star" name="star" list="arr-star-options"></dd></div>
+        <div><dt><label for="arr-field-trans">STAR TRANS</label></dt><dd><input maxlength="40" disabled id="arr-field-trans" name="trans" list="arr-trans-options"></dd></div>
+        <div><dt><label for="arr-field-via">APP VIA</label></dt><dd><input maxlength="40" disabled id="arr-field-via" name="via" list="arr-via-options"></dd></div>
         <div><dt><label for="arr-field-level">LEVEL</label></dt><dd><input maxlength="40" disabled id="arr-field-level" name="level"></dd></div>
         <div><dt><label for="arr-field-qnh">QNH</label></dt><dd><input maxlength="40" disabled id="arr-field-qnh" name="qnh"></dd></div>
-        <div><dt><label for="arr-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="arr-field-coms" name="coms"></dd></div>
       </dl>
       <dl class="dep-clearance-grid arr-clearance-extra">
+        <div><dt><label for="arr-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="arr-field-coms" name="coms"></dd></div>
         <div><dt><label for="arr-field-bay">BAY</label></dt><dd><input maxlength="40" disabled id="arr-field-bay" name="bay"></dd></div>
         <div><dt><label for="arr-field-atis">ATIS</label></dt><dd><input maxlength="40" disabled id="arr-field-atis" name="atis"></dd></div>
         <div><dt><label for="arr-field-minima">MINIMA</label></dt><dd><input maxlength="40" disabled id="arr-field-minima" name="minima"></dd></div>
@@ -344,6 +345,7 @@
       <datalist id="arr-trans-options"></datalist>
       <datalist id="arr-rwy-options"></datalist>
       <datalist id="arr-app-options"></datalist>
+      <datalist id="arr-via-options"></datalist>
       <small id="arr-check-warning" class="arr-warning" role="status" hidden></small>
     </form>
   </div>

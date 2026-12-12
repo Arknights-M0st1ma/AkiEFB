@@ -10,7 +10,7 @@ import {
   formatCoord,
   suaCategory,
 } from '/chart-symbology.js';
-import { procedureName } from '/clearance-procedures.js';
+import { procedureName, replacedProcedureNames, terminalSelection } from '/clearance-procedures.js';
 import { joinMapRoute } from '/chart-route.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
@@ -871,29 +871,6 @@ function routePoints(flightPlan) {
   });
 }
 
-function terminalSelection(side, clearance, flight) {
-  const departure = side === 'departure';
-  const icao = departure ? flight?.origin : flight?.destination;
-  if (!icao) return null;
-  const plannedRunway = procedureName(departure ? flight.departureRunway : flight.arrivalRunway);
-  const plannedProcedure = procedureName(departure ? flight.sid : flight.star);
-  const plannedTransition = procedureName(departure ? flight.sidTransition : flight.starTransition);
-  const runway = procedureName(clearance?.rwy) || plannedRunway;
-  const procedure = procedureName(departure ? clearance?.sid : clearance?.star) || plannedProcedure;
-  const transition = procedure && procedure !== 'RV'
-    ? procedureName(clearance?.trans) || (procedure === plannedProcedure ? plannedTransition : '') : '';
-  const approach = !departure ? procedureName(clearance?.app) ||
-    (runway === plannedRunway ? procedureName(flight.arrivalApproach) : '') : '';
-  if (![runway, procedure, transition, approach].some(Boolean)) return null;
-  return {
-    runway,
-    query: new URLSearchParams({ icao, side, runway, procedure, transition, approach }).toString(),
-    summary: [icao, runway && `RWY ${runway}`, procedure, transition, approach].filter(Boolean).join(' · '),
-    plannedProcedure, plannedTransition,
-    replace: procedure !== plannedProcedure || runway !== plannedRunway || transition !== plannedTransition,
-  };
-}
-
 function terminalPoints(entry, side) {
   const runway = entry?.result?.runway;
   const threshold = runway && {
@@ -945,8 +922,7 @@ function renderRoute() {
   const dep = terminalPoints(terminals.departure, 'departure');
   const arr = terminalPoints(terminals.arrival, 'arrival');
   const planned = Object.fromEntries(Object.entries(terminals)
-    .filter(([side, entry]) => entry.result?.paths.some(path => path.kind === (side === 'departure' ? 'sid' : 'star')))
-    .map(([side, entry]) => [side, [entry.plannedProcedure, entry.plannedTransition].filter(Boolean)]));
+    .map(([side, entry]) => [side, replacedProcedureNames(entry)]));
   const linked = joinMapRoute(editedRoute?.points ?? baseRoute, dep, arr, editedRoute ? {} : planned);
   const { located } = linked;
   route = linked.route;
@@ -992,7 +968,7 @@ export function setChartClearances(departure, arrival) {
     const selection = terminalSelection(side, clearance, plan?.flight);
     const current = terminals[side];
     if (selection?.query !== current?.query) current?.request?.abort();
-    if (selection) next[side] = selection.query === current?.query ? current : selection;
+    if (selection) next[side] = selection.query === current?.query ? Object.assign(current, selection) : selection;
   }
   const changed = Object.keys(next).length !== Object.keys(terminals).length ||
     Object.keys(next).some(side => next[side] !== terminals[side]);

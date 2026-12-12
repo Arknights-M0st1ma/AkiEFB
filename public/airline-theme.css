@@ -606,7 +606,8 @@
 }
 
 /* ------------------------------------------------------- DEP and ARR cards */
-[data-airline-theme] :is(.dep-runway, .arr-refresh, #dep-atis-refresh, .arr-approach, .arr-eta-periods > div,
+[data-airline-theme] #dep-atis-refresh,
+[data-airline-theme] :is(.dep-runway, .arr-refresh, .arr-approach, .arr-eta-periods > div,
   .dep-clearance-grid input, .dep-clearance-grid textarea) {
   background: var(--brand-raised);
   color: var(--brand-text);
@@ -745,8 +746,9 @@
 
 /* ------------------------------------------------- labels, captions, values
    These views hardcode dark-theme greys, which disappear on the day canvas. */
+[data-airline-theme] #dep-atis-reports small,
 [data-airline-theme] :is(.dep-airport-meta, .dep-clearance-grid dt, .dep-airport-brief dt, .dep-weather h3 small,
-  .dep-options-popup > span, .dep-runway small, #dep-atis-reports small,
+  .dep-options-popup > span, .dep-runway small,
   .arr-times dt, .arr-fuel-notes dt, .arr-frequencies dt, .arr-wind-source button:not([aria-pressed="true"]), .arr-wind-note,
   .arr-eta-periods small, .arr-atis-reports small, .arr-diversion-table td:last-child) {
   color: var(--brand-muted);
@@ -768,6 +770,11 @@
 [data-airline-theme] :is(.dep-runway[aria-pressed="true"] small, .arr-approach[aria-pressed="true"] small,
   .arr-runway[aria-pressed="true"] .arr-runway-wind[data-tailwind="false"]) {
   color: var(--brand-on-accent);
+}
+[data-airline-theme] .arr-runway[aria-pressed="true"] .arr-runway-wind[data-tailwind="true"] {
+  background: var(--brand-surface);
+  border-radius: 3px;
+  padding: 2px 4px;
 }
 [data-airline-theme] .ats-plan { color: var(--brand-text); }
 [data-airline-theme] .tool-ring {
