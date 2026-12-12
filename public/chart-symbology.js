@@ -29,6 +29,7 @@ export const DEFAULT_MAP_PRESET = 'high';
 export function createDefaultMapState() {
   return {
     preset: DEFAULT_MAP_PRESET,
+    theme: 'day',
     layers: [...CHART_PRESETS[DEFAULT_MAP_PRESET].layers],
     sigwx: true,
     radar: true,
@@ -208,7 +209,7 @@ export function placeChartLabels(candidates, measure, {
         nearby.push({ x, y });
         sameNames.set(name, nearby);
       }
-      placed.push({ ...label, x, y });
+      placed.push({ ...label, x, y, box, size });
       break;
     }
   }
@@ -424,6 +425,51 @@ export function formatMoraParts(hundredsFt) {
   const major = Math.floor(rounded / 10);
   const minor = rounded % 10;
   return { major: String(major), minor: String(minor), feet: rounded * 100, high: rounded >= 100 };
+}
+
+// Keep the textual limit for the inspector and route drawer. On SID/STAR
+// labels, a bar above the number is a ceiling and one below is a floor.
+export function procedureAltitudeRows(altitude) {
+  if (!altitude) return [];
+  const [code, first, second] = altitude;
+  const row = (value, qualifier) => {
+    const text = String(Math.round(value));
+    return { text, limit: text + qualifier + ' ft', overline: qualifier !== 'A', underline: qualifier !== 'B' };
+  };
+  if (code === 'B' && second > 0) {
+    return [row(Math.max(first, second), 'B'), row(Math.min(first, second), 'A')];
+  }
+  if (code === '+') return [row(first, 'A')];
+  if (code === '-') return [row(first, 'B')];
+  if (['A', '@', '=', '', ' ', null, undefined].includes(code)) return [row(first, '')];
+  // Do not imply an exact altitude for unsupported descriptors.
+  return [{ text: Math.round(first) + ' ft', limit: Math.round(first) + ' ft' }];
+}
+
+export function procedureSpeedRow(speed) {
+  if (!speed || !Number.isFinite(speed[1]) || speed[1] <= 0) return null;
+  const [type, value] = speed;
+  const knots = Math.round(value);
+  const prefix = type === '-' ? 'MAX' : type === '+' ? 'MIN' : 'AT';
+  const suffix = type === '-' ? 'B' : type === '+' ? 'A' : '';
+  return { text: `${prefix} ${knots} KT`, limit: `${knots}${suffix} kt` };
+}
+
+export function drawAltitudeBars(ctx, row, x, y, color, halo) {
+  if (!row.overline && !row.underline) return;
+  const half = ctx.measureText(row.text).width / 2 + 2;
+  ctx.beginPath();
+  for (const offset of [row.overline && -7, row.underline && 6]) {
+    if (!offset) continue;
+    ctx.moveTo(x - half, y + offset);
+    ctx.lineTo(x + half, y + offset);
+  }
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
 }
 
 export function formatAltitudeLimit(alt, type) {

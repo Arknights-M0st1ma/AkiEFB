@@ -11,6 +11,7 @@ import {
   boxIntersectsSegment,
   chartLod,
   createDefaultMapState,
+  drawAltitudeBars,
   drawAirwayArrow,
   drawHoldingPattern,
   drawIcaoAirport,
@@ -29,6 +30,8 @@ import {
   placeChartLabels,
   pointInPolygon,
   pointToSegmentDist,
+  procedureAltitudeRows,
+  procedureSpeedRow,
   rangeRingRadii,
   sampleArcLeg,
   suaCategory,
@@ -58,6 +61,45 @@ test('createDefaultMapState matches the clean initial MAP layer and SIGWX defaul
     assert.equal(on.has(expectedOff), false, `expected ${expectedOff} OFF by default`);
   }
   assert.equal(on.size, 5);
+});
+
+test('SID and STAR constraints put ceilings above floors and preserve inspector text', () => {
+  const ceiling = { text: '8000', limit: '8000B ft', overline: true, underline: false };
+  const floor = { text: '6000', limit: '6000A ft', overline: false, underline: true };
+  assert.deepEqual(procedureAltitudeRows(['B', 8000, 6000]), [ceiling, floor]);
+  assert.deepEqual(procedureAltitudeRows(['B', 6000, 8000]), [ceiling, floor]);
+  assert.deepEqual(procedureAltitudeRows(['-', 8000, 0]), [ceiling]);
+  assert.deepEqual(procedureAltitudeRows(['+', 6000, 0]), [floor]);
+  assert.deepEqual(procedureAltitudeRows(null), []);
+});
+
+test('SID and STAR speeds distinguish upper, lower and exact limits without changing inspector text', () => {
+  assert.deepEqual(procedureSpeedRow(['-', 220]), { text: 'MAX 220 KT', limit: '220B kt' });
+  assert.deepEqual(procedureSpeedRow(['+', 180]), { text: 'MIN 180 KT', limit: '180A kt' });
+  assert.deepEqual(procedureSpeedRow([null, 210]), { text: 'AT 210 KT', limit: '210 kt' });
+  assert.equal(procedureSpeedRow(null), null);
+  assert.equal(procedureSpeedRow(['-', 0]), null);
+  assert.equal(procedureSpeedRow(['+', NaN]), null);
+});
+
+test('altitude bars bracket exact heights and draw only the applicable side of one-sided limits', () => {
+  const strokes = [];
+  const ctx = {
+    measureText: () => ({ width: 28 }),
+    beginPath() {}, stroke() {},
+    moveTo(x, y) { strokes.push([x, y]); },
+    lineTo(x, y) { strokes.push([x, y]); },
+  };
+  const lines = code => {
+    strokes.length = 0;
+    drawAltitudeBars(ctx, procedureAltitudeRows([code, 7000, 0])[0], 100, 50, 'black', 'white');
+    return strokes.slice();
+  };
+  const top = [[84, 43], [116, 43]], bottom = [[84, 56], [116, 56]];
+  assert.deepEqual(lines('-'), top);
+  assert.deepEqual(lines('+'), bottom);
+  assert.deepEqual(lines('A'), [...top, ...bottom]);
+  assert.deepEqual(lines('B'), [], 'missing second limit must not become an exact altitude');
 });
 
 test('chartLod applies progressive detail thresholds and terminal zoom bias', () => {

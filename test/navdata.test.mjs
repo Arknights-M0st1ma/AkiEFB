@@ -228,7 +228,7 @@ test('chart enriches navaids, airports, fixes, flyover flags, and ILS localizer 
   const chart = readChartNavdata(query, path);
   assert.equal(chart.status, 'ready');
   assert.deepEqual(chart.layers.airports, [
-    ['VHHH', [113.915, 22.309], { rwyLenFt: 12467, rwyHdg: 73, ils: true, mil: false, elevFt: 28 }],
+    ['VHHH', [113.915, 22.309], { rwyLenFt: 12467, rwyHdg: 73, ils: true, ilsEnds: 6, mil: false, elevFt: 28 }],
   ]);
   const vors = Object.fromEntries(chart.layers.vor.map(([id, , meta]) => [id, meta]));
   assert.deepEqual(vors.SMT, { kind: 'vordme', freq: '114.80', ch: '95X' });

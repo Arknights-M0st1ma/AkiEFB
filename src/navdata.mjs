@@ -512,6 +512,7 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
             ...(hasHard ? { hard: Number(row.num_runway_hard) > 0 } : {}),
             rwyHdg: Number.isFinite(row.longest_runway_heading) ? Math.round(row.longest_runway_heading) : null,
             ils: Number(row.num_runway_end_ils) > 0,
+            ...(row.num_runway_end_ils > 1 ? { ilsEnds: Number(row.num_runway_end_ils) } : {}),
             mil: Number(row.is_military) === 1,
             elevFt: Number.isFinite(row.altitude) ? Math.round(row.altitude) : null,
           },

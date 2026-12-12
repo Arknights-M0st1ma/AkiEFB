@@ -5,12 +5,20 @@ function sameFix(a, b) {
 
 export function joinMapRoute(base, departure = [], arrival = [], planned = {}) {
   const join = (points, terminal, names, side) => {
-    if (!terminal.length) return points;
+    if (!terminal.length && !names?.length) return points;
     const fromStart = side === 'departure';
     const ordered = fromStart ? points : points.slice().reverse();
-    let count = 0;
-    while (count < ordered.length && (ordered[count].airport ||
-      names?.includes(ordered[count].viaAirway?.trim().toUpperCase()))) count++;
+    // On a direct route the next airport is already the opposite endpoint.
+    const start = ordered[0]?.airport ? 1 : 0;
+    let count = start;
+    while (count < ordered.length && !ordered[count].airport &&
+      names?.includes(ordered[count].viaAirway?.trim().toUpperCase())) count++;
+    // NONE or RV can remove a published procedure even without a runway threshold.
+    if (!terminal.length) {
+      if (count === start) return points;
+      const rest = [...ordered.slice(0, start), ...ordered.slice(count)];
+      return fromStart ? rest : rest.reverse();
+    }
     const boundary = ordered[count - 1];
     const anchor = fromStart ? terminal.at(-1) : terminal[0];
     const rest = ordered.slice(count);
