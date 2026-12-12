@@ -79,6 +79,7 @@ test('retains SimBrief bulletin text and decodes departure, arrival, alternate a
   ]);
   assert.equal(notices[0].raw, 'A0123/26       VALID: 29-NOV-26 2350 - 30-NOV-26 0100\n  RWY 07R/25L CLSD. TWY A & TWY B AVBL.');
   assert.match(notices[0].summary, /^Runway 07R\/25L closed\./u);
+  assert.equal(notices[0].headline, 'Runway 07R/25L closed and taxiways A and B available.');
   assert.deepEqual(notices[0].details, [['Effective', '2026-11-29 23:50 UTC'], ['Until', '2026-11-30 01:00 UTC']]);
   assert.deepEqual(notices[1].details, []);
   assert.deepEqual(notices[2].details.at(-1), ['Until', 'Until further notice']);

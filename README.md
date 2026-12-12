@@ -95,7 +95,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
   - **OFP** marks a planned procedure or branch. **MATCH** marks an alternative with a matching route fix and position. **APP VIA** selects an approach transition independently of **STAR TRANS**. You can still type clearances directly.
 - **LOG** — Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates.
 - **WX** — Airport weather, ETA-linked TAF periods, international SIGMETs, and an offline route basemap with Open-Meteo GFS cloud, precipitation, and 10 m wind overlays.
-- **NOTAM** — Decoded SimBrief departure, arrival, alternate, and FIR NOTAM briefing with filterable categories and original text.
+- **NOTAM** — Filter SimBrief departure, arrival, alternate and FIR notices by category. Summaries cover common international wording, including partial taxiway closures, conditional drone operations and approach chart changes. Check the displayed limits and conditions and expand the original notice for full details. Unrecognized wording keeps the decoded text.
 - **ENROUTE** — Real-time diversion screening by aircraft and runway suitability with fuel checks and nominated alternate support.
 - **OPS** — Post-flight conclusion recorded on engine shutdown, touchdown & flare analysis, and persistent AppData Flight History with offline SVG track previews.
 
