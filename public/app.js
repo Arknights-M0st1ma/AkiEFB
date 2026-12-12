@@ -3,6 +3,7 @@ import { bindAirlineTheme } from '/airline-theme.js';
 import { setNotamPlan, refreshNotam } from '/notam-ui.js';
 import { setEnroutePlan, refreshEnroute } from '/enroute-ui.js';
 import { refreshAircraft } from '/aircraft-ui.js';
+import { cabinSettings } from '/cabin-status.js';
 import { setLogPlan, refreshLog } from '/log-ui.js';
 import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
@@ -314,9 +315,10 @@ $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
       const r = await fetch('/api/cabin', { cache: 'no-store' });
       if (r.ok) {
         const c = await r.json();
-        text('settings-cabin-pack', c.pack || 'None');
-        text('settings-cabin-mode', c.automatic === false ? 'Manual' : 'Automatic');
-        text('settings-cabin-status', c.current ? `Playing · ${c.current}` : c.flight === 'active' ? 'Ready' : 'Idle');
+        const { pack, mode, status } = cabinSettings(c);
+        text('settings-cabin-pack', pack);
+        text('settings-cabin-mode', mode);
+        text('settings-cabin-status', status);
       }
     } catch { /* Keep previous readout. */ }
   };

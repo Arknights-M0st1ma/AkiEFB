@@ -9,11 +9,27 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Cabin, boardingMusicBoostGain, cabinMusic, createBridgeAudioPlayer, finnairMusic, jalMusicPacks, musicGain, musicGainFor, playOnPc, validBridgeAudioConfig } from '../src/cabin.mjs';
 import { CabinRules, cabinRules } from '../src/cabin-rules.mjs';
+import { cabinSettings } from '../public/cabin-status.js';
 
 const sample = (t, overrides={}) => ({
   simTimeSec:t, receivedAtMs:t*1000, onGround:true, groundSpeedMps:0, aglM:0, elevationM:100, engineN1:[0,0], ...overrides,
 });
 const ktToMps = knots => knots * 1852 / 3600;
+
+test('Settings follows Cabin.state mode, flight status and playback', t => {
+  const cabin = new Cabin();
+  t.mock.method(cabin, 'events', () => ['boarding_started']);
+  const initial = cabin.command({ action: 'pack', pack: 'jal-international' });
+  assert.deepEqual(cabinSettings(initial), { pack: 'jal-international', mode: 'Manual', status: 'Idle' });
+  cabin.update({ live: { flightKey: 'TEST', events: {} } });
+  assert.equal(cabinSettings(cabin.state()).status, 'Ready');
+  const started = cabin.command({ action: 'start' });
+  assert.equal(cabinSettings(started).status, 'Flight started');
+  assert.equal(cabinSettings(cabin.command({ action: 'auto', enabled: true })).mode, 'Automatic');
+  assert.equal(cabinSettings(cabin.command({ action: 'auto', enabled: false })).mode, 'Manual');
+  assert.equal(cabinSettings({ ...started, current: 'cabin_check' }).status, 'Playing · cabin_check');
+  assert.equal(cabinSettings({ ...started, flight: 'complete' }).status, 'Flight complete');
+});
 
 test('cabin rules wait for completed audio and use observed telemetry, once per flight',()=>{
   const rules=new CabinRules(cabinRules['jal-domestic']);
