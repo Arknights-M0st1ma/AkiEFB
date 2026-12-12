@@ -13,6 +13,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace AkiEFB.Bridge
 {
@@ -55,6 +56,7 @@ namespace AkiEFB.Bridge
     internal sealed class NavdataService
     {
         const int CopyBuffer = 256 * 1024;
+        static readonly string[] Sidecars = { "cycle.json", "cycle_info.txt" };
 
         readonly string _root;
         readonly string _nodeExe;
@@ -166,14 +168,26 @@ namespace AkiEFB.Bridge
         public NavdataInfo Import(string package, Action<NavdataProgress> progress)
         {
             if (String.IsNullOrEmpty(package) || !File.Exists(package)) throw new IOException("The selected file no longer exists.");
-            string stage = Path.Combine(LocalFolder, "navdata-import-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Environment.TickCount);
+            if (String.Equals(Path.GetFullPath(package), Path.GetFullPath(DatabaseFile), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("This database is already installed. Choose a different file.");
+            // Keep the candidate on the destination volume for the final atomic replacement.
+            string stage = Path.Combine(DatabaseFolder, ".import-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
             try
             {
                 Report(progress, "Reading package", 2);
                 string extension = Path.GetExtension(package).ToLowerInvariant();
                 string database;
-                if (extension == ".sqlite" || extension == ".db") database = package;
+                if (extension == ".sqlite" || extension == ".db")
+                {
+                    database = Path.Combine(stage, Path.GetFileName(DatabaseFile));
+                    File.Copy(package, database);
+                    foreach (string name in Sidecars)
+                    {
+                        string source = Path.Combine(Path.GetDirectoryName(package), name);
+                        if (File.Exists(source)) File.Copy(source, Path.Combine(stage, name));
+                    }
+                }
                 else if (extension == ".zip") database = Unzip(package, stage, progress);
                 else if (extension == ".xz" || extension == ".txz" || package.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase))
                     database = Untar(UnpackXz(package, stage, progress), stage, progress);
@@ -181,10 +195,11 @@ namespace AkiEFB.Bridge
 
                 Report(progress, "Checking the database", 88);
                 if (!LooksLikeDatabase(database)) throw new IOException("That file is not a Little Navmap navigation database.");
-                ValidateDatabase(database);
+                NavdataInfo installed = ValidateDatabase(database);
 
                 Report(progress, "Installing", 94);
-                NavdataInfo installed = Install(database, stage);
+                Install(database, installed.Cycle);
+                installed.Path = DatabaseFile;
                 Report(progress, "Done", 100);
                 return installed;
             }
@@ -202,15 +217,9 @@ namespace AkiEFB.Bridge
             if (xz == null) throw new IOException("xz.exe is missing from this installation. Reinstall AkiEFB or extract the package and pick the .sqlite file.");
             string tar = Path.Combine(stage, "payload.tar");
             long total = XzSize(xz, package);
-            ProcessStartInfo start = new ProcessStartInfo(xz, "-dc \"" + package + "\"");
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-            start.RedirectStandardOutput = true;
-            start.RedirectStandardError = true;
             Report(progress, "Decompressing", 4);
-            using (Process process = Process.Start(start))
+            RunTool(xz, "-dc \"" + package + "\"", 600000, delegate(Stream source)
             {
-                using (Stream source = process.StandardOutput.BaseStream)
                 using (FileStream target = new FileStream(tar, FileMode.Create, FileAccess.Write, FileShare.None, CopyBuffer))
                 {
                     byte[] buffer = new byte[CopyBuffer];
@@ -227,10 +236,7 @@ namespace AkiEFB.Bridge
                         }
                     }
                 }
-                string error = process.StandardError.ReadToEnd();
-                if (!process.WaitForExit(600000)) throw new IOException("Decompressing the package timed out.");
-                if (process.ExitCode != 0) throw new IOException("xz could not decompress the package: " + Short(error));
-            }
+            });
             if (!File.Exists(tar) || new FileInfo(tar).Length == 0) throw new IOException("The package decompressed to nothing.");
             return tar;
         }
@@ -242,16 +248,7 @@ namespace AkiEFB.Bridge
             Report(progress, "Extracting", 86);
             string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
             if (!File.Exists(exe)) throw new IOException("tar.exe is missing from Windows. Extract the package yourself and pick the .sqlite file.");
-            ProcessStartInfo start = new ProcessStartInfo(exe, "-xf \"" + tar + "\" -C \"" + folder + "\"");
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-            start.RedirectStandardError = true;
-            using (Process process = Process.Start(start))
-            {
-                string error = process.StandardError.ReadToEnd();
-                if (!process.WaitForExit(600000)) throw new IOException("Extracting the package timed out.");
-                if (process.ExitCode != 0) throw new IOException("tar could not extract the package: " + Short(error));
-            }
+            RunTool(exe, "-xf \"" + tar + "\" -C \"" + folder + "\"", 600000);
             File.Delete(tar);
             return FindDatabase(folder);
         }
@@ -296,63 +293,87 @@ namespace AkiEFB.Bridge
             return matches[0];
         }
 
-        void ValidateDatabase(string file)
+        NavdataInfo ValidateDatabase(string file)
         {
-            if (_nodeExe == null || !File.Exists(Script)) return;
-            string json = Run(_nodeExe, "\"" + Script + "\" verify --file \"" + file + "\"");
-            if (json == null) throw new IOException("The package could not be verified. Check the bundled Node runtime and try again.");
-            Dictionary<string, string> map = JsonFields(json.Trim());
-            if (map == null) return;
-            if (Field(map, "ok") == "true") return;
-            string error = Field(map, "error");
-            if (String.IsNullOrEmpty(error)) error = "The database is not a Little Navmap Navigraph database.";
-            throw new IOException(error);
+            if (_nodeExe == null || !File.Exists(Script))
+                throw new IOException("The package could not be verified. Check the bundled Node runtime and try again.");
+            string json = RunTool(_nodeExe, "\"" + Script + "\" verify --file \"" + file + "\"", 60000);
+            Dictionary<string, string> map = JsonFields(json);
+            if (Field(map, "ok") != "true")
+                throw new IOException(Field(map, "error") ?? "The database is not a Little Navmap Navigraph database.");
+            NavdataInfo info = ParseStatus(RunTool(_nodeExe, "\"" + Script + "\" status --path \"" + file + "\"", 60000));
+            if (info == null || info.Failed || info.Cycle == null || info.Cycle != Field(map, "cycle"))
+                throw new IOException("Could not confirm the AIRAC cycle of the staged database.");
+            return info;
         }
 
-        // Swaps the new database in, keeping one backup of the previous file.
-        NavdataInfo Install(string database, string stage)
+        // Commit the database last. Until that point readers see the old SQLite file,
+        // and the status reader ignores sidecars belonging to a different cycle.
+        void Install(string database, string cycle)
         {
-            Directory.CreateDirectory(DatabaseFolder);
-            Backup();
-            CopyWithRetry(database, DatabaseFile);
             string beside = Path.GetDirectoryName(database);
-            foreach (string name in new string[] { "cycle.json", "cycle_info.txt" })
-            {
-                string source = Path.Combine(beside, name);
-                if (File.Exists(source)) CopyWithRetry(source, Path.Combine(DatabaseFolder, name));
-            }
-            return Query();
-        }
-
-        void Backup()
-        {
-            if (!File.Exists(DatabaseFile)) return;
+            string sidecarCycle = Field(ReadCycleFile(Path.Combine(beside, "cycle.json")), "cycle");
+            bool matching = sidecarCycle != null && sidecarCycle.Trim() == cycle;
             string folder = Path.Combine(LocalFolder, "navdata-backup");
-            Directory.CreateDirectory(folder);
-            foreach (string old in Directory.GetDirectories(folder)) TryDelete(old);
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            Directory.CreateDirectory(Path.Combine(folder, stamp));
+            string backup = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backup);
+            var changed = new Stack<string>();
             try
             {
-                File.Move(DatabaseFile, Path.Combine(folder, stamp, Path.GetFileName(DatabaseFile)));
+                foreach (string name in Sidecars)
+                {
+                    string source = Path.Combine(beside, name);
+                    string target = Path.Combine(DatabaseFolder, name);
+                    bool replace = matching && File.Exists(source);
+                    if (!replace && !File.Exists(target)) continue;
+                    Swap(replace ? source : null, target, Path.Combine(backup, name));
+                    changed.Push(name);
+                }
+                Swap(database, DatabaseFile, Path.Combine(backup, Path.GetFileName(DatabaseFile)));
+            }
+            catch
+            {
+                foreach (string name in changed)
+                {
+                    string saved = Path.Combine(backup, name);
+                    string target = Path.Combine(DatabaseFolder, name);
+                    if (File.Exists(saved)) Swap(saved, target, null);
+                    else File.Delete(target);
+                }
+                // Remove only an empty attempt directory. Never discard a recovery file.
+                try { Directory.Delete(backup); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
+            // Backup maintenance must never turn a successful commit into a failed import.
+            try
+            {
+                if (!File.Exists(Path.Combine(backup, Path.GetFileName(DatabaseFile)))) { TryDelete(backup); return; }
+                foreach (string old in Directory.GetDirectories(folder))
+                    if (old != backup && Regex.IsMatch(Path.GetFileName(old), @"^(\d{8}-\d{6}|[a-f0-9]{32})$")) TryDelete(old);
             }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
-        // The service opens the database per query, so it can be replaced between
-        // two requests; Windows still refuses while a query is in flight.
-        static void CopyWithRetry(string source, string target)
+        static void Swap(string source, string target, string backup)
         {
             for (int attempt = 0; ; attempt++)
             {
                 try
                 {
-                    File.Copy(source, target, true);
+                    if (source == null) File.Move(target, backup);
+                    else if (File.Exists(target)) File.Replace(source, target, backup);
+                    else File.Move(source, target);
                     return;
                 }
-                catch (IOException)
+                catch (IOException error)
                 {
-                    if (attempt >= 20) throw;
+                    // ReplaceFile can leave the original under the backup name on failure.
+                    if (File.Exists(backup) && !File.Exists(target)) File.Move(backup, target);
+                    int code = error.HResult & 0xffff;
+                    if (attempt >= 20 || (code != 32 && code != 33)) throw;
                     System.Threading.Thread.Sleep(150);
                 }
             }
@@ -447,30 +468,49 @@ namespace AkiEFB.Bridge
 
         static string Run(string exe, string arguments)
         {
-            try
+            try { return RunTool(exe, arguments, 60000); }
+            catch (Exception) { return null; }
+        }
+
+        // One deadline covers both redirected pipes and process exit, including a child
+        // that stops writing but never closes its handles. Stream xz output directly to disk.
+        internal static string RunTool(string exe, string arguments, int timeoutMs, Action<Stream> consume = null)
+        {
+            var start = new ProcessStartInfo(exe, arguments)
             {
-                ProcessStartInfo start = new ProcessStartInfo(exe, arguments);
-                start.UseShellExecute = false;
-                start.CreateNoWindow = true;
-                start.RedirectStandardOutput = true;
-                start.RedirectStandardError = true;
-                start.StandardOutputEncoding = Encoding.UTF8;
-                using (Process process = Process.Start(start))
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
+            };
+            using (Process process = Process.Start(start))
+            {
+                var timer = Stopwatch.StartNew();
+                Func<int> remaining = () => (int)Math.Max(0, timeoutMs - timer.ElapsedMilliseconds);
+                Task<string> error = process.StandardError.ReadToEndAsync();
+                Task<string> output = Task.Run(() =>
                 {
-                    string output = process.StandardOutput.ReadToEnd();
-                    process.StandardError.ReadToEnd();
-                    if (!process.WaitForExit(60000))
-                    {
-                        try { process.Kill(); } catch (Exception) { }
-                        return null;
-                    }
-                    if (process.ExitCode != 0) return null;
-                    return output;
+                    if (consume == null) return process.StandardOutput.ReadToEnd();
+                    consume(process.StandardOutput.BaseStream);
+                    return "";
+                });
+                try
+                {
+                    if (!output.Wait(remaining()) || !error.Wait(remaining()) || !process.WaitForExit(remaining()))
+                        throw new IOException(Path.GetFileName(exe) + " timed out.");
+                    if (process.ExitCode != 0) throw new IOException(Path.GetFileName(exe) + ": " + Short(error.Result));
+                    return output.Result;
                 }
-            }
-            catch (Exception)
-            {
-                return null;
+                catch (AggregateException ex) { throw ex.GetBaseException(); }
+                finally
+                {
+                    if (!process.HasExited)
+                    {
+                        try { process.Kill(); } catch (InvalidOperationException) { }
+                        process.WaitForExit(2000);
+                    }
+                    // Let the stream reader release its staging file even on cancellation.
+                    try { Task.WaitAll(new Task[] { output, error }, 2000); }
+                    catch (AggregateException) { }
+                }
             }
         }
 

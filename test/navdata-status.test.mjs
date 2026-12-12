@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -102,6 +102,7 @@ test('a cycle newer than the clock is ok rather than scary', t => {
 test('invalid databases explain themselves instead of throwing', t => {
   const cases = [
     ['non numeric cycle', database(t, { cycle: 'XX11' })],
+    ['nonexistent cycle', database(t, { cycle: '2699' })],
     ['unsupported source', database(t, { source: 'FOREFLIGHT' })],
     ['missing metadata table', database(t, { metadata: false })],
     ['corrupt file', corrupt(t)],
@@ -122,6 +123,25 @@ test('invalid databases explain themselves instead of throwing', t => {
   const absent = verifyDatabase(join(tempDir(t), 'absent.sqlite'));
   assert.equal(absent.ok, false);
   assert.equal(typeof absent.error, 'string');
+});
+
+test('an import checks SQLite integrity outside the metadata table without slowing routine status reads', t => {
+  const file = database(t);
+  const db = new DatabaseSync(file);
+  let sampleOffset;
+  try {
+    db.exec('CREATE TABLE sample (n); INSERT INTO sample VALUES (1)');
+    const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'sample'").get();
+    sampleOffset = (rootpage - 1) * db.prepare('PRAGMA page_size').get().page_size;
+  } finally {
+    db.close();
+  }
+  // Damage only the synthetic table's page. SQLite metadata is still readable.
+  const bytes = readFileSync(file);
+  bytes.fill(0, sampleOffset);
+  writeFileSync(file, bytes);
+  assert.equal(navdataStatus({ path: file, now: noon('2026-10-30') }).state, 'ok');
+  assert.equal(verifyDatabase(file).ok, false);
 });
 
 test('cycle.json supplies the revision and the published validity window', t => {
@@ -147,6 +167,25 @@ test('the published window wins over the calendar window', t => {
   const status = navdataStatus({ path: file, now: noon('2026-10-30') });
   assert.equal(status.validTo, '2026-11-02');
   assert.equal(status.state, 'expiring');
+});
+
+test('a different or missing cycle in cycle.json cannot override SQLite AIRAC metadata', t => {
+  for (const cycle of ['2611', undefined]) {
+    const file = database(t, {
+      cycle: '2612', info: { cycle, revision: '9', validityPeriod: '2026-10-29/2026-11-25' },
+    });
+    const status = navdataStatus({ path: file, now: noon('2026-12-12') });
+    assert.deepEqual([status.state, status.cycle, status.revision, status.validFrom, status.validTo],
+      ['ok', '2612', null, '2026-11-26', '2026-12-23']);
+  }
+});
+
+test('invalid validity periods fall back as a pair instead of mixing windows', t => {
+  for (const validityPeriod of ['2026-11-05/bad', '2026-11-20/2026-11-01', '2026-10-01/2026-10-28']) {
+    const file = database(t, { cycle: '2611', info: { cycle: '2611', revision: 3, validityPeriod } });
+    const status = navdataStatus({ path: file, now: noon('2026-10-30') });
+    assert.deepEqual([status.validFrom, status.validTo], ['2026-10-29', '2026-11-25']);
+  }
 });
 
 test('an unreadable cycle.json falls back to the cycle calendar', t => {

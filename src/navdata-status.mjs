@@ -7,7 +7,6 @@ import { cycleFromDate, cycleWindow } from './navdata-cycle.mjs';
 
 const DAY_MS = 86400000;
 const EXPIRING_DAYS = 7;
-const cyclePattern = /^\d{4}$/u;
 const sourcePattern = /^(?:NAVIGRAPH|NG|JEPPESEN)$/u;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/u;
 const filename = 'little_navmap_navigraph.sqlite';
@@ -41,16 +40,21 @@ function fileSize(file) {
 }
 
 // Little Navmap ships cycle.json beside the database with the revision and the published window.
-function cycleInfo(file) {
+function cycleInfo(file, cycle, window) {
   const empty = { revision: null, validFrom: null, validTo: null };
   try {
     const info = JSON.parse(readFileSync(join(dirname(file), 'cycle.json'), 'utf8'));
-    const [from, to] = String(info?.validityPeriod ?? '').split('/');
+    if (String(info?.cycle ?? '').trim() !== cycle) return empty;
+    const [from, to, extra] = String(info.validityPeriod ?? '').split('/');
     const revision = info?.revision == null ? '' : String(info.revision).trim();
+    // Treat the published dates as a pair, and only within this database's cycle.
+    const valid = extra === undefined && dayPattern.test(from) && dayPattern.test(to)
+      && window.validFrom <= from && from <= to && to <= window.validTo
+      && [from, to].every(day => new Date(dayNumber(day) * DAY_MS).toISOString().startsWith(day));
     return {
       revision: revision || null,
-      validFrom: dayPattern.test(from ?? '') ? from : null,
-      validTo: dayPattern.test(to ?? '') ? to : null,
+      validFrom: valid ? from : null,
+      validTo: valid ? to : null,
     };
   } catch {
     return empty;
@@ -58,7 +62,7 @@ function cycleInfo(file) {
 }
 
 /** Reads the AIRAC metadata of a database file; never throws, so callers can report the reason. */
-export function verifyDatabase(file) {
+export function verifyDatabase(file, { checkIntegrity = true } = {}) {
   try {
     const bytes = statSync(file).size;
     const db = new DatabaseSync(file, { readOnly: true });
@@ -66,11 +70,14 @@ export function verifyDatabase(file) {
       const meta = db.prepare('SELECT airac_cycle, data_source FROM metadata').get();
       const cycle = String(meta?.airac_cycle ?? '');
       const source = String(meta?.data_source ?? '').trim().toUpperCase();
-      if (!cyclePattern.test(cycle) || !sourcePattern.test(source)) {
+      const window = cycleWindow(cycle);
+      if (!window || !sourcePattern.test(source)) {
         return { ok: false, error: 'Expected a Little Navmap Navigraph database with AIRAC metadata' };
       }
-      const info = cycleInfo(file);
-      const window = cycleWindow(cycle) ?? { validFrom: null, validTo: null };
+      if (checkIntegrity && db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') {
+        return { ok: false, error: 'The SQLite database failed its integrity check' };
+      }
+      const info = cycleInfo(file, cycle, window);
       return {
         ok: true, cycle, revision: info.revision, source,
         validFrom: info.validFrom ?? window.validFrom,
@@ -99,7 +106,8 @@ export function navdataStatus(options = {}) {
   const file = navdataPath(options.path);
   let loaded = { cycle: null, revision: null, source: null, validFrom: null, validTo: null, bytes: 0, state: 'missing', error: null };
   if (file) {
-    const verified = verifyDatabase(file);
+    // Only import verification scans the entire database. Status is polled regularly.
+    const verified = verifyDatabase(file, { checkIntegrity: false });
     loaded = verified.ok
       ? {
         cycle: verified.cycle, revision: verified.revision, source: verified.source,
