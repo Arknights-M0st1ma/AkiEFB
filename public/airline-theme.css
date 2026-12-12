@@ -210,13 +210,13 @@
 }
 
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #checklist-reminder-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
 }
 
-[data-airline-theme] .topbar {
+[data-airline-theme] .topbar, [data-airline-theme] #ofp-reader .ofp-toolbar {
   background: var(--brand-surface);
   box-shadow: inset 0 -2px var(--brand-detail);
 }
@@ -526,7 +526,7 @@
   color: var(--brand-muted);
 }
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog) :focus-visible {
   outline-color: var(--brand-accent);
 }

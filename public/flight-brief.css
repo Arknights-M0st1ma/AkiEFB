@@ -1,0 +1,150 @@
+/* Original dispatch document */
+#ofp-open {
+  position: relative;
+  justify-content: center;
+  padding-inline: calc(2 * var(--u));
+  gap: calc(2 * var(--u));
+  min-height: calc(17 * var(--u));
+  background: var(--brand-raised, var(--green));
+  color: var(--brand-accent, var(--bg));
+}
+#ofp-open:disabled { opacity: .7 }
+#ofp-open:not(:disabled)::after { content: ""; position: absolute; inset: -5px 0 }
+#ofp-open svg { width: 1.55em; height: 1.55em; flex: none; stroke: currentColor; stroke-width: 1.8; fill: none }
+#ofp-open #callsign { overflow: hidden; text-overflow: ellipsis }
+#ofp-open:hover:not(:disabled) { filter: brightness(1.1) }
+#ofp-reader {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+#ofp-reader[open] { display: flex; flex-direction: column }
+.ofp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: max(5px, env(safe-area-inset-top)) 12px 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+#ofp-title { font-size: 16px; margin: 0 }
+#ofp-version { font-size: 13px; color: var(--muted); margin-left: auto; text-align: right }
+#ofp-reader button, #flight-ofp, .proc-action {
+  padding: 6px 12px;
+  min-height: 42px;
+  border-radius: 6px;
+  background: var(--brand-raised, var(--line));
+  color: var(--brand-accent, var(--green));
+  font-size: 14px;
+  font-weight: 500;
+}
+#ofp-pages { flex: 1; min-height: 0 }
+#ofp-pages iframe { display: block; width: 100%; height: 100%; border: 0 }
+#ofp-pages iframe[sandbox] { background: white; color-scheme: light }
+#ofp-feedback:not([hidden]) { position: absolute; inset: 45% 12px auto; text-align: center }
+#ofp-status { color: var(--text); margin: 0 0 12px; font-size: 15px }
+
+/* Keep the selected runway visible while choosing its procedures. */
+.dep-runway-layout.selecting > :not(.dep-runways, .procedure-picker),
+.arr-layout.selecting :is(.arr-subhead, .arr-approach-list) { display: none }
+.dep-runways .dep-runway { min-height: 44px }
+.arr-runway-list, .arr-approach-list { grid-auto-rows: max-content }
+.procedure-picker:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  grid-area: 1 / 2 / 2 / -1;
+  gap: 8px;
+  padding: clamp(8px, 1.3vw, 20px);
+  background: var(--panel);
+  color: var(--text);
+  overflow: hidden;
+}
+.proc-heading, .proc-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px }
+.proc-path, .proc-footer b { font-family: 'EFB Mono', monospace; color: var(--text) }
+.proc-footer { border-top: 1px solid var(--line); padding-top: 6px; min-height: 44px }
+.proc-heading .proc-action, .proc-footer .proc-action { margin-left: auto; background: transparent }
+.proc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(145px, 16vw, 215px)), 1fr));
+  gap: 8px;
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.proc-tile {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: 4px;
+  min-height: 64px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: var(--brand-raised, var(--line));
+  border: 1px solid transparent;
+  text-align: left;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.proc-tile b { font: 500 clamp(15px, 1.4vw, 20px) 'EFB Mono', monospace }
+.proc-tile.recommended { border-color: color-mix(in srgb, var(--brand-accent, var(--green)) 56%, transparent) }
+.proc-tile .proc-badge { margin-left: auto; color: var(--brand-accent, var(--green)); font-size: 11px; font-weight: 700 }
+.proc-tile .proc-detail { flex-basis: 100%; color: var(--muted); font-size: clamp(12px, 1.1vw, 15px) }
+.proc-tile:hover:not(:disabled), .proc-tile:focus-visible, .proc-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-accent, var(--green)) 14%, var(--panel));
+  outline: 1px solid var(--brand-accent, var(--green));
+}
+.dep-clearance .panel-heading { gap: 6px; height: auto; flex-wrap: wrap }
+.dep-clearance .proc-action { min-height: 30px; padding: 4px 10px; font-size: 13px }
+.dep-clearance .dep-source { margin-left: auto }
+.dep-clearance-grid [data-picking] dt { color: var(--brand-accent, var(--green)) }
+.dep-clearance-grid [data-picking] input { outline: 1px solid var(--brand-accent, var(--green)) }
+.dep-option-field[data-draft]::after {
+  content: attr(data-draft);
+  position: absolute;
+  inset: 1px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--brand-raised, var(--line));
+  font: 500 clamp(13px, 1.3vw, 18px) 'EFB Mono', monospace;
+}
+.arr-clearance-grid { grid-template-columns: .75fr 1.52fr 1.14fr 1.08fr 1.08fr .8fr .72fr }
+.arr-clearance .arr-clearance-extra { grid-template-columns: 1fr .75fr .72fr 1fr 3.6fr }
+.arr-clearance-grid > div, .arr-clearance-extra > div { min-width: 0 }
+@media (max-width: 1050px) {
+  .dep-clearance-grid .dep-option-field input { padding-left: 4px; padding-right: 20px; font-size: 14px }
+  .dep-clearance-grid .dep-option-toggle { width: 20px }
+}
+@media (max-width: 900px) {
+  .arr-clearance-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .dep-runway-layout.selecting { grid-template-columns: clamp(115px, 22vw, 172px) minmax(0, 1fr); min-height: 300px }
+  #ofp-open svg { display: none }
+}
+@media (max-width: 650px) {
+  .arr-clearance-grid, .arr-clearance .arr-clearance-extra { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .dep-runway-layout.selecting { height: clamp(330px, 55dvh, 490px) }
+  .dep-runway-layout:not(.selecting) .arr-runways { min-height: 280px }
+  .arr-runways .dep-source { white-space: normal }
+  .arr-wind-source button { padding-inline: 4px; font-size: 11px }
+  .proc-heading { gap: 4px 8px }
+  .proc-path { order: 3; flex-basis: 100% }
+  .proc-grid { gap: 5px }
+  .proc-tile { min-height: 54px }
+  .ofp-toolbar { gap: 8px }
+  #ofp-version { font-size: 11px; max-width: 42% }
+}

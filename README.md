@@ -74,6 +74,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 
 ### SimBrief OFP Integration & Local OFP Vault
 - **One-Click OFP Import**: Imports flight routing, navlog, fuel & weight margins, alternates, weather, NOTAMs, and ATC flight plans directly from SimBrief.
+- Open **View OFP** on the flight preview or tap **OFP** in the header during a flight. The reader shows the original SimBrief PDF or the same release’s imported HTML. Edits in AkiEFB never change this document. Older saved plans may lack an original.
 - **Rolling 5-Flight Recent OFP Vault**: Automatically caches the **5 most recent OFPs** locally in OS AppData (`%LOCALAPPDATA%\AkiEFB\`) so active or previous plans remain loadable offline even after newer plans are generated on SimBrief.
 
 ### Persistent OPS Flight Logbook & Conclusion Reports

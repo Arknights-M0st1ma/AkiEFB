@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/airline-theme.css">
   <link rel="stylesheet" href="/ops.css">
   <link rel="stylesheet" href="/cabin-pa.css">
+  <link rel="stylesheet" href="/flight-brief.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -32,7 +33,10 @@
     <img id="brand-logo" hidden alt="">
     <svg id="brand-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
   </button>
-  <span class="pill"><b>OFP</b><span id="callsign">—</span></span>
+  <button type="button" class="pill" id="ofp-open" title="View original OFP" aria-haspopup="dialog" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v6h5M9 12h6M9 16h6"/></svg>
+    <b>OFP</b><span id="callsign">—</span>
+  </button>
   <div class="date-cell"><b id="day">—</b><small id="month">—</small></div>
   <div class="flight-route"><div><b id="from">—</b><span id="offblock">—</span><small id="from-iata" class="airport-iata">—</small><small id="departure-local">—</small></div><span class="plane"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg></span><div><b id="to">—</b><span id="onblock">—</span><small id="to-iata" class="airport-iata">—</small><small id="arrival-local">—</small></div></div>
   <div class="header-times"><div><small>Flight time</small><b id="duration">—</b></div><div><small>Block time</small><b id="block-header">—</b></div></div>
@@ -1078,12 +1082,25 @@
     <button type="button" class="flight-cancel" id="flight-cancel">Cancel flight</button>
     <button type="button" id="flight-settings" hidden>Settings</button>
     <button type="button" class="primary" id="flight-fetch" hidden>Retry</button>
+    <button type="button" id="flight-ofp" aria-haspopup="dialog" hidden>View OFP</button>
     <button type="button" class="primary" id="flight-confirm" aria-describedby="flight-confirm-prompt" hidden>Confirm flight</button>
   </div>
   <section class="flight-recent" id="flight-recent" aria-label="Recent saved OFPs" hidden>
     <h3>Recent Saved OFPs</h3>
     <div class="flight-recent-list" id="flight-recent-list" role="list"></div>
   </section>
+</dialog>
+<dialog id="ofp-reader" aria-labelledby="ofp-title">
+  <div class="ofp-toolbar">
+    <button type="button" id="ofp-close" autofocus>‹ Back</button>
+    <h2 id="ofp-title">OFP</h2>
+    <span id="ofp-version"></span>
+  </div>
+  <div id="ofp-pages"></div>
+  <div id="ofp-feedback">
+    <p id="ofp-status" role="status"></p>
+    <button type="button" id="ofp-retry" hidden>Retry</button>
+  </div>
 </dialog>
 <dialog id="flight-recovery-dialog" aria-labelledby="flight-recovery-title">
   <div class="dialog-heading"><h2 id="flight-recovery-title">Resume flight</h2><span id="recovery-age" class="recovery-age"></span></div>

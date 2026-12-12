@@ -163,6 +163,8 @@ export function summarizeOpsReport(report) {
 
 /** Deterministic deduplication key for a SimBrief OFP. */
 export function ofpCacheKey(plan) {
+  // Separate different releases and pilots even if route and generation time match.
+  if (/^[a-f0-9]{64}$/u.test(plan?.originalOfp?.key)) return plan.originalOfp.key;
   const f = plan?.flight ?? {};
   const callsign = f.airline?.callsign || f.number || 'OFP';
   const gen = finite(plan?.generatedUnix) ? plan.generatedUnix : (finite(plan?.planned?.times?.offBlockUnix) ? plan.planned.times.offBlockUnix : 0);

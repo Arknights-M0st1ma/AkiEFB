@@ -288,7 +288,7 @@ export function parseSimBrief(input, brands = {}) {
   };
 }
 
-export async function fetchSimBrief({ pilotId, username, brands = {}, fetcher = fetch }) {
+export async function fetchSimBrief({ pilotId, username, brands = {}, fetcher = fetch, preserveOriginal }) {
   const id = value(pilotId);
   const user = value(username);
   if (Boolean(id) === Boolean(user)) throw new Error('Provide exactly one Pilot ID or username.');
@@ -300,7 +300,17 @@ export async function fetchSimBrief({ pilotId, username, brands = {}, fetcher = 
   const response = await request(url, { fetcher });
   if (response.status === 400) throw new Error('SimBrief could not find an OFP (HTTP 400). Check the Pilot ID or generate a flight plan first.');
   if (!response.ok) throw new Error(`SimBrief request failed (HTTP ${response.status}).`);
-  try { return parseSimBrief(await response.json(), brands); }
+  try {
+    const raw = await response.json();
+    const plan = parseSimBrief(raw, brands);
+    if (preserveOriginal) {
+      try {
+        const original = await preserveOriginal(raw, id ?? user);
+        if (original) plan.originalOfp = original;
+      } catch { /* A document cache failure must not prevent flight import. */ }
+    }
+    return plan;
+  }
   catch (error) {
     if (error instanceof SyntaxError) throw new Error('SimBrief returned an unreadable plan. Generate a new OFP or try again.', { cause: error });
     throw error;

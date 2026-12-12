@@ -1,6 +1,7 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { readFlightReply } from '/flight-reply.js';
 import { airlineLogoPath } from '/airline-logos.js';
+import { openOriginalOfp } from '/ofp-reader.js';
 
 const $ = id => document.getElementById(id);
 const utcDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC' });
@@ -305,13 +306,13 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   function updateControls() {
     const confirming = operation?.action === 'confirm';
     const showingSaved = Boolean(draft && selectedSavedKey);
-    preview.hidden = confirmPrompt.hidden = confirm.hidden = !draft;
+    preview.hidden = confirmPrompt.hidden = confirm.hidden = $('flight-ofp').hidden = !draft;
     fetchButton.hidden = !pilotId || (Boolean(draft) && !showingSaved);
     fetchButton.classList.toggle('primary', !draft);
     fetchButton.textContent = showingSaved ? 'Fetch latest' : 'Retry';
     settingsButton.hidden = Boolean(draft);
     settingsButton.classList.toggle('primary', !pilotId);
-    fetchButton.disabled = confirm.disabled = Boolean(operation);
+    fetchButton.disabled = confirm.disabled = $('flight-ofp').disabled = Boolean(operation);
     cancel.disabled = confirming;
     confirm.textContent = confirming ? 'Confirming…' : 'Confirm flight';
     renderRecentOfps();
@@ -362,8 +363,12 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   function adopt(session) {
     if (typeof session?.bridgeId !== 'string') throw new Error('Restart the desktop bridge and reload the EFB.');
     bridgeId = session.bridgeId;
-    if (session.flight?.id !== active?.id) changeFlight(session.flight, session.seenEvents);
+    if (session.flight?.id !== active?.id) {
+      $('ofp-reader').close();
+      changeFlight(session.flight, session.seenEvents);
+    }
     active = session.flight;
+    $('ofp-open').disabled = !active;
     setSessionStatus();
   }
 
@@ -491,6 +496,8 @@ export function bindFlightSetup({ changeFlight, setStatus }) {
   recoveryDiscard.onclick = () => void resolveRecovery('discard');
   recoveryDialog.oncancel = event => { event.preventDefault(); };
   fetchButton.onclick = () => void fetchPreview();
+  $('flight-ofp').onclick = () => openOriginalOfp(draft);
+  $('ofp-open').onclick = () => openOriginalOfp(active);
   settingsButton.onclick = openSettings;
   cancel.onclick = cancelSetup;
   dialog.oncancel = event => { event.preventDefault(); cancelSetup(); };
