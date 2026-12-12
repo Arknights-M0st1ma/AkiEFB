@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.15.0", "12 Dec 2026", new string[]
+            {
+                "Replay the What's new tour from Settings > System",
+                "Open the original SimBrief OFP from the preview or header",
+                "Choose DEP and ARR procedures by runway with OFP suggestions",
+                "Load airport detail on demand and find VATSIM under Layers",
+                "Read international NOTAM headlines alongside the original text",
+                "Improve OPS recovery, AIRAC imports and MSFS radio tuning",
+            }),
             new ReleaseNote("0.14.0", "11 Dec 2026", new string[]
             {
                 "Enlarged bottom-center ENROUTE | AIRPORT MAP pill switcher",
@@ -55,15 +64,6 @@ namespace AkiEFB
                 "VATSIM CTR overlay, pale-blue entry popup, and COM1 STBY tune",
                 "Ground taxi APPROACHING RWY runway incursion warning banner",
                 "MAP weather radar, MORA zoom threshold, and boarding music boost",
-            }),
-            new ReleaseNote("0.11.0", "7 Dec 2026", new string[]
-            {
-                "Finnair (FIN) Nordic Day/Night theme, logos, and Bridge icons",
-                "Detailed EFHK (Helsinki) and LFPG (Paris CDG) airport ground maps",
-                "Cathay Pacific (Regional) and Finnair cabin PA voice packs",
-                "Environmental Icing Conditions topbar advisory pill and modal",
-                "Local AppData OPS Flight History, SVG track map, and recent OFPs",
-                "ICAO SIGWX overlays, clean MAP defaults, and Airport Map switcher",
             }),
         };
     }
