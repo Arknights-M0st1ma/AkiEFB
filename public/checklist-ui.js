@@ -115,7 +115,7 @@ function maybeShowReminderOffNotice() {
     return false;
   }
   const dialog = $('checklist-reminder-dialog');
-  if (!dialog || dialog.open || document.querySelector('dialog[open]')) return false;
+  if (!dialog || dialog.open || document.querySelector('dialog[open]:not(#update-tour)')) return false;
   dialog.showModal();
   $('checklist-reminder-enable')?.focus();
   return true;

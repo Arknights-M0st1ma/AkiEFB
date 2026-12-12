@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="/cabin-pa.css">
   <link rel="stylesheet" href="/flight-brief.css">
   <link rel="stylesheet" href="/notam.css">
+  <link rel="stylesheet" href="/update-tour.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -1042,6 +1043,7 @@
               <div><dt>Aircraft</dt><dd id="settings-sys-aircraft">—</dd></div>
               <div><dt>Navdata AIRAC</dt><dd id="settings-sys-airac">—</dd></div>
             </dl>
+            <button type="button" class="secondary settings-action" id="settings-tour" hidden>What’s new</button>
           </div>
           <div class="settings-section">
             <h3>Maintenance</h3>
@@ -1229,6 +1231,21 @@
   <p id="xp-state" role="status"></p><dl id="efficiency-details"></dl>
   <form id="efficiency-start-form"><div class="reference-fields"><label>Taxi reference · min<input id="taxi-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label><label>ASMA reference · min<input id="asma-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label></div><label>Unimpeded reference source<input id="reference-source" placeholder="Airport / runway / sample source" maxlength="180"></label><button class="primary" id="efficiency-start">Start new record</button></form>
   <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
+</dialog>
+<dialog id="update-tour" aria-labelledby="tour-heading" aria-describedby="tour-copy">
+  <button type="button" id="tour-target"></button>
+  <div class="tour-card">
+    <div class="tour-header">
+      <strong id="tour-heading">What’s new <span id="tour-version"></span></strong>
+      <div id="tour-progress" aria-hidden="true"></div>
+    </div>
+    <p id="tour-copy" aria-live="polite" aria-atomic="true"></p>
+    <div class="tour-actions">
+      <button type="button" id="tour-skip">Skip tour</button>
+      <button type="button" id="tour-back">Back</button>
+      <button type="button" id="tour-next" autofocus>Next</button>
+    </div>
+  </div>
 </dialog>
 <div class="efb-alert-stage" aria-live="assertive">
   <section id="version-update-banner" class="version-update-banner" role="alert" aria-live="polite" hidden>

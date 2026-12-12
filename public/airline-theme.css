@@ -210,7 +210,7 @@
 }
 
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog, #update-tour,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #checklist-reminder-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);

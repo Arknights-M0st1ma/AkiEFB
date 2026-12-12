@@ -146,7 +146,7 @@ function openIcingModal(icing, { force = false } = {}) {
   if (!dialog || !icing) return;
   populateIcingModal(icing);
   if (dialog.open) return;
-  if (!force && document.querySelector('dialog[open]')) return;
+  if (!force && document.querySelector('dialog[open]:not(#update-tour)')) return;
   dialog.showModal();
   $('icing-ack')?.focus();
 }
