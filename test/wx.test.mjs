@@ -42,6 +42,57 @@ test('model grid crosses the date line and reloads its last good forecast offlin
   assert.deepEqual(saved.points, live.points);
 });
 
+test('cold weather failures share one request and allow immediate retries without losing successful TTLs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'aki-wx-retry-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-07T08:00:00Z') });
+  let online = false, calls = 0;
+  const data = createWxData({ directory, fetcher: async url => {
+    calls++;
+    if (!online) return new Response(null, { status: 503 });
+    if (url.includes('open-meteo')) return Response.json(Array.from({ length: 35 }, () => ({ hourly: { time: [1800000000] } })));
+    return Response.json({ type: 'FeatureCollection', features: [] });
+  } });
+  const bounds = { west: 10, south: 20, east: 11, north: 21 };
+  for (const [query, expected] of [[data.sigmets, 1], [data.sigwx, 3], [() => data.grid(bounds), 1]]) {
+    online = false;
+    calls = 0;
+    const results = await Promise.allSettled([query(), query()]);
+    assert.ok(results.every(r => r.status === 'rejected' && /503/.test(r.reason.message)));
+    assert.equal(calls, expected);
+    online = true;
+    const fresh = await query();
+    assert.equal(fresh.cached, false);
+    assert.equal(await query(), fresh);
+    assert.equal(calls, expected * 2);
+  }
+  online = false;
+  t.mock.timers.tick(120_000);
+  const fallback = await data.sigmets();
+  assert.equal(fallback.cached, true);
+  assert.equal(fallback.fetchedAt, '2026-12-07T08:00:00.000Z');
+});
+
+test('a delayed weather rejection cannot invalidate a newer successful request for the same key', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'aki-wx-overlap-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const started = Promise.withResolvers(), pending = Promise.withResolvers();
+  let calls = 0;
+  const data = createWxData({ directory, fetcher: async () => {
+    if (++calls === 1) { started.resolve(); return pending.promise; }
+    return Response.json({ type: 'FeatureCollection', features: [] });
+  } });
+  const first = assert.rejects(data.sigmets(), /offline/);
+  await started.promise;
+  t.mock.timers.tick(120_001);
+  const replacement = await data.sigmets();
+  pending.reject(new Error('offline'));
+  await first;
+  assert.equal(await data.sigmets(), replacement);
+  assert.equal(calls, 2);
+});
+
 test('SIGWX normalizes and aggregates AWC ISIGMET, AIRSIGMET, and nearest-forecast G-AIRMET feeds', async t => {
   assert.equal(sigwxCategory('TS'), 'convective');
   assert.equal(sigwxCategory('TURB-HI'), 'turbulence');

@@ -8,6 +8,7 @@ import { createPlanStore } from '../src/plan-store.mjs';
 import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
+import { subscribe } from '../src/telemetry-stream.mjs';
 import {
   chartProcedureQuery, chartQuery, chartRouteQuery, readAirportNavdata, readArrivalNavdata,
   readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata,
@@ -374,6 +375,19 @@ const vatsimCtr = createVatsimCtr({
   cacheDirectory: new URL('../.local/wx/', import.meta.url),
 });
 const gzipAsync = promisify(gzip);
+
+async function mapReply(req, res, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  const gzipAccepted = req.headers['accept-encoding']?.split(',').some(item => {
+    const [name, quality] = item.trim().toLowerCase().split(/\s*;\s*q\s*=\s*/u);
+    return name === 'gzip' && (quality === undefined || Number(quality) > 0);
+  });
+  if (body.length > 1024 && gzipAccepted) {
+    const compressed = await gzipAsync(body);
+    res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }).end(compressed);
+  } else res.writeHead(200, headers).end(body);
+}
 simulator.connect(...xplaneTarget);
 async function jsonBody(req) {
   let body='';
@@ -523,11 +537,8 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result)); return;
     }
     if (url.pathname === '/api/xplane/events' && req.method === 'GET') {
-      res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});
-      const send = s => res.write(`data: ${JSON.stringify(s)}\n\n`);
-      events.on('state',send); send(telemetryState());
-      const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),15000);
-      req.on('close',()=>{clearInterval(heartbeat);events.off('state',send);}); return;
+      subscribe({ req, res, events, telemetryState });
+      return;
     }
     if (url.pathname.startsWith('/api/xplane/') && req.method === 'POST') {
       try {
@@ -894,7 +905,7 @@ const server = createServer(async (req, res) => {
       if (!query) {
         res.writeHead(400, headers).end(JSON.stringify({ error: 'Enter a route of up to 1,200 characters' })); return;
       }
-      res.writeHead(200, headers).end(JSON.stringify(readChartRoute(query))); return;
+      await mapReply(req, res, readChartRoute(query)); return;
     }
     if (url.pathname === '/api/chart' || url.pathname === '/api/chart/procedures') {
       const procedures = url.pathname.endsWith('/procedures');
@@ -904,7 +915,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(400, headers).end(JSON.stringify({ error: 'Invalid chart query' })); return;
       }
       const result = (procedures ? readChartProcedures : readChartNavdata)(query);
-      res.writeHead(200, headers).end(JSON.stringify(result)); return;
+      await mapReply(req, res, result); return;
     }
     if (url.pathname === '/api/ground-map') {
       const icao = url.searchParams.get('icao')?.trim().toUpperCase();
