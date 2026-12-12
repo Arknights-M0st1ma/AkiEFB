@@ -227,12 +227,11 @@
 }
 
 [data-airline-theme] .bottom-nav button,
-[data-airline-theme] :is(.header-actions button, .date-cell small, .flight-route small, .header-times small, .notepad-button) {
+[data-airline-theme] :is(.header-actions button, .date-cell small, .flight-route small, .header-times small) {
   color: var(--brand-muted);
 }
 [data-airline-theme] .bottom-nav button.active { color: var(--brand-accent); }
 [data-airline-theme] .bottom-nav button.active::after { background: var(--brand-accent); }
-[data-airline-theme] .notepad-button { background: var(--brand-raised); }
 [data-airline-theme] .plane { color: var(--brand-accent); }
 [data-airline-theme] .brand { color: var(--brand-accent); }
 [data-airline-theme] .pill { background: var(--brand-raised); color: var(--brand-accent); }

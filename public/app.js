@@ -569,8 +569,8 @@ $('undo-routes').onclick = () => {
   setInterval(() => { if (!document.hidden) void pollStatus(); }, 60_000);
   void pollStatus();
 }
-function notepad(){if(!plan)return;$('notepad-dialog').showModal();}
-$('notepad-open').onclick=notepad;$('notepad-nav').onclick=notepad;$('close-notepad').onclick=()=>$('notepad-dialog').close();
+$('notepad-nav').onclick=()=>{if(plan)$('notepad-dialog').showModal();};
+$('close-notepad').onclick=()=>$('notepad-dialog').close();
 $('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};
 
 // Watch the departure and arrival METARs for changes worth a prompt.
