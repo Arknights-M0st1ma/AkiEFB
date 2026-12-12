@@ -34,6 +34,7 @@ const archiveReader = fileURLToPath(new URL('./read-update-zip.ps1', import.meta
 const roots = ['public/', 'src/', 'scripts/', 'docs/', 'runtime/', 'navdata/little_navmap_db/'];
 const files = ['package.json', 'README.md', 'AkiEFBBridge.exe', 'Start-AkiEFB.cmd', 'update-channel.json'];
 const PROBE_TIMEOUT_MS = 10000;
+const STARTUP_PROBE_MS = 3000;
 const DOWNLOAD_TIMEOUT_MS = 60000;
 const PROGRESS_INTERVAL_MS = 120;
 
@@ -129,11 +130,11 @@ export function requestHeaders(url, { binary = false, range = null } = {}) {
   };
 }
 
-export async function fetchResource(url, { binary = false, range = null, timeoutMs = DOWNLOAD_TIMEOUT_MS, redirects = 0 } = {}) {
+export async function fetchResource(url, { binary = false, range = null, timeoutMs = DOWNLOAD_TIMEOUT_MS, redirects = 0, signal } = {}) {
   const u = new URL(url);
   if (u.protocol !== 'https:' || redirects > 5) throw new Error('Invalid download redirect');
   const res = await new Promise((resolve, reject) => {
-    const req = https.get(u, { headers: requestHeaders(u, { binary, range }) }, resolve);
+    const req = https.get(u, { headers: requestHeaders(u, { binary, range }), signal }, resolve);
     req.setTimeout(timeoutMs, () => req.destroy(new Error('Connection timed out.')));
     req.on('error', err => reject(new Error(err?.message || 'Network request failed.')));
   });
@@ -141,7 +142,7 @@ export async function fetchResource(url, { binary = false, range = null, timeout
     const location = res.headers.location;
     res.resume();
     if (!location) throw new Error('Redirect response missing Location header');
-    return fetchResource(new URL(location, u).toString(), { binary, range, timeoutMs, redirects: redirects + 1 });
+    return fetchResource(new URL(location, u).toString(), { binary, range, timeoutMs, redirects: redirects + 1, signal });
   }
   return {
     statusCode: res.statusCode,
@@ -245,13 +246,17 @@ export function buildDownloadCandidates(downloadUrl, { customMirror = '', prefer
   ];
 }
 
-export async function fetchLatestRelease(transport, { customMirror = '', preferredMirror = '' } = {}) {
+export async function fetchLatestRelease(transport, { customMirror = '', preferredMirror = '', startup = false } = {}) {
   const candidates = buildApiCandidates({ customMirror, preferredMirror });
+  // A socket timeout alone doesn't cover DNS, connection setup or multiple redirects.
+  const probe = url => transport(url, startup
+    ? { binary: false, timeoutMs: STARTUP_PROBE_MS, signal: AbortSignal.timeout(STARTUP_PROBE_MS) }
+    : { binary: false, timeoutMs: PROBE_TIMEOUT_MS });
   let lastError = null;
 
   for (const candidate of candidates) {
     try {
-      const res = await transport(candidate.url, { binary: false, timeoutMs: PROBE_TIMEOUT_MS });
+      const res = await probe(candidate.url);
       const release = await readJsonResponse(res);
       if (release && typeof release.tag_name === 'string') {
         return {
@@ -267,7 +272,7 @@ export async function fetchLatestRelease(transport, { customMirror = '', preferr
 
   // Fallback to jsDelivr GitHub package version index when api.github.com is unreachable or rate-limited.
   try {
-    const res = await transport(JSDELIVR_TAGS_URL, { binary: false, timeoutMs: PROBE_TIMEOUT_MS });
+    const res = await probe(JSDELIVR_TAGS_URL);
     const data = await readJsonResponse(res);
     const versions = (Array.isArray(data?.versions) ? data.versions : [])
       .map(item => (typeof item === 'string' ? item : item?.version))
@@ -669,7 +674,8 @@ export async function runUpdate(input, emit = () => {}, transport = fetchResourc
   const preferredMirror = normalizeMirror(input.mirror ?? '');
 
   emit({ type: 'progress', message: 'Checking for updates…' });
-  const { release, mirror: apiMirror, apiSource } = await fetchLatestRelease(transport, { customMirror, preferredMirror });
+  const startup = input.mode === 'check' && input.startup === true;
+  const { release, mirror: apiMirror, apiSource } = await fetchLatestRelease(transport, { customMirror, preferredMirror, startup });
   const version = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
   const asset = version ? resolveReleaseZip(release, version) : null;
   if (!version || !asset) {
@@ -678,15 +684,16 @@ export async function runUpdate(input, emit = () => {}, transport = fetchResourc
 
   const releaseNotes = typeof release.body === 'string' ? release.body.trim() : '';
   const local = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version;
-  if (newer(local, version)) {
+  // Startup only announces newer versions. Manual checks and preparation still verify files.
+  const ahead = newer(local, version);
+  if (startup || ahead) {
     emit({
       type: 'result',
       current: local,
       version,
-      ahead: true,
-      updateAvailable: false,
-      count: 0,
-      removed: 0,
+      ahead,
+      updateAvailable: newer(version, local),
+      ...(startup ? { metadataOnly: true, packageBytes: asset.size || 0 } : { count: 0, removed: 0 }),
       releaseNotes,
       source: apiSource,
       mirror: apiMirror,

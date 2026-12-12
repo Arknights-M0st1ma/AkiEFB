@@ -136,7 +136,7 @@ AkiEFB does **not** bundle proprietary navigation databases, flight manuals, or 
 
 ## Automatic Updates
 
-The Windows launcher checks for newer GitHub Releases automatically on startup, or manually via **Check for updates**—no GitHub token is required for public releases. When an update or file repair is available, click **Download and update**:
+The Windows launcher checks for newer GitHub Releases on startup. Choose **Update now** on the release card, or use **Check for updates** for a manual check and file repair. Public releases require no GitHub token.
 
 - Downloads only changed files via HTTP Range requests (with automatic mirror and verified full-ZIP fallbacks) and verifies size, SHA-256 digest, and internal manifest before staging changes.
 - Preserves `.local/` (settings, cached weather, navdata backups, and local resources) and OS AppData (`%LOCALAPPDATA%\AkiEFB\` OPS history, Recent OFPs, and DPAPI-encrypted GitHub authorization), while notifying open iPad/browser tabs with a one-tap **Reload Now** banner whenever the Bridge version advances.

@@ -110,6 +110,10 @@ namespace AkiEFB.Bridge
         DateTime _startedAt = DateTime.MinValue;
         List<string> _peers = new List<string>();
         string _lanIp;
+        bool _starting = true, _scanning, _stopping;
+        string _lastStatus, _pairingUrl;
+        string _appVersion;
+        bool[,] _pairingMatrix;
         string _message = "";
         int _hover;
         int _pressed;
@@ -150,6 +154,7 @@ namespace AkiEFB.Bridge
         string _promptedRecoveryId;
         FlightRecoveryForm _recoveryDialog;
         bool _startupUpdateStarted;
+        bool _manualUpdateRequested;
         bool _updateDialogOpen;
         UpdateCheckResult _pendingUpdatePrompt;
         internal const string ShowWindowEventName = "Local\\AkiEFBBridge.ShowWindow";
@@ -231,15 +236,6 @@ namespace AkiEFB.Bridge
             BuildTrayIcon();
             StartShowSignalListener();
             ApplyScale();
-            _lanIp = FindLanIp();
-
-            Thread sse = new Thread(SseLoop);
-            sse.IsBackground = true;
-            sse.Start();
-
-            Thread navdata = new Thread(NavdataLoop);
-            navdata.IsBackground = true;
-            navdata.Start();
 
             try
             {
@@ -260,9 +256,6 @@ namespace AkiEFB.Bridge
                 _pendingAutoResume = savedGitHub;
             }
 
-            if (Probe()) { _external = true; }
-            else { StartEngine(); }
-
             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
             timer.Interval = 1000;
             timer.Tick += delegate { OnTick(); };
@@ -281,7 +274,21 @@ namespace AkiEFB.Bridge
             FormClosed += delegate { caret.Dispose(); };
             caret.Start();
 
-            Shown += delegate { StartStartupUpdateCheck(); };
+            Shown += async delegate
+            {
+                StartStartupUpdateCheck();
+                new Thread(NavdataLoop) { IsBackground = true }.Start();
+                RefreshConnections(true);
+                // Keep the first frame and input responsive even if a previous service stalls.
+                bool running = await Task.Run(() => Probe());
+                if (_exit || IsDisposed) return;
+                _starting = false;
+                if (running) _external = true;
+                else StartEngine();
+                new Thread(SseLoop) { IsBackground = true }.Start();
+                Invalidate();
+                SyncStartupUpdatePrompt();
+            };
         }
 
         void StartStartupUpdateCheck()
@@ -293,13 +300,17 @@ namespace AkiEFB.Bridge
             {
                 try
                 {
-                    Thread.Sleep(1500);
                     if (_exit) return;
                     UpdateCheckResult result = UpdateForm.CheckQuiet(root, node);
                     if (_exit || result == null || !result.UpdateAvailable || result.Ahead) return;
                     if (String.IsNullOrEmpty(result.Version)
                         || String.Equals(result.Version, result.Current, StringComparison.OrdinalIgnoreCase)) return;
-                    lock (_gate) _pendingUpdatePrompt = result;
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (_exit || _manualUpdateRequested) return;
+                        _pendingUpdatePrompt = result;
+                        SyncStartupUpdatePrompt();
+                    }));
                 }
                 catch { /* Silent on network or startup errors. */ }
             });
@@ -309,14 +320,10 @@ namespace AkiEFB.Bridge
 
         void SyncStartupUpdatePrompt()
         {
-            if (_exit || _updateDialogOpen || _signingIn || _recoveryDialog != null || !Visible || _inTray) return;
-            UpdateCheckResult pending;
-            lock (_gate)
-            {
-                pending = _pendingUpdatePrompt;
-                _pendingUpdatePrompt = null;
-            }
+            if (_exit || _starting || _stopping || _updateDialogOpen || _signingIn || _recoveryDialog != null || !Visible || !Enabled || _inTray || WindowState == FormWindowState.Minimized) return;
+            UpdateCheckResult pending = _pendingUpdatePrompt;
             if (pending == null) return;
+            _pendingUpdatePrompt = null;
             _updateDialogOpen = true;
             try
             {
@@ -1597,11 +1604,8 @@ namespace AkiEFB.Bridge
             }
         }
 
-        void StopEngine()
+        static void StopProcess(Process p)
         {
-            if (_audio != null) _audio.StopAll();
-            Process p = _proc;
-            _proc = null;
             if (p == null) return;
             try
             {
@@ -1609,12 +1613,24 @@ namespace AkiEFB.Bridge
                 p.WaitForExit(3000);
             }
             catch (Exception) { }
+            finally { p.Dispose(); }
         }
 
-        void ToggleEngine()
+        async void ToggleEngine()
         {
-            if (_external) return;
-            if (_proc != null && !_proc.HasExited) { StopEngine(); _message = ""; }
+            if (_starting || _stopping || _external) return;
+            if (EngineOwned())
+            {
+                _stopping = true;
+                Process stopping = _proc;
+                _proc = null;
+                Invalidate();
+                if (_audio != null) _audio.StopAll();
+                await Task.Run(() => StopProcess(stopping));
+                _stopping = false;
+                if (_exit || IsDisposed) return;
+                _message = "";
+            }
             else { StartEngine(); }
             Invalidate();
         }
@@ -1638,6 +1654,39 @@ namespace AkiEFB.Bridge
             if (EngineOwned()) return true;
             if (_external) return true;
             return _sseUp;
+        }
+
+        async void RefreshConnections(bool startup = false)
+        {
+            if (_scanning || _exit) return;
+            _scanning = true;
+            bool scanLan = startup || _tick % 5 == 0 || _lanIp == null;
+            bool probe = !_starting && !_stopping && _tick % 3 == 0 && !EngineOwned();
+            try
+            {
+                var scan = await Task.Run(() => new {
+                    Peers = FindPeers(_port), Lan = scanLan ? FindLanIp() : null,
+                    External = probe && Probe()
+                });
+                if (_exit || IsDisposed) return;
+                _peers = scan.Peers;
+                if (scanLan) _lanIp = scan.Lan;
+                if (EngineOwned()) _external = false;
+                else if (probe && !_stopping) _external = scan.External || (_external && _sseUp);
+                RefreshStatus();
+            }
+            finally { _scanning = false; }
+        }
+
+        void RefreshStatus()
+        {
+            if (!Visible || _inTray || WindowState == FormWindowState.Minimized || (_tab != 0 && _tab != 3)) return;
+            Color color;
+            string signature = String.Join("|", _tab, EngineState(out color), Transport(), FooterText(), _simulator,
+                _external, EngineOwned(), _sseUp, _lanIp, _peers.Count, TabletState(out color));
+            if (signature == _lastStatus) return;
+            _lastStatus = signature;
+            Invalidate();
         }
 
         void OnTick()
@@ -1667,14 +1716,7 @@ namespace AkiEFB.Bridge
                 Task loadAccounts = LoadAccounts();
             }
             SyncScale();
-            _peers = FindPeers(_port);
-            if (_tick % 5 == 1) _lanIp = FindLanIp();
-            if (_tick % 3 == 0)
-            {
-                if (EngineOwned()) _external = false;
-                else if (Probe()) _external = true;
-                else if (!_sseUp) _external = false;
-            }
+            if (Visible && !_inTray && WindowState != FormWindowState.Minimized) RefreshConnections();
             if (_proc != null && _proc.HasExited)
             {
                 _proc.Dispose();
@@ -1687,7 +1729,7 @@ namespace AkiEFB.Bridge
             // The cycle rolls over every 28 days; re-check now and then so the card
             // notices without a restart.
             if (_tick % 600 == 0 && !_navdataBusy) { Task refresh = RefreshNavdata(); }
-            Invalidate();
+            RefreshStatus();
         }
 
         async Task PollResourceLogin()
@@ -1787,6 +1829,7 @@ namespace AkiEFB.Bridge
 
         void SseLoop()
         {
+            int retry = 2;
             while (!_exit)
             {
                 HttpWebResponse res = null;
@@ -1803,6 +1846,7 @@ namespace AkiEFB.Bridge
                     using (StreamReader sr = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
                     {
                         _sseUp = true;
+                        retry = 15;
                         string data = null;
                         string line;
                         while (!_exit && (line = sr.ReadLine()) != null)
@@ -1824,20 +1868,30 @@ namespace AkiEFB.Bridge
                     _sseUp = false;
                     if (res != null) { try { res.Close(); } catch (Exception) { } }
                 }
-                for (int i = 0; i < 15 && !_exit; i++) Thread.Sleep(100);
+                for (int i = 0; i < retry && !_exit; i++) Thread.Sleep(100);
+                retry = Math.Min(15, retry * 2);
             }
         }
 
         void Apply(string json)
         {
             FlightRecoveryInfo recovery = FlightRecoveryInfo.FromSseJson(json);
+            string connection = ReadString(json, "connection"), transport = ReadString(json, "transport");
+            string error = ReadError(json), simulator = ReadString(json, "simulator");
+            bool changed;
             lock (_gate)
             {
-                _xpConn = ReadString(json, "connection");
-                _xpTransport = ReadString(json, "transport");
-                _xpError = ReadError(json);
-                _simulator = ReadString(json, "simulator");
+                changed = _xpConn != connection || _xpTransport != transport || _simulator != simulator || _xpError != error;
+                _xpConn = connection;
+                _xpTransport = transport;
+                _xpError = error;
+                _simulator = simulator;
                 _pendingRecovery = recovery;
+            }
+            if (changed && !_exit)
+            {
+                try { BeginInvoke(new Action(RefreshStatus)); }
+                catch (InvalidOperationException) { /* Window already closed. */ }
             }
         }
 
@@ -1855,7 +1909,7 @@ namespace AkiEFB.Bridge
                 }
                 return;
             }
-            if (_recoveryDialog != null || pending.Id == _promptedRecoveryId) return;
+            if (_updateDialogOpen || _recoveryDialog != null || pending.Id == _promptedRecoveryId) return;
             _promptedRecoveryId = pending.Id;
             var dialog = new FlightRecoveryForm(_base, pending, _night, delegate(string msg)
             {
@@ -2109,6 +2163,8 @@ namespace AkiEFB.Bridge
 
         string EngineState(out Color color)
         {
+            if (_starting) { color = Camber; return "Starting"; }
+            if (_stopping) { color = Camber; return "Stopping"; }
             string conn;
             lock (_gate) { conn = _xpConn; }
 
@@ -2454,7 +2510,7 @@ namespace AkiEFB.Bridge
             return fallback;
         }
 
-        static GraphicsPath Round(Rectangle r, int radius)
+        internal static GraphicsPath Round(Rectangle r, int radius)
         {
             GraphicsPath p = new GraphicsPath();
             int d = radius * 2;
@@ -2468,7 +2524,7 @@ namespace AkiEFB.Bridge
             return p;
         }
 
-        void Fill(Graphics g, Rectangle r, Color fill, Color border, int radius)
+        internal static void Fill(Graphics g, Rectangle r, Color fill, Color border, int radius)
         {
             using (GraphicsPath p = Round(r, radius))
             {
@@ -2528,14 +2584,39 @@ namespace AkiEFB.Bridge
             }
         }
 
-        void Dot(Graphics g, int cx, int cy, Color c)
+        // Monoline symbols share a tile and semantic tone across the status cards.
+        void StatusIcon(Graphics g, Rectangle card, Color tone, int kind)
         {
-            using (SolidBrush glow = new SolidBrush(Color.FromArgb(30, c)))
-            using (SolidBrush core = new SolidBrush(c))
+            int x = card.X + 18, y = card.Y + (card.Height - 40) / 2;
+            Fill(g, new Rectangle(x, y, 40, 40), Mix(Ccard, tone, _night ? .16f : .09f), Color.Transparent, 12);
+            GraphicsState state = g.Save();
+            g.TranslateTransform(x + 20, y + 20);
+            using (Pen p = new Pen(tone, 1.65f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                g.FillEllipse(glow, cx - 8f, cy - 8f, 16f, 16f);
-                g.FillEllipse(core, cx - 4f, cy - 4f, 8f, 8f);
+                if (kind == 0)
+                {
+                    g.RotateTransform(35);
+                    g.DrawPolygon(p, new Point[] { new Point(0,-11),new Point(2,-8),new Point(2,-3),new Point(10,3),
+                        new Point(10,5),new Point(2,2),new Point(1,7),new Point(4,10),new Point(-4,10),
+                        new Point(-1,7),new Point(-2,2),new Point(-10,5),new Point(-10,3),new Point(-2,-3),new Point(-2,-8) });
+                }
+                else if (kind == 1)
+                {
+                    using (var edge = Round(new Rectangle(-8,-10,16,20), 3)) g.DrawPath(p, edge);
+                    g.DrawLine(p, -2, 7, 2, 7);
+                }
+                else
+                {
+                    g.RotateTransform(-45);
+                    using (var left = Round(new Rectangle(-12,-5,14,10), 5))
+                    using (var right = Round(new Rectangle(-2,-5,14,10), 5))
+                    {
+                        g.DrawPath(p, left);
+                        g.DrawPath(p, right);
+                    }
+                }
             }
+            g.Restore(state);
         }
 
         int ChipWidth(Graphics g, string text)
@@ -2606,19 +2687,20 @@ namespace AkiEFB.Bridge
                 g.ResetClip();
                 DrawDropdown(g);
             }
-            g.ResetTransform();
             DrawScrollBar(g);
         }
 
         void DrawTabs(Graphics g)
         {
+            Fill(g, new Rectangle(Pad, 44, W - 2 * Pad, 32), Mix(Cline, Cbg, .45f), Color.Transparent, 11);
             for (int i = 0; i < TabNames.Length; i++)
             {
                 Rectangle r = TabRect(i);
                 bool active = i == _tab;
                 float hot = _hot[TabBase + i];
-                Fill(g, r, active ? Ccard : Mix(Cbg, CcardLit, hot), active ? Cline : Mix(Cbg, Cline, hot), 9);
-                Color text = active ? Cstrong : Mix(Cmuted, Ctext, hot);
+                if (active || hot > 0)
+                    Fill(g, r, active ? CcardLit : Mix(Mix(Cline, Cbg, .45f), Ccard, hot), active ? Cborder : Color.Transparent, 8);
+                Color text = active ? Caccent : Mix(Cmuted, Ctext, hot);
                 using (StringFormat sf = new StringFormat())
                 using (SolidBrush b = new SolidBrush(text))
                 {
@@ -2629,13 +2711,13 @@ namespace AkiEFB.Bridge
             }
         }
 
-        static readonly int[] TabWidths = { 58, 90, 74, 70, 56 };
+        static readonly int[] TabWidths = { 68, 100, 82, 78, 70 };
         const int TabBase = 20;
 
         Rectangle TabRect(int index)
         {
-            int x = Pad;
-            for (int i = 0; i < index; i++) x += TabWidths[i] + 6;
+            int x = Pad + 3;
+            for (int i = 0; i < index; i++) x += TabWidths[i];
             return new Rectangle(x, 47, TabWidths[index], 26);
         }
 
@@ -2710,18 +2792,19 @@ namespace AkiEFB.Bridge
             Color engColor;
             string engState = EngineState(out engColor);
             Fill(g, engine, Ccard, Cline, CardRadius);
-            Dot(g, engine.X + 28, engine.Y + 36, engColor);
-            DrawText(g, "SIMULATOR", _fLabel, Cmuted, engine.X + 50, engine.Y + 18);
-            DrawText(g, engState, _fValue, engColor, engine.X + 50, engine.Y + 32);
+            StatusIcon(g, engine, engColor, 0);
+            string engDetail = engState == "Connected" ? null : FooterText();
+            int top = engine.Y + (String.IsNullOrEmpty(engDetail) ? 24 : 14);
+            DrawText(g, "SIMULATOR", _fLabel, Cmuted, engine.X + 72, top);
+            DrawText(g, engState, _fValue, engColor, engine.X + 72, top + 15);
             if (engState == "Connected")
             {
                 string tr = Transport();
-                if (!String.IsNullOrEmpty(tr)) Chip(g, engine, tr, Cmuted, engine.Y + 54);
+                if (!String.IsNullOrEmpty(tr)) Chip(g, engine, tr, Cmuted, engine.Y + 46);
             }
-            string engDetail = FooterText();
-            if (engDetail != null && engState != "Connected")
+            if (!String.IsNullOrEmpty(engDetail))
             {
-                TextClipped(g, engDetail, _fMsg, Camber, engine.X + 50, engine.Y + 64, engine.Width - 70);
+                TextClipped(g, engDetail, _fMsg, Camber, engine.X + 72, engine.Y + 60, engine.Width - 88);
             }
 
             // tablet card
@@ -2729,9 +2812,10 @@ namespace AkiEFB.Bridge
             Color tabColor;
             string tabState = TabletState(out tabColor);
             Fill(g, tablet, Ccard, Cline, CardRadius);
-            Dot(g, tablet.X + 28, tablet.Y + 36, tabColor);
-            DrawText(g, "TABLET", _fLabel, Cmuted, tablet.X + 50, tablet.Y + 18);
-            DrawText(g, tabState, _fValue, tabColor, tablet.X + 50, tablet.Y + 32);
+            StatusIcon(g, tablet, _peers.Count == 0 ? Caccent : tabColor, 1);
+            top = tablet.Y + (_peers.Count == 0 && _lanIp != null ? 14 : 24);
+            DrawText(g, "TABLET", _fLabel, Cmuted, tablet.X + 72, top);
+            TextClipped(g, tabState, _fValue, _peers.Count == 0 ? Cstrong : tabColor, tablet.X + 72, top + 15, 220);
             Chip(g, tablet, TabletChip(), Cmuted, tablet.Y + 46);
             // Nothing paired yet: the address is only useful on another device, so offer it as a
             // code that device can scan instead of asking the pilot to retype an IP.
@@ -2741,9 +2825,10 @@ namespace AkiEFB.Bridge
             Rectangle addr = l.Address;
             float addrHot = _hot[3];
             Fill(g, addr, Mix(Ccard, CcardLit, addrHot), Cline, CardRadius);
-            DrawText(g, "iPad EFB", _fLabel, Cmuted, addr.X + 20, addr.Y + 15);
-            TextClipped(g, UrlText(), _fUrl, Ctext, addr.X + 20, addr.Y + 31, addr.Width - 112);
-            Rectangle copy = new Rectangle(addr.Right - 78, addr.Y + 32, 58, 24);
+            StatusIcon(g, addr, Caccent, 2);
+            DrawText(g, "EFB ADDRESS", _fLabel, Cmuted, addr.X + 72, addr.Y + 19);
+            TextClipped(g, UrlText(), _fUrl, Ctext, addr.X + 72, addr.Y + 35, addr.Width - 154);
+            Rectangle copy = new Rectangle(addr.Right - 74, addr.Y + 27, 56, 24);
             Fill(g, copy, Mix(Cchip, CcardLit, addrHot), Mix(Cline, Color.FromArgb(203, 213, 226), addrHot), 12);
             using (StringFormat sf = new StringFormat())
             using (SolidBrush b = new SolidBrush(Mix(Cmuted, Ctext, addrHot)))
@@ -2754,14 +2839,15 @@ namespace AkiEFB.Bridge
             }
 
             // buttons
-            bool canToggle = !_external && _nodeExe != null;
-            string primary = _external ? "External"
+            bool ready = !_starting && !_stopping;
+            bool canToggle = ready && !_external && _nodeExe != null;
+            string primary = _starting ? "Starting…" : _stopping ? "Stopping…" : _external ? "External"
                 : _nodeExe == null ? "Unavailable"
                 : EngineOwned() ? "Stop" : "Start";
             Button(g, l.Primary, primary, canToggle, _hot[4], primary == "Start");
-            Button(g, l.Secondary, "Open", true, _hot[5], false);
+            Button(g, l.Secondary, "Open EFB", ready, _hot[5], BridgeUp(), true);
             Button(g, l.SignOut, "Sign out", true, _hot[15], false);
-            Button(g, l.Updates, "Check for updates", true, _hot[6], false);
+            Button(g, l.Updates, "Check for updates", ready, _hot[6], false);
         }
 
         // The pairing code shown on the tablet card until a device connects. White plate because a
@@ -2771,9 +2857,16 @@ namespace AkiEFB.Bridge
         {
             string url = UrlText();
             if (_lanIp == null || url == "\u2014") return;
-            bool[,] matrix;
-            try { matrix = QrCode.Matrix(url); }
+            try
+            {
+                if (_pairingUrl != url)
+                {
+                    _pairingMatrix = QrCode.Matrix(url);
+                    _pairingUrl = url;
+                }
+            }
             catch (ArgumentException) { return; }   // longer address than the encoder carries
+            bool[,] matrix = _pairingMatrix;
             int n = matrix.GetLength(0);
             const int Quiet = 4;
             int module = Math.Max(2, 76 / (n + Quiet * 2));
@@ -2791,7 +2884,7 @@ namespace AkiEFB.Bridge
                     }
                 }
             }
-            TextClipped(g, "Scan to open on your tablet", _fMsg, Cmuted, card.X + 50, card.Y + 64, plate.X - card.X - 62);
+            TextClipped(g, "Scan to open on your tablet", _fMsg, Cmuted, card.X + 72, card.Y + 60, plate.X - card.X - 80);
         }
 
         // ---------------------------------------------------------------- settings page
@@ -3596,7 +3689,8 @@ namespace AkiEFB.Bridge
             catch (Exception ex)
             {
                 _navdataMessage = "";
-                _navdata = _navdataService.Query();
+                // Import preserves the previous installation. Keep its status and avoid
+                // running the failed validator again on the UI thread.
                 _message = "Navdata import failed · " + ex.Message;
             }
             finally
@@ -3612,9 +3706,11 @@ namespace AkiEFB.Bridge
 
         int ContentHeight()
         {
-            if (_tab == 4) return AboutHeight();
-            if (_tab == 3) return SettingsRects().Height;
-            if (_tab == 0) return StatusRects().Height;
+            // Card coordinates start below the strip. Exclude that inset once.
+            int inset = ContentTop - TabOffset;
+            if (_tab == 4) return AboutHeight() + 16 - inset;
+            if (_tab == 3) return SettingsRects().Height - inset;
+            if (_tab == 0) return StatusRects().Height - inset;
             return 0;
         }
 
@@ -3666,13 +3762,14 @@ namespace AkiEFB.Bridge
 
         string AppVersion()
         {
+            if (_appVersion != null) return _appVersion;
             try
             {
                 Match m = Regex.Match(File.ReadAllText(Path.Combine(_root, "package.json")), "\"version\"\\s*:\\s*\"([^\"]+)\"");
-                if (m.Success) return "v" + m.Groups[1].Value;
+                if (m.Success) return _appVersion = "v" + m.Groups[1].Value;
             }
             catch (Exception) { }
-            return "unknown";
+            return _appVersion = "unknown";
         }
 
         void DrawToggle(Graphics g, int x, int y, float hot, float state)
@@ -3738,7 +3835,7 @@ namespace AkiEFB.Bridge
             }
         }
 
-        void Button(Graphics g, Rectangle r, string label, bool enabled, float hot, bool accent)
+        void Button(Graphics g, Rectangle r, string label, bool enabled, float hot, bool accent, bool solid = false)
         {
             Color fill, fillHot, border, borderHot, text;
             if (!enabled)
@@ -3747,6 +3844,12 @@ namespace AkiEFB.Bridge
                 border = borderHot = Cline;
                 text = Cdimmer;
                 hot = 0f;
+            }
+            else if (accent && solid)
+            {
+                fill = border = Caccent;
+                fillHot = borderHot = Mix(Caccent, Cstrong, .2f);
+                text = _night ? Cbg : Color.White;
             }
             else if (accent)
             {
@@ -3783,7 +3886,7 @@ namespace AkiEFB.Bridge
             new PointF(474, 214),
         };
 
-        static void DrawMark(Graphics g, Rectangle r)
+        internal static void DrawMark(Graphics g, Rectangle r)
         {
             using (GraphicsPath tile = Round(r, (int)Math.Round(r.Width * 228 / 1024f)))
             using (SolidBrush b = new SolidBrush(MarkTile))
@@ -3959,11 +4062,14 @@ namespace AkiEFB.Bridge
                     ToggleEngine();
                     break;
                 case 5:
+                    if (_starting || _stopping) return;
                     try { Process.Start("http://127.0.0.1:" + _port); }
                     catch (Exception ex) { _message = ex.Message; Invalidate(); }
                     break;
                 case 6:
-                    if (_updateDialogOpen) return;
+                    if (_updateDialogOpen || _starting || _stopping) return;
+                    _manualUpdateRequested = true;
+                    _pendingUpdatePrompt = null;
                     _updateDialogOpen = true;
                     try { using (var updates = new UpdateForm(_root, _nodeExe, _night, InstallUpdate)) updates.ShowDialog(this); }
                     finally { _updateDialogOpen = false; }
@@ -4008,16 +4114,13 @@ namespace AkiEFB.Bridge
             }
         }
 
-        void InstallUpdate(string jobFile)
+        async Task InstallUpdate(string jobFile)
         {
-            if (_external && Probe())
+            if (_external && await Task.Run(() => Probe()))
+                throw new IOException("Another process started the service. Close that service and try again.");
+            int pid = EngineOwned() ? _proc.Id : 0;
+            await Task.Run(delegate
             {
-                MessageBox.Show(this, "Another process started the service. Close that service and select Download and update again.", "AkiEFB Update");
-                return;
-            }
-            try
-            {
-                int pid = EngineOwned() ? _proc.Id : 0;
                 string stage = Path.GetDirectoryName(jobFile);
                 string args = "--apply-update \"" + jobFile + "\" " + Process.GetCurrentProcess().Id + " " + pid;
                 using (var worker = Process.Start(new ProcessStartInfo(Path.Combine(stage, "apply-engine.exe"), args) { UseShellExecute = false, CreateNoWindow = true }))
@@ -4030,10 +4133,8 @@ namespace AkiEFB.Bridge
                         Thread.Sleep(100);
                     }
                 }
-                _allowClose = true;
-                Close();
-            }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "AkiEFB update failed"); }
+            });
+            _allowClose = true;
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -4077,7 +4178,9 @@ namespace AkiEFB.Bridge
                 _showEvent = null;
             }
             _exit = true;
-            StopEngine();
+            if (_audio != null) _audio.StopAll();
+            StopProcess(_proc);
+            _proc = null;
             if (_audio != null)
             {
                 _audio.Dispose();

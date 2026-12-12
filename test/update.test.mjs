@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import { Readable } from 'node:stream';
+import https from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -14,6 +15,7 @@ import {
   REPOSITORY,
   applyMirror,
   compare,
+  fetchResource,
   managedPath,
   normalizeMirror,
   requestHeaders,
@@ -229,6 +231,70 @@ test('zip-range parses Windows backslash entries, coalesces ranges and extracts 
     extractEntryFromBuffer(zip.subarray(batches[1].start, batches[1].end + 1), batches[1].start, index.entries.get('AkiEFB-0.8.0/c.txt')).toString('utf8'),
     'gamma-content',
   );
+});
+
+test('startup compares release versions without reading ZIP ranges or the local manifest', async t => {
+  const root = await temp(t);
+  await installFiles(root, { 'package.json': '{"version":"0.9.0"}', 'update-manifest.json': 'damaged' });
+  const requests = [];
+  for (const [version, available, ahead] of [['0.10.0', true, false], ['0.9.0', false, false], ['0.8.9', false, true]]) {
+    const release = {
+      tag_name: 'v' + version, body: 'Release notes',
+      assets: [{ name: 'AkiEFB-' + version + '-win64.zip', size: 500000, id: 1 }],
+    };
+    const events = [];
+    await runUpdate({ root, mode: 'check', startup: true, customMirror: '' }, e => events.push(e), async (url, options) => {
+      requests.push({ url, ...options });
+      return serveBuffer(Buffer.from(JSON.stringify(release)));
+    });
+    const result = events.at(-1);
+    assert.equal(result.type, 'result');
+    assert.equal(result.metadataOnly, true);
+    assert.equal(result.updateAvailable, available);
+    assert.equal(result.ahead, ahead);
+    assert.equal(result.version, version);
+    assert.equal(result.packageBytes, 500000);
+    assert.equal(result.downloadBytes, undefined);
+    assert.equal(result.releaseNotes, 'Release notes');
+  }
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(r => r.url === 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest' && !r.binary));
+});
+
+test('startup uses independent short source deadlines and retains preferred mirror and jsDelivr fallback', async t => {
+  const root = await temp(t);
+  await installFiles(root, { 'package.json': '{"version":"0.2.0"}' });
+  const requests = [];
+  const events = [];
+  await runUpdate({ root, mode: 'check', startup: true, customMirror: 'https://custom.example/' }, e => events.push(e), async (url, options) => {
+    requests.push({ url, ...options });
+    if (url !== JSDELIVR_TAGS_URL) throw new Error('unreachable');
+    return serveBuffer(Buffer.from('{"versions":["0.2.1","0.3.0"]}'));
+  });
+  assert.equal(requests.length, 5);
+  assert.match(requests[0].url, /^https:\/\/custom\.example\//);
+  assert.ok(requests.every(r => r.timeoutMs === 3000 && r.signal instanceof AbortSignal));
+  assert.equal(new Set(requests.map(r => r.signal)).size, requests.length);
+  assert.equal(events.at(-1).source, 'jsDelivr');
+  assert.equal(events.at(-1).version, '0.3.0');
+  assert.equal(events.at(-1).mirror, 'https://custom.example/');
+});
+
+test('a metadata probe keeps its original deadline when HTTPS redirects', async t => {
+  const controller = new AbortController();
+  const signals = [];
+  t.mock.method(https, 'get', (url, options, respond) => {
+    signals.push(options.signal);
+    const response = Readable.from([]);
+    response.statusCode = url.pathname === '/' ? 302 : 200;
+    response.headers = { location: '/latest' };
+    respond(response);
+    return { setTimeout() {}, on() {} };
+  });
+  const response = await fetchResource('https://example.test/', { signal: controller.signal });
+  assert.equal(response.statusCode, 200);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every(signal => signal === controller.signal));
 });
 
 test('same-version file comparison detects corruption, absence and obsolete managed files, preserves personal files', async t => {
@@ -473,6 +539,7 @@ test('development checkout never applies a release and newer local version never
   };
 
   await assert.rejects(runUpdate({ root, mode: 'prepare' }, () => {}, transport), /development checkout/);
+  await assert.rejects(runUpdate({ root, mode: 'prepare', startup: true }, () => {}, transport), /development checkout/);
 
   await fs.writeFile(path.join(root, 'package.json'), '{"version":"0.3.0"}');
   const events = [];
@@ -485,6 +552,7 @@ test('releases without a supported portable ZIP report a clear error', async t =
   await installFiles(root, { 'package.json': '{"version":"0.2.0"}' });
   const transport = async () => ({ statusCode: 200, headers: {}, stream: Readable.from(['{"tag_name":"v0.2.1","assets":[]}']) });
   await assert.rejects(runUpdate({ root, mode: 'check' }, () => {}, transport), /full installation ZIP/);
+  await assert.rejects(runUpdate({ root, mode: 'check', startup: true }, () => {}, transport), /full installation ZIP/);
 });
 
 const manifestBuilder = fileURLToPath(new URL('../tools/release/build-update-manifest.mjs', import.meta.url));

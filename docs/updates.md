@@ -4,8 +4,10 @@ In the launcher, choose **Check for updates**. The updater automatically checks 
 
 ## Checking and updating
 
-1. Select **Check for updates** in the launcher. The update dialog opens in the active light or night theme and immediately checks for the latest release, release notes, and exact incremental download size.
-2. If an update or file repair is available, select **Download & Update**. Allow the launcher to finish staging, restart, and apply the update before refreshing the iPad.
+On startup Bridge checks the latest published version in the background. When a newer portable release exists, the update card shows its notes and the full package size if available. Choose **Update now** to start the verified update, **Check again** for a file comparison, or **Not now** to dismiss it.
+
+1. Select **Check for updates** in the launcher to compare the installed files and calculate the incremental size where supported. You can close the card while it checks.
+2. Select **Download update** or **Repair installation**. Allow the launcher to finish staging, restart, and apply the update before refreshing the iPad.
 
 ## Incremental updates & full-package fallback
 
