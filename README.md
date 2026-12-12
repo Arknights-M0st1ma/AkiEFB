@@ -54,6 +54,9 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **Real-Time Environmental Icing Detector**: Evaluates simulator ground OAT / in-flight TAT alongside visible moisture (clouds, precipitation, low visibility) and ground surface contamination with anti-flicker debounce.
 - **Topbar Status Pill & Interactive Modal**: Displays a frosted ice-blue topbar status pill (`#icing-pill`) whenever icing conditions are active and opens an **ICE CONDITIONS ADVISORY** modal (`#icing-dialog`) with live telemetry breakdowns across Original, Airline Day, and Airline Night modes.
 
+### Ground de-icing for simulation
+Open **DEP → De-icing** or use the ground icing alert. Check the wing and local weather, then compare supported Type IV mixes against the expected wait. Select the actual mix and the UTC start of the final application to track estimated holdover time (HOT) in the header. [Coverage, assumptions and data sources](docs/portable.md#ground-de-icing).
+
 ### Enroute & Airport Maps (Aero Chart Pro)
 - **Dual-Mode Bottom-Center Switcher, Auto-Switch & Dynamic Auto-Zoom**: Enlarged bottom-center `ENROUTE | AIRPORT MAP` pill switcher with Day, Night, Original, and chart-style palettes, automatic ground-view transitions & liftoff switch to `ENROUTE`, and smooth altitude/ground-speed dynamic auto-zoom while following.
 - **Navigraph-Style Live Route Modification**: Edit routes directly on **MAP** via **`Route → Modify`** with navdata airway/waypoint parsing, instant map redraw, revert-to-OFP support, and live `DEP`/`ARR` procedure linkage.

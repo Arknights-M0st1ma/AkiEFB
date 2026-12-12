@@ -1,6 +1,7 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP', text: 'On AIRPORT MAP, departures and arrivals are now color-coded with a legend in the bottom-right corner.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'De-icing', action: 'deice',
+    text: 'Open De-icing on DEP or from a ground icing alert. Check the wing, compare fluid mixes and track holdover time from the final spray.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -113,10 +114,11 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     start();
   };
   target.onclick = () => {
-    const { control } = steps[index];
+    const { control, action } = steps[index];
     close(true);
     control.focus({ preventScroll: true });
     control.click();
+    if (action === 'deice') $('dep-deice')?.click();
   };
   next.onclick = () => index + 1 < steps.length ? show(index + 1) : close(true);
   back.onclick = () => show(index - 1);

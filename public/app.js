@@ -25,6 +25,7 @@ import { setChecklistPlan, refreshChecklist } from '/checklist-ui.js';
 import { bindFlightSetup, showAirlineSymbol } from '/flight-setup.js';
 import { setOooiFlight } from '/oooi-ui.js';
 import { startMetarAlerts } from '/metar-alert.js';
+import { bindDeice } from '/deice-ui.js';
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value ?? '—'; };
 const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -35,6 +36,8 @@ const hhmm = v => v == null ? '—' : `${String(Math.floor(v / 3600)).padStart(2
 const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const safeWrite = (key,data) => { try {localStorage.setItem(key,JSON.stringify(data));return true;} catch{return false;} };
 const updateTour = bindUpdateTour({ read: safeRead, write: safeWrite, currentLive });
+const deice = bindDeice({ read: safeRead, write: safeWrite, currentLive });
+document.addEventListener(TELEMETRY_EVENT, deice.refresh);
 // The mark has a dark-background variant, so a tone change re-resolves it.
 document.addEventListener('akiefb-theme', () => showAirlineSymbol('brand', plan?.flight.airline.icao));
 const setAirlineTheme = bindAirlineTheme($('airline-theme-mode'), safeRead('akiefb-airline-theme'),
@@ -240,9 +243,11 @@ function render(p) {
   setChecklistPlan(p);
   $('notepad').value=safeRead(noteKey()) || '';
   brand();setEfficiencyPlan(p,pilotId);setOtpPlan(p,pilotId);
+  deice.setPlan(p);
 }
 function clearPlan() {
   plan=null;
+  deice.setPlan(null);
   setEfficiencyPlan(null,pilotId);
   setDeparturePlan(null,pilotId);
   setArrivalPlan(null,pilotId);
@@ -578,4 +583,4 @@ $('close-notepad').onclick=()=>$('notepad-dialog').close();
 $('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};
 
 // Watch the departure and arrival METARs for changes worth a prompt.
-startMetarAlerts({ flight: () => plan });
+startMetarAlerts({ flight: () => plan, onDeparture: deice.onDeparture });

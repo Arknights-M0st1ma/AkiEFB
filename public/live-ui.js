@@ -253,6 +253,7 @@ function renderIcingAdvisory(p,snapshot,fresh) {
     return;
   }
   label.textContent=formatIcingPill(icing);
+  pill.setAttribute('aria-label', label.textContent);
   pill.title=`${formatIcingTooltip(icing)} · Click for details`;
   if(shouldPopup) openIcingModal(icing);
   else if(dialog?.open) populateIcingModal(icing);
