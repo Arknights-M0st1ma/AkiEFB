@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { LiveFlight } from '../src/live-flight.mjs';
 import { EfficiencyTracker } from '../src/efficiency.mjs';
@@ -131,10 +132,12 @@ test('session store saves atomically, enforces 1-hour expiry, rejects completed 
   assert.equal(await store.loadRecoverable(), null);
   assert.deepEqual(await fs.readdir(dir), []);
 
-  // Completed flight (has IN event) must not be saved or recovered.
+  // IN alone is not an archived report. Shutdown confirmation can still be pending.
   clock = snapshot.savedAt + 1000;
   const completed = { ...snapshot, live: { ...snapshot.live, events: { ...snapshot.live.events, in: { unix: 1733285700 } } } };
-  await fs.writeFile(file, JSON.stringify(completed));
+  await store.save(completed);
+  assert.equal(recoverySummary(await store.loadRecoverable(), clock).phase, 'LANDED');
+  await store.save({ ...completed, ops: { report: { id: 'flight-1' } } });
   assert.equal(await store.loadRecoverable(), null);
 
   // Corrupt JSON must not crash and gets cleaned up cleanly.
@@ -252,18 +255,34 @@ test('OpsRecorder preserves sawTurbineSpeed and interrupted landing state on res
   assert.equal(buildSessionSnapshot({ activeFlight: { id: 'flight-1', pilotId: '1', plan }, ops: { serialize: () => ({ report: { id: 'done' } }) } }), null);
 });
 
-async function startTestServer(t, { sessionFile, settingsFile }) {
-  const child = spawn(process.execPath, [serverScript], {
+async function startTestServer(t, { sessionFile, settingsFile, onChild }) {
+  // Drive the real recorder and HTTP persistence paths without a simulator.
+  const fixture = `
+    import { XPlaneService } from '${new URL('../src/xplane.mjs', import.meta.url).href}';
+    XPlaneService.prototype.connect = function () {
+      process.on('message', samples => {
+        for (const sample of samples) this.emit('sample', sample, this.live);
+        this.publish();
+        process.send('processed');
+      });
+    };
+  `;
+  const args = onChild ? ['--import', 'data:text/javascript,' + encodeURIComponent(fixture)] : [];
+  const child = spawn(process.execPath, [...args, serverScript], {
     env: {
       ...process.env,
       PORT: '0',
       XPLANE_HOST: '127.0.0.1',
       XPLANE_PORT: '1',
       AKIEFB_SESSION_FILE: sessionFile,
+      AKIEFB_APPDATA_DIR: path.join(path.dirname(sessionFile), 'appdata'),
+      AKIEFB_NAVDATA_PATH: path.join(path.dirname(sessionFile), 'missing.sqlite'),
       AKIEFB_SETTINGS_FILE: settingsFile,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: onChild ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
+  onChild?.(child);
   t.after(() => { try { child.kill(); } catch {} });
 
   const port = await new Promise((resolve, reject) => {
@@ -285,11 +304,95 @@ async function startTestServer(t, { sessionFile, settingsFile }) {
   return `http://127.0.0.1:${port}`;
 }
 
+test('startup clears a leftover snapshot only when both the OPS index and report are readable', async t => {
+  const dir = await tempDir(t);
+  const history = path.join(dir, 'appdata', 'ops-history');
+  const settingsFile = path.join(dir, 'settings.json');
+  await fs.mkdir(history, { recursive: true });
+  await fs.writeFile(path.join(history, 'index.json'), JSON.stringify([{ id: 'saved' }]));
+  for (const exists of [false, true]) {
+    const sessionFile = path.join(dir, 'session-' + exists + '.json');
+    const activeFlight = { id: 'saved', pilotId: '123', plan: makePlan() };
+    await createFlightSessionStore({ file: sessionFile }).save(buildSessionSnapshot({ activeFlight }));
+    if (exists) await fs.writeFile(path.join(history, 'report-saved.json'), JSON.stringify({ id: 'saved', flight: activeFlight.plan.flight }));
+    const base = await startTestServer(t, { sessionFile, settingsFile });
+    const recovery = await (await fetch(base + '/api/flight-recovery')).json();
+    assert.equal(recovery.available, !exists);
+    assert.equal(Boolean(await fs.stat(sessionFile).catch(() => null)), !exists);
+  }
+});
+
+test('post-IN recovery survives a failed archive, clears on success and stays deleted after restart', async t => {
+  const dir = await tempDir(t);
+  const sessionFile = path.join(dir, 'flight-session.json');
+  const settingsFile = path.join(dir, 'settings.json');
+  const plan = makePlan();
+  const activeFlight = { id: 'parked', pilotId: '123', plan };
+  const live = new LiveFlight(plan);
+  live.setManualEvent('on', { unix: 1733284800 });
+  live.setManualEvent('in', { unix: 1733285700 });
+  const ops = new OpsRecorder(activeFlight);
+  const parked = t => makeSample(t, { engineRunning: [0, 0], engineN1: [0, 0] });
+  for (let i = 0; i <= 10; i++) ops.update(parked(i), live);
+  const snapshot = buildSessionSnapshot({ activeFlight, simulator: { live }, ops });
+  assert.ok(snapshot.live.events.in);
+  await createFlightSessionStore({ file: sessionFile }).save(snapshot);
+
+  let child;
+  const start = () => startTestServer(t, { sessionFile, settingsFile, onChild: c => { child = c; } });
+  const stop = async () => {
+    const done = once(child, 'exit');
+    child.kill();
+    await done;
+  };
+  const send = async start => {
+    const ack = once(child, 'message', { signal: AbortSignal.timeout(5000) });
+    child.send(Array.from({ length: 62 }, (_, i) => parked(start + i)));
+    await ack;
+  };
+  const restore = async base => {
+    const response = await fetch(base + '/api/flight-recovery', {
+      method: 'POST', body: JSON.stringify({ action: 'restore' }),
+    });
+    assert.equal((await response.json()).restored, true);
+  };
+  const history = async base => (await (await fetch(base + '/api/ops/history')).json()).reports;
+  const blocked = path.join(dir, 'appdata', 'ops-history');
+  await fs.mkdir(path.dirname(blocked));
+  await fs.writeFile(blocked, 'simulate an unavailable archive directory');
+  const first = await start();
+  await restore(first);
+  const failure = once(child.stderr, 'data', { signal: AbortSignal.timeout(5000) });
+  await send(11);
+  assert.match(String((await failure)[0]), /conclusion could not be saved/);
+  assert.equal(JSON.parse(await fs.readFile(sessionFile, 'utf8')).activeFlight.id, 'parked');
+  await stop();
+  await fs.unlink(blocked);
+
+  const second = await start();
+  await restore(second);
+  await send(80);
+  for (let i = 0; i < 100 && await fs.stat(sessionFile).catch(() => null); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  await assert.rejects(fs.stat(sessionFile), { code: 'ENOENT' });
+  assert.deepEqual((await history(second)).map(r => r.id), ['parked']);
+  const deletion = await fetch(second + '/api/ops/history/parked', { method: 'DELETE' });
+  assert.equal((await deletion.json()).deleted, true);
+  await send(150);
+  assert.deepEqual(await history(second), []);
+  await stop();
+  const third = await start();
+  assert.equal((await (await fetch(third + '/api/ops')).json()).report, null);
+  assert.deepEqual(await history(third), []);
+  await stop();
+});
+
 test('HTTP /api/flight-recovery restores and discards saved sessions and ignores expired ones', async t => {
   const dir = await tempDir(t);
   const plan = makePlan();
   const settingsFile = path.join(dir, 'settings.json');
-  await fs.writeFile(settingsFile, JSON.stringify({ simulator: 'xplane' }));
+  await fs.writeFile(settingsFile, JSON.stringify({ simulator: 'xplane', timeSource: 'real' }));
 
   const validSnapshot = {
     version: SESSION_SCHEMA_VERSION,
@@ -301,7 +404,7 @@ test('HTTP /api/flight-recovery restores and discards saved sessions and ignores
       timeSource: 'simulator',
       events: {
         out: { unix: 1733270460, simulatorUnix: 1733270460, realUnix: 1733270460, simTimeSec: 60, fuelKg: 31900, massKg: 259900, source: 'inferred' },
-        off: { unix: 1733271360, simulatorUnix: 1733271360, realUnix: 1733271360, simTimeSec: 960, fuelKg: 31200, massKg: 259200, source: 'sensed' },
+        off: { unix: 1733271360, simulatorUnix: 1733271360, realUnix: 1733271420, simTimeSec: 960, fuelKg: 31200, massKg: 259200, source: 'sensed' },
         on: null,
         in: null,
       },
@@ -363,7 +466,10 @@ test('HTTP /api/flight-recovery restores and discards saved sessions and ignores
   assert.equal(restoreRes.available, false);
   assert.equal(restoreRes.flight.id, 'rec-flight-1');
   assert.equal(restoreRes.seenEvents.out.unix, 1733270460);
-  assert.equal(restoreRes.seenEvents.off.unix, 1733271360);
+  assert.equal(restoreRes.seenEvents.off.unix, 1733271420, 'recovery respects the current global record clock');
+  const resumed = JSON.parse(await fs.readFile(sessionFile1, 'utf8'));
+  assert.equal(resumed.timeSource, 'real');
+  assert.equal(resumed.live.timeSource, 'real');
 
   const afterRestore = await (await fetch(`${base1}/api/flight-recovery`)).json();
   assert.equal(afterRestore.available, false);

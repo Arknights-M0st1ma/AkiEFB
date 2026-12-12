@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
@@ -101,9 +101,13 @@ const appVersion = String(process.env.AKIEFB_APP_VERSION || pkg.version || '0.0.
 const bootId = String(process.env.AKIEFB_BOOT_ID || randomUUID()).trim();
 const bridgeId = randomUUID(), flightPreviews = new Map();
 let activeFlight = null;
-const conclusionFile = new URL('../.local/flight-conclusion.json', import.meta.url);
+const sessionFile = process.env.AKIEFB_SESSION_FILE
+  ? pathToFileURL(process.env.AKIEFB_SESSION_FILE)
+  : new URL('../.local/flight-session.json', import.meta.url);
+const conclusionFile = new URL('./flight-conclusion.json', sessionFile);
 const appData = createAppDataStore();
 let lastConclusion = null, ops = null, conclusionSave = Promise.resolve();
+let retryConclusionAt = 0;
 try {
   const report = JSON.parse(await readFile(conclusionFile, 'utf8'));
   if (report?.version === 1 && typeof report.id === 'string') lastConclusion = report;
@@ -113,11 +117,16 @@ const opsState = () => {
   const report = visibleConclusion();
   return { phase: report ? 'complete' : activeFlight ? ops?.phase ?? 'recording' : 'idle', reportId: report?.id ?? null };
 };
-const sessionFile = process.env.AKIEFB_SESSION_FILE
-  ? pathToFileURL(process.env.AKIEFB_SESSION_FILE)
-  : new URL('../.local/flight-session.json', import.meta.url);
 const sessionStore = createFlightSessionStore({ file: sessionFile });
 let pendingRecovery = await sessionStore.loadRecoverable();
+// A restart may have interrupted cleanup immediately after a successful archive.
+if (pendingRecovery) {
+  const id = pendingRecovery.activeFlight.id;
+  if ((await appData.listOpsReports()).some(item => item.id === id) && await appData.getOpsReport(id)) {
+    pendingRecovery = null;
+    await sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+  }
+}
 let lastSessionSaveAt = 0;
 let lastSavedOooi = '';
 function currentRecoverySummary() {
@@ -142,10 +151,10 @@ function oooiSignature(live) {
 }
 function scheduleSessionSave(immediate = false) {
   if (pendingRecovery) return;
-  if (!activeFlight) return;
-  if (simulator.live?.events?.in || ops?.report) {
-    lastSavedOooi = oooiSignature(simulator.live);
-    void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+  // setPlan/restoreSession publish before the new recorder has been installed.
+  if (!activeFlight || ops?.id !== activeFlight.id) return;
+  if (ops?.deleted || ops?.report) {
+    if (ops.report && retryConclusionAt && Date.now() >= retryConclusionAt) saveConclusion(ops.report);
     return;
   }
   const now = Date.now();
@@ -232,17 +241,43 @@ function recordConclusion(report) {
     segments: downsampleTrackSegments(simulator.track?.segments ?? []),
     plannedRoute: plan ? compactPlannedRoute(plan) : [],
   };
-  lastConclusion = report;
-  void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
-  void appData.saveOpsReport(report).catch(error => console.warn('OPS history save failed:', error.message));
-  const json = JSON.stringify(report);
+  saveConclusion(report);
+}
+
+// Serialize the history and last-report copies with deletion, including OOOI edits.
+function saveConclusion(report) {
+  retryConclusionAt = 0;
+  const recorder = ops;
+  const saved = structuredClone(report);
   conclusionSave = conclusionSave.catch(() => {}).then(async () => {
-    await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
-    const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
-    await writeFile(temp, json);
+    if (recorder.deleted) return;
+    await appData.saveOpsReport(saved);
+    lastConclusion = saved;
+    const temp = new URL('./flight-conclusion.tmp', conclusionFile);
+    await mkdir(new URL('.', conclusionFile), { recursive: true });
+    await writeFile(temp, JSON.stringify(saved));
     await rename(temp, conclusionFile);
+    if (activeFlight?.id === saved.id) await sessionStore.clear();
+  }).catch(error => {
+    if (ops?.report === report) retryConclusionAt = Date.now() + 5000;
+    console.warn('Flight conclusion could not be saved:', error.message);
   });
-  conclusionSave.catch(error => console.warn('Flight conclusion could not be saved:', error.message));
+}
+
+function deleteConclusion(id) {
+  conclusionSave = conclusionSave.catch(() => {}).then(async () => {
+    if (lastConclusion?.id === id) {
+      await rm(conclusionFile, { force: true });
+      lastConclusion = null;
+    }
+    const recorder = ops?.report?.id === id ? ops : null;
+    if (recorder && activeFlight?.id === id) await sessionStore.clear();
+    const result = await appData.deleteOpsReport(id);
+    recorder?.deleteReport();
+    if (recorder === ops) retryConclusionAt = 0;
+    return result;
+  });
+  return conclusionSave;
 }
 
 for(const service of Object.values(simulators)) {
@@ -320,7 +355,7 @@ function selectSimulator(name) {
   simulator.disconnect();
   simulator.interrupt('The simulator changed. Start a new record.');
   simulator=next;
-  if (activeFlight && !ops?.report) ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
+  if (activeFlight && !ops?.report && !ops?.deleted) ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
   simulator.setTimeSource(timeSource);
   if(plan)simulator.setPlan(plan);
   simulator.connect(...xplaneTarget);
@@ -531,15 +566,7 @@ const server = createServer(async (req, res) => {
             simulator.editOooi(b);
             if (ops?.report && ops.id === activeFlight?.id) {
               syncReportOooi(ops.report, simulator.live);
-              lastConclusion = ops.report;
-              void appData.saveOpsReport(ops.report).catch(error => console.warn('OPS history update failed:', error.message));
-              const json = JSON.stringify(ops.report);
-              conclusionSave = conclusionSave.catch(() => {}).then(async () => {
-                await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
-                const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
-                await writeFile(temp, json);
-                await rename(temp, conclusionFile);
-              });
+              saveConclusion(ops.report);
             }
             scheduleSessionSave(true);
             break;
@@ -730,7 +757,7 @@ const server = createServer(async (req, res) => {
           };
           simulator.restoreSession({
             plan: restoredPlan,
-            timeSource: saved.timeSource,
+            timeSource: ['simulator', 'real'].includes(settings.timeSource) ? settings.timeSource : saved.timeSource,
             live: saved.live,
             tracker: saved.tracker,
             track: saved.track,
@@ -828,9 +855,7 @@ const server = createServer(async (req, res) => {
         return;
       }
       const reportId = decodeURIComponent(url.pathname.slice('/api/ops/history/'.length));
-      const outcome = await appData.deleteOpsReport(reportId);
-      if (lastConclusion?.id === reportId) lastConclusion = null;
-      if (ops?.report?.id === reportId) ops.report = null;
+      const outcome = await deleteConclusion(reportId);
       res.writeHead(200, accessHeaders).end(JSON.stringify(outcome));
       return;
     }

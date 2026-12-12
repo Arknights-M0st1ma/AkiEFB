@@ -260,7 +260,7 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
         const list = await readOpsIndex();
         const exists = list.some(item => item.id === id);
         const next = list.filter(item => item.id !== id);
-        await rm(reportFile(id), { force: true }).catch(() => {});
+        await rm(reportFile(id), { force: true });
         await writeJsonAtomic(opsIndexFile, next);
         return { deleted: exists, reports: next };
       });
