@@ -11,6 +11,7 @@ function pick(entered, planned) {
   const ofp = procedureName(planned) || null;
   const value = procedureName(entered);
   if (!value) return { value: ofp, source: 'ofp', planned: ofp };
+  if (value === 'NONE') return { value: null, source: 'clearance', planned: ofp };
   return { value, source: value === ofp ? 'ofp' : 'clearance', planned: ofp };
 }
 
@@ -36,10 +37,7 @@ function approachType(label, runway) {
 export function arrivalProcedures(flight, clearance) {
   const runway = pick(clearance?.rwy, flight?.arrivalRunway);
   const plannedApproach = procedureName(flight?.arrivalApproach) || null;
-  const entered = approachType(clearance?.app, runway.value);
-  const approach = entered
-    ? { value: entered, source: entered === plannedApproach && runway.source === 'ofp' ? 'ofp' : 'clearance', planned: plannedApproach }
-    : { value: runway.source === 'ofp' ? plannedApproach : null, source: runway.source, planned: plannedApproach };
+  const approach = pick(approachType(clearance?.app, runway.value), runway.source === 'ofp' ? plannedApproach : null);
   const label = value => [value.runway, value.approach].filter(Boolean).join(' ') || null;
   return {
     runway: {
@@ -49,4 +47,40 @@ export function arrivalProcedures(flight, clearance) {
     },
     star: pick(clearance?.star, flight?.star),
   };
+}
+
+/** MAP keeps explicit NONE distinct from a blank field, which inherits the OFP. */
+export function terminalSelection(side, clearance, flight) {
+  const departure = side === 'departure';
+  const icao = departure ? flight?.origin : flight?.destination;
+  if (!icao) return null;
+  const plannedRunway = procedureName(departure ? flight.departureRunway : flight.arrivalRunway);
+  const plannedProcedure = procedureName(departure ? flight.sid : flight.star);
+  const plannedTransition = procedureName(departure ? flight.sidTransition : flight.starTransition);
+  const plannedApproach = departure ? '' : procedureName(flight.arrivalApproach);
+  const runway = procedureName(clearance?.rwy) || plannedRunway;
+  const procedure = procedureName(departure ? clearance?.sid : clearance?.star) || plannedProcedure;
+  const transition = procedure && procedure !== 'RV' && procedure !== 'NONE'
+    ? procedureName(clearance?.trans) || (procedure === plannedProcedure ? plannedTransition : '') : '';
+  const approach = departure ? '' : procedureName(clearance?.app) || (runway === plannedRunway ? plannedApproach : '');
+  const via = approach && approach !== 'NONE' ? procedureName(clearance?.via) : '';
+  if (![runway, procedure, transition, approach].some(Boolean)) return null;
+  const query = new URLSearchParams({ icao, side, runway, procedure, transition, approach });
+  if (via) query.set('via', via);
+  return {
+    runway, query: query.toString(),
+    summary: [icao, runway && `RWY ${runway}`, procedure, transition, approach, via && via !== 'NONE' && `VIA ${via}`]
+      .filter(value => value && value !== 'NONE').join(' · '),
+    kind: departure ? 'SID' : 'STAR', plannedProcedure, plannedTransition, plannedApproach,
+    replace: procedure !== plannedProcedure || transition !== plannedTransition,
+    replaceApproach: approach !== plannedApproach || Boolean(via),
+  };
+}
+
+export function replacedProcedureNames(entry) {
+  const paths = entry.result?.paths ?? [];
+  const procedure = entry.replace || paths.some(path => path.kind === 'sid' || path.kind === 'star');
+  const approach = entry.replaceApproach || paths.some(path => path.kind === 'approach');
+  return [procedure && entry.kind, procedure && entry.plannedProcedure, procedure && entry.plannedTransition,
+    (procedure || approach) && entry.plannedApproach].filter(Boolean);
 }

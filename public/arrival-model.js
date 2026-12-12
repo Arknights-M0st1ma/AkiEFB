@@ -139,7 +139,7 @@ export function arrivalChecks(data, { rwy, star, app }) {
   const approachRow = (data?.approaches ?? []).find(row => row.label === approach);
   return {
     starOptions, transitions, approachOptions,
-    starMismatch: known && Boolean(procedure) && !starOptions.includes(procedure),
+    starMismatch: known && Boolean(procedure) && procedure !== 'NONE' && !starOptions.includes(procedure),
     approachMismatch: known && Boolean(approachRow?.runway) && approachRow.runway !== runway,
   };
 }

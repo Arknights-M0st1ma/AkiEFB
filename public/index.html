@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="/airline-theme.css">
   <link rel="stylesheet" href="/ops.css">
   <link rel="stylesheet" href="/cabin-pa.css">
+  <link rel="stylesheet" href="/flight-brief.css">
+  <link rel="stylesheet" href="/notam.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -32,7 +34,10 @@
     <img id="brand-logo" hidden alt="">
     <svg id="brand-fallback" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg>
   </button>
-  <span class="pill"><b>OFP</b><span id="callsign">—</span></span>
+  <button type="button" class="pill" id="ofp-open" title="View original OFP" aria-haspopup="dialog" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8zM14 3v6h5M9 12h6M9 16h6"/></svg>
+    <b>OFP</b><span id="callsign">—</span>
+  </button>
   <div class="date-cell"><b id="day">—</b><small id="month">—</small></div>
   <div class="flight-route"><div><b id="from">—</b><span id="offblock">—</span><small id="from-iata" class="airport-iata">—</small><small id="departure-local">—</small></div><span class="plane"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 12-8-4V3.5a1.5 1.5 0 0 0-3 0V8l-8 4v2l8-2v6l-3 2v1l4.5-1 4.5 1v-1l-3-2v-6l8 2z"/></svg></span><div><b id="to">—</b><span id="onblock">—</span><small id="to-iata" class="airport-iata">—</small><small id="arrival-local">—</small></div></div>
   <div class="header-times"><div><small>Flight time</small><b id="duration">—</b></div><div><small>Block time</small><b id="block-header">—</b></div></div>
@@ -41,7 +46,6 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6 4.9 18M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M4.5 9.5 7 12l-2.5 2.5M19.5 9.5 17 12l2.5 2.5"/></svg>
       <span id="icing-pill-text"></span>
     </button>
-    <button class="notepad-button" id="notepad-open">Notepad <span>⌁</span></button>
   </div>
   <div class="header-actions"><button id="refresh" class="icon-button" aria-label="SimBrief flight setup" title="Import a flight plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 12a7.5 7.5 0 1 1-2-6"/></svg></button>
   <span id="data-state" class="connection" role="status" title="SimBrief">○</span>
@@ -322,15 +326,16 @@
     <form class="panel dep-clearance arr-clearance" id="arr-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Arrival</h2><small id="arr-save-state" class="dep-source" role="status">Manual entry</small></div>
       <dl class="dep-clearance-grid arr-clearance-grid">
-        <div><dt><label for="arr-field-star">STAR</label></dt><dd><input maxlength="40" disabled id="arr-field-star" name="star" list="arr-star-options"></dd></div>
-        <div><dt><label for="arr-field-trans">TRANS</label></dt><dd><input maxlength="40" disabled id="arr-field-trans" name="trans" list="arr-trans-options"></dd></div>
         <div><dt><label for="arr-field-rwy">RWY</label></dt><dd><input maxlength="40" disabled id="arr-field-rwy" name="rwy" list="arr-rwy-options"></dd></div>
         <div><dt><label for="arr-field-app">APP</label></dt><dd><input maxlength="40" disabled id="arr-field-app" name="app" list="arr-app-options"></dd></div>
+        <div><dt><label for="arr-field-star">STAR</label></dt><dd><input maxlength="40" disabled id="arr-field-star" name="star" list="arr-star-options"></dd></div>
+        <div><dt><label for="arr-field-trans">STAR TRANS</label></dt><dd><input maxlength="40" disabled id="arr-field-trans" name="trans" list="arr-trans-options"></dd></div>
+        <div><dt><label for="arr-field-via">APP VIA</label></dt><dd><input maxlength="40" disabled id="arr-field-via" name="via" list="arr-via-options"></dd></div>
         <div><dt><label for="arr-field-level">LEVEL</label></dt><dd><input maxlength="40" disabled id="arr-field-level" name="level"></dd></div>
         <div><dt><label for="arr-field-qnh">QNH</label></dt><dd><input maxlength="40" disabled id="arr-field-qnh" name="qnh"></dd></div>
-        <div><dt><label for="arr-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="arr-field-coms" name="coms"></dd></div>
       </dl>
       <dl class="dep-clearance-grid arr-clearance-extra">
+        <div><dt><label for="arr-field-coms">COMS</label></dt><dd><input maxlength="40" disabled id="arr-field-coms" name="coms"></dd></div>
         <div><dt><label for="arr-field-bay">BAY</label></dt><dd><input maxlength="40" disabled id="arr-field-bay" name="bay"></dd></div>
         <div><dt><label for="arr-field-atis">ATIS</label></dt><dd><input maxlength="40" disabled id="arr-field-atis" name="atis"></dd></div>
         <div><dt><label for="arr-field-minima">MINIMA</label></dt><dd><input maxlength="40" disabled id="arr-field-minima" name="minima"></dd></div>
@@ -340,6 +345,7 @@
       <datalist id="arr-trans-options"></datalist>
       <datalist id="arr-rwy-options"></datalist>
       <datalist id="arr-app-options"></datalist>
+      <datalist id="arr-via-options"></datalist>
       <small id="arr-check-warning" class="arr-warning" role="status" hidden></small>
     </form>
   </div>
@@ -416,6 +422,13 @@
           <button type="button" data-preset="low" aria-pressed="false">Low Enroute</button>
           <button type="button" data-preset="terminal" aria-pressed="false">Terminal</button>
           <button type="button" data-preset="vfr" aria-pressed="false">VFR</button>
+        </div>
+        <div class="chart-layer-group chart-traffic-layer">
+          <span class="chart-layer-heading">VATSIM Traffic <span id="chart-traffic-count" hidden></span></span>
+          <div class="chart-traffic-modes" role="group" aria-label="VATSIM traffic">
+            <button type="button" data-traffic-mode="off" aria-pressed="false">Off</button>
+            <button type="button" data-traffic-mode="on" aria-pressed="true">On</button>
+          </div>
         </div>
         <div class="chart-layer-group">
           <span class="chart-layer-heading">Airways &amp; Nav</span>
@@ -515,14 +528,6 @@
     <dl id="chart-inspect-rows" class="chart-inspect-rows"></dl>
     <div id="chart-inspect-actions" class="chart-inspect-actions" hidden></div>
   </aside>
-  <div id="chart-traffic-widget" class="chart-traffic-widget" role="group" aria-label="VATSIM traffic controls">
-    <button id="chart-traffic-pill" class="chart-traffic-btn" type="button" aria-pressed="true" title="Toggle live VATSIM traffic">
-      <svg class="chart-traffic-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 13.8 8 10.6 2.5 13.8Z"/></svg>
-      <span>VATSIM</span>
-      <span id="chart-traffic-count" class="chart-traffic-count">0</span>
-    </button>
-    <button id="chart-traffic-detail-pill" class="chart-traffic-detail-btn" type="button" aria-pressed="false" title="Switch between compact and detailed traffic labels">Compact</button>
-  </div>
   <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span><span id="chart-radar-credit" class="chart-radar-credit" hidden></span></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
   <div class="map-mode-switch" role="group" aria-label="Map mode">
@@ -586,13 +591,28 @@
     </header>
     <dl id="gm-inspect-rows" class="gm-inspect-rows"></dl>
   </aside>
-  <footer class="gm-footer" id="gm-info" hidden>
-    <h1 id="gm-state"></h1>
-    <div class="gm-credits">
-      <small id="gm-source"></small>
-      <a id="gm-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
-    </div>
-  </footer>
+  <details class="gm-footer" id="gm-info" hidden>
+    <summary id="gm-info-toggle" title="Airport and map sources">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.3"/></svg>
+      <span id="gm-attribution"></span>
+      <span id="gm-detail-state" role="status" hidden>Loading airport detail…</span>
+    </summary>
+    <section class="gm-info-panel" aria-labelledby="gm-state">
+      <h1 id="gm-state"></h1>
+      <div id="gm-sources">
+        <dl>
+          <dt>Navdata</dt><dd id="gm-source"></dd>
+          <dt>Taxiway IDs</dt><dd id="gm-taxi-source"></dd>
+          <dt>Stand IDs</dt><dd id="gm-stand-source"></dd>
+        </dl>
+        <div class="gm-credits">
+          <a id="gm-tile-credit" href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer" hidden>OpenFreeMap</a>
+          <a id="gm-schema-credit" href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer" hidden>© OpenMapTiles</a>
+          <a id="gm-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+        </div>
+      </div>
+    </section>
+  </details>
   <div class="map-mode-switch" role="group" aria-label="Map mode">
     <button id="gm-chart" class="map-mode-btn" type="button" aria-pressed="false" aria-label="Switch to Enroute map">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>
@@ -996,7 +1016,7 @@
               <input id="settings-map-traffic" type="checkbox" checked>
             </label>
             <label class="settings-switch">
-              <span>Detailed traffic labels</span>
+              <span>Detailed traffic labels on Airport Map</span>
               <input id="settings-map-traffic-detail" type="checkbox">
             </label>
           </div>
@@ -1064,12 +1084,25 @@
     <button type="button" class="flight-cancel" id="flight-cancel">Cancel flight</button>
     <button type="button" id="flight-settings" hidden>Settings</button>
     <button type="button" class="primary" id="flight-fetch" hidden>Retry</button>
+    <button type="button" id="flight-ofp" aria-haspopup="dialog" hidden>View OFP</button>
     <button type="button" class="primary" id="flight-confirm" aria-describedby="flight-confirm-prompt" hidden>Confirm flight</button>
   </div>
   <section class="flight-recent" id="flight-recent" aria-label="Recent saved OFPs" hidden>
     <h3>Recent Saved OFPs</h3>
     <div class="flight-recent-list" id="flight-recent-list" role="list"></div>
   </section>
+</dialog>
+<dialog id="ofp-reader" aria-labelledby="ofp-title">
+  <div class="ofp-toolbar">
+    <button type="button" id="ofp-close" autofocus>‹ Back</button>
+    <h2 id="ofp-title">OFP</h2>
+    <span id="ofp-version"></span>
+  </div>
+  <div id="ofp-pages"></div>
+  <div id="ofp-feedback">
+    <p id="ofp-status" role="status"></p>
+    <button type="button" id="ofp-retry" hidden>Retry</button>
+  </div>
 </dialog>
 <dialog id="flight-recovery-dialog" aria-labelledby="flight-recovery-title">
   <div class="dialog-heading"><h2 id="flight-recovery-title">Resume flight</h2><span id="recovery-age" class="recovery-age"></span></div>

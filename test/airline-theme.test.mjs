@@ -36,6 +36,15 @@ test('OPS can draw in the stock palette used by Cathay Pacific and Original mode
   }
 });
 
+test('the flight header keeps the icing alert and leaves Notepad in the bottom navigation only', () => {
+  const topbar = markup.match(/<header class="topbar">([\s\S]*?)<\/header>/u)?.[1];
+  assert.match(topbar, /id="icing-pill"/u);
+  assert.doesNotMatch(topbar, /notepad/iu);
+  assert.match(markup, /<nav class="bottom-nav"[^>]*>[\s\S]*?id="notepad-nav"/u);
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /notepad-open/u);
+});
+
 test('the palette tokens sit on the root so every page inherits the theme', () => {
   const root = /\[data-airline-theme\]\s*\{[^}]*\}/u.exec(stylesheet);
   assert.ok(root, 'public/airline-theme.css must declare the palette tokens on [data-airline-theme]');

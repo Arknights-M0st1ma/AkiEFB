@@ -133,6 +133,7 @@ export function createWxData({ fetcher = weatherFetch, directory = fileURLToPath
         return value;
       } catch (error) {
         if (previous) return { ...previous, cached: true };
+        if (cache.get(key)?.promise === promise) cache.delete(key);
         throw error;
       }
     })();

@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
+import { hideRunwayAlertBanner, renderLive } from '../public/live-ui.js';
 import {
   RunwayIncursionTracker,
   buildAirportRunwayGeometry,
@@ -50,6 +51,63 @@ function buildSampleGroundData({ withHolding = true } = {}) {
       : null,
   };
 }
+
+test('taxi samples retry unavailable airport data without flooding requests, then show a runway alert', async t => {
+  const original = globalThis.document;
+  const elements = new Map();
+  const element = () => ({
+    dataset: {}, style: { removeProperty() {} }, addEventListener() {}, setAttribute() {},
+    removeAttribute() {}, replaceChildren() {}, append() {}, insertCell: () => ({}),
+  });
+  globalThis.document = {
+    createElement: element, querySelector: element,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, element());
+      return elements.get(id);
+    },
+  };
+  t.after(() => {
+    hideRunwayAlertBanner();
+    if (original) globalThis.document = original;
+    else delete globalThis.document;
+  });
+  let now = 100_000;
+  t.mock.method(Date, 'now', () => now);
+  const responses = [
+    { ok: false, status: 503 },
+    { ok: true, json: async () => ({ status: 'navdata-missing' }) },
+    new Error('Bridge unavailable'),
+    { ok: true, json: async () => buildSampleGroundData() },
+  ];
+  const attempts = responses.length;
+  const fetchGround = t.mock.method(globalThis, 'fetch', async () => {
+    const response = responses.shift();
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  const plan = {
+    flight: { airline: { callsign: 'TEST' }, origin: 'EGLL', originLatitude: REF_LAT, originLongitude: REF_LON },
+    planned: { times: { offBlockUnix: 0 }, fuel: {}, weights: {} },
+  };
+  const pos = metersToLatLon(1200, -105);
+  const latest = { onGround: true, latitude: pos.lat, longitude: pos.lon, groundSpeedMps: 14 * KT_TO_MPS, trueHeadingDeg: 0 };
+  const sample = async () => {
+    renderLive(plan, { latest }, true);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    await sample();
+    assert.equal(fetchGround.mock.callCount(), attempt);
+    now += 1000;
+    await sample();
+    assert.equal(fetchGround.mock.callCount(), attempt);
+    assert.equal(elements.get('runway-alert-banner').hidden, attempt !== attempts);
+    now += 4000;
+  }
+  assert.equal(elements.get('runway-alert-title').textContent, 'APPROACHING RWY 27R');
+  await sample();
+  assert.equal(fetchGround.mock.callCount(), attempts);
+});
 
 test('evaluateRunwayApproach enforces ground taxi speed bounds and airborne/paused exclusions', () => {
   const geom = buildAirportRunwayGeometry(buildSampleGroundData());

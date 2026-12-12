@@ -7,6 +7,7 @@ import test from 'node:test';
 import { readGroundNavdata } from '../src/navdata.mjs';
 import { createGroundMap, layoutStands, readProjectLayout, simplifyLayout } from '../src/ground-map.mjs';
 import { NavigraphError } from '../src/navigraph.mjs';
+import { buildAirportRunwayGeometry } from '../public/runway-alert.js';
 import {
   createFrame, findStand, fitView, metersPerPixel, placeLabels, runwayOutline, taxiwayName, alongLine,
 } from '../public/ground-model.js';
@@ -95,6 +96,47 @@ function base(icao) {
     stands: [{ name: 'LNM1', lat: 22.31, lon: 113.91 }],
   };
 }
+
+test('only an explicit detail request for a known airport without a bundled map fetches geometry', async () => {
+  let requests = 0, reads = 0;
+  const holding = [{ g: { type: 'LineString', coordinates: [[113.91, 22.30], [113.9102, 22.30]] } }];
+  const bundled = { taxiwayholdingposition: holding, apronelement: [{ g: polygon(113.91, 22.3) }] };
+  const detail = { taxiwayguidanceline: [{ g: { type: 'LineString', coordinates: [[113.91,22.3], [113.92,22.3]] } }] };
+  const map = createGroundMap({
+    readBase: base,
+    readLayout: async icao => { reads++; return icao === 'TEST' ? { layout: bundled, source: 'osm' } : null; },
+    readDetail: async info => { requests++; assert.equal(info.icao, 'EGAA'); return detail; },
+  });
+  const first = await map.get('TEST');
+  assert.equal(first.detailAvailable, false);
+  assert.equal((await map.get('TEST', { detail: true })).layout, null);
+  const alert = await map.get('TEST', { runwaysOnly: true });
+  assert.deepEqual(alert.layout, { taxiwayholdingposition: holding });
+  assert.equal(buildAirportRunwayGeometry(alert).runways.length, 1);
+  assert.equal(reads, 1);
+  assert.equal((await map.get('NONE', { detail: true })).layout, null);
+  const basic = await map.get('EGAA');
+  assert.equal(basic.detailAvailable, true);
+  assert.equal(basic.stands[0].name, 'LNM1');
+  await map.get('EGAA', { runwaysOnly: true });
+  assert.equal(requests, 0);
+  assert.deepEqual(await map.get('EGAA', { detail: true }), { icao: 'EGAA', airac: '2611', layout: detail });
+  assert.equal(requests, 1);
+});
+
+test('an OSM layout supplies stands only when Little Navmap has no named stand for that airport', async () => {
+  const bundled = { source: 'osm', layout: {
+    parkingstandlocation: [{ g: point(113.91, 22.3), p: { idstd: 'P22' } }],
+  } };
+  const ground = createGroundMap({ readLayout: async () => bundled,
+    readBase: icao => icao === 'FULL' ? base(icao) : { ...base(icao), stands: [] } });
+  const full = await ground.get('FULL');
+  assert.equal(full.standSource, 'littlenavmap');
+  assert.deepEqual(full.stands.map(s => s.name), ['LNM1']);
+  const empty = await ground.get('EMPT');
+  assert.equal(empty.standSource, 'osm');
+  assert.deepEqual(empty.stands.map(s => s.name), ['P22']);
+});
 
 test('the map falls back to Little Navmap until Navigraph is signed in, then caches the layout', async () => {
   let signedIn = false, calls = 0;

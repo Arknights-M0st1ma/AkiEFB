@@ -1,6 +1,7 @@
 import { zoneOffset } from '/local-time.js';
 import { setupDepartureOptions } from '/departure-options.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
+import { setupProcedurePicker } from '/procedure-picker.js';
 
 const $ = id => document.getElementById(id);
 const form = $('dep-clearance-form');
@@ -11,7 +12,11 @@ const sidField = form.elements.sid;
 const atisStatus = $('dep-atis-status');
 const atisReports = $('dep-atis-reports');
 const refreshButton = $('dep-atis-refresh');
-let key = null, airport = '', flight = null, saved = {}, airportData = null;
+let key = null, airport = '', flight = null, saved = {}, airportData = null, departurePlan;
+const picker = setupProcedurePicker({
+  side: 'departure', form, getPlan: () => departurePlan, getAirport: () => airportData,
+  save: persist, refresh: updateRunwaySelection,
+});
 let runwayRequest, atisRequest, weatherRequest, ofpWeather, liveWeather;
 const feet = value => value == null ? '—' : `${Math.round(value).toLocaleString('en-US')} ft`;
 
@@ -31,15 +36,23 @@ function announceClearance() {
 
 function save(control) {
   if (!key || !controls.includes(control) || control.value === (saved[control.name] ?? '')) return;
-  const next = { ...readClearance(), [control.name]: control.value };
+  persist({ [control.name]: control.value });
+}
+
+function persist(patch) {
+  if (!key) return false;
+  const next = { ...readClearance(), ...patch };
   try {
     localStorage.setItem(key, JSON.stringify(next));
     saved = next;
     $('dep-save-state').textContent = 'Saved on this device';
   } catch {
     $('dep-save-state').textContent = 'Save failed';
+    return false;
   }
-  if (['rwy', 'sid', 'trans'].includes(control.name)) announceClearance();
+  for (const [name, value] of Object.entries(patch)) form.elements[name].value = value;
+  if (['rwy', 'sid', 'trans'].some(name => Object.hasOwn(patch, name))) announceClearance();
+  return true;
 }
 
 function options(id, values) {
@@ -54,7 +67,7 @@ function sidOptions(values) {
 }
 
 function updateRunwaySelection() {
-  const selected = runwayField.value.trim().toUpperCase();
+  const selected = picker.runway ?? runwayField.value.trim().toUpperCase();
   for (const button of $('dep-runway-list').querySelectorAll('button')) {
     const active = button.value === selected;
     button.setAttribute('aria-pressed', String(active));
@@ -77,7 +90,7 @@ function updateRunwaySelection() {
   const transitions = procedures.filter(row => row.sid === sid && (!selected || row.runways.includes(selected)))
     .flatMap(row => row.transitions);
   options('dep-trans-options', [...new Set(transitions)].sort());
-  $('dep-sid-warning').hidden = !(Object.hasOwn(sids, selected) && sid && sid !== 'RV' && !candidates.includes(sid));
+  $('dep-sid-warning').hidden = Boolean(picker.runway) || !(Object.hasOwn(sids, selected) && sid && !['RV', 'NONE'].includes(sid) && !candidates.includes(sid));
 
 }
 
@@ -134,10 +147,12 @@ async function loadRunways() {
     const data = await fetchAirportData('runways', request.signal);
     if (runwayRequest !== request) return;
     if (JSON.stringify(data) === JSON.stringify(airportData)) return;
+    picker.reset();
     airportData = data;
     renderRunways();
   } catch {
     if (runwayRequest === request) {
+      picker.reset();
       airportData = null;
       renderRunways();
       $('dep-runway-source').textContent = 'Little Navmap navdata could not be read';
@@ -213,6 +228,7 @@ export function refreshDeparture() {
 }
 
 export function setDeparturePlan(plan, pilotId) {
+  departurePlan = plan;
   flight = plan?.flight;
   const times = plan?.planned.times;
   const nextKey = plan ? 'akiefb-clearance-v1:' + JSON.stringify([
@@ -221,6 +237,7 @@ export function setDeparturePlan(plan, pilotId) {
   ]) : null;
   if (key !== nextKey) {
     save(document.activeElement);
+    picker.reset();
     key = nextKey;
     saved = key ? readClearance() : {};
     for (const control of controls) {
@@ -265,12 +282,5 @@ document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target) save(active);
 }, true);
-$('dep-runway-list').addEventListener('click', event => {
-  const button = event.target.closest('button');
-  if (!button || !key) return;
-  runwayField.value = button.value;
-  save(runwayField);
-  updateRunwaySelection();
-});
 refreshButton.addEventListener('click', refreshDeparture);
 setInterval(refreshDeparture, 60_000);

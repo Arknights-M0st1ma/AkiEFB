@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aircraftZoom, createTakeoffDetector, easeAircraftZoom } from '../public/chart-flight.js';
+import { aircraftZoom, appendTrackDelta, createTakeoffDetector, easeAircraftZoom } from '../public/chart-flight.js';
+import { FlightTrack, MAX_TRACK_POINTS } from '../src/flight-track.mjs';
 
 const telemetry = (onGround, receivedAtMs, fields = {}, fresh = true) => ({
   fresh, snapshot: { simulator: 'xplane', latest: { onGround, receivedAtMs, ...fields } },
@@ -34,6 +35,11 @@ test('stale, paused and replay samples cannot manufacture a liftoff', () => {
 
 test('aircraft zoom responds independently to altitude and speed, and eases both ways', () => {
   const zoom = (altitudeFt, speedKt) => aircraftZoom({ altitudeFt, speedKt });
+  assert.equal(zoom(0, 100), 10.5);
+  assert.equal(zoom(-50, 0), 10.5);
+  assert.equal(zoom(17500, 275), 8.25);
+  assert.equal(zoom(35000, 450), 6);
+  assert.equal(zoom(41000, 500), 6);
   assert.equal(zoom(1000, 130) > zoom(10000, 130), true);
   assert.equal(zoom(10000, 130) > zoom(10000, 300), true);
   const close = zoom(2500, 145), cruise = zoom(40000, 480);
@@ -47,4 +53,31 @@ test('aircraft zoom responds independently to altitude and speed, and eases both
     for (let i = 0; i < 100; i++) current = easeAircraftZoom(current, target, 40);
     assert.equal(current, target);
   }
+});
+
+test('browser track follows server eviction through the cap and across segment breaks', () => {
+  const server = new FlightTrack();
+  const segments = [];
+  let count = 0;
+  for (let i = 0; i < MAX_TRACK_POINTS + 60; i++) {
+    // Evict a one-point segment first, then reduce and remove a longer one.
+    if (i === 1 || i === 4 || i === MAX_TRACK_POINTS) server.breakSegment();
+    assert.ok(server.record({ latitude: 0, longitude: i * .02 }));
+    const summary = server.summary();
+    assert.ok(appendTrackDelta(segments, summary, count));
+    count = summary.count;
+    if (i >= MAX_TRACK_POINTS - 1 && i <= MAX_TRACK_POINTS + 3) assert.deepEqual(segments, server.segments);
+  }
+  assert.equal(count, MAX_TRACK_POINTS);
+  assert.deepEqual(segments, server.segments);
+});
+
+test('restored flight track respects the reported count without a hard-coded client cap', () => {
+  const segments = [[[1, 2], [3, 4]]];
+  assert.ok(appendTrackDelta(segments, { count: 2, last: [5, 6], break: true }, 2));
+  assert.deepEqual(segments, [[[3, 4]], [[5, 6]]]);
+  assert.ok(appendTrackDelta(segments, { count: 2, last: [7, 8], break: false }, 2));
+  assert.deepEqual(segments, [[[5, 6], [7, 8]]]);
+  assert.equal(appendTrackDelta(segments, { count: 2, last: null }, 2), false);
+  assert.deepEqual(segments, [[[5, 6], [7, 8]]]);
 });

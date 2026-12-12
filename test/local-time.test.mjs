@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { airportTimeZone } from '../src/airport-timezones.mjs';
-import { formatLocalTime } from '../public/local-time.js';
+import { formatLocalTime, zoneOffset } from '../public/local-time.js';
 
 const unix = iso => Date.parse(iso) / 1000;
 
@@ -16,6 +16,19 @@ test('applies summer and winter DST rules for the event date', () => {
   assert.equal(formatLocalTime(unix('2026-01-03T14:25:00Z'), 'America/Los_Angeles'), '0625L');
   assert.equal(formatLocalTime(unix('2026-07-03T14:25:00Z'), 'America/Los_Angeles'), '0725L');
   assert.equal(formatLocalTime(unix('2026-07-03T14:25:00Z'), 'Europe/London'), '1525L');
+});
+test('LOG reuses formatters while each event keeps its own time and UTC offset across DST', t => {
+  const formatter = t.mock.method(Intl, 'DateTimeFormat');
+  const zone = 'America/New_York';
+  const before = unix('2026-03-08T06:59:00Z');
+  const after = unix('2026-03-08T07:00:00Z');
+  for (let refresh = 0; refresh < 3; refresh++) {
+    assert.equal(formatLocalTime(before, zone), '0159L');
+    assert.equal(formatLocalTime(after, zone), '0300L');
+    assert.deepEqual(zoneOffset(before, zone), { minutes: -300, label: '-0500' });
+    assert.deepEqual(zoneOffset(after, zone), { minutes: -240, label: '-0400' });
+  }
+  assert.equal(formatter.mock.callCount(), 2);
 });
 test('handles fractional-hour offsets, midnight and a UTC date crossing', () => {
   assert.equal(formatLocalTime(unix('2026-01-01T23:00:00Z'), 'Asia/Kathmandu'), '0445L');

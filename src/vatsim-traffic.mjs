@@ -5,11 +5,12 @@ const finite = Number.isFinite;
 
 function normalizeAircraftType(plan) {
   if (!plan || typeof plan !== 'object') return '';
-  const short = typeof plan.aircraft_short === 'string' ? plan.aircraft_short.trim().toUpperCase() : '';
-  if (short && /^[A-Z0-9]{2,6}$/u.test(short)) return short;
-  const raw = typeof plan.aircraft_faa === 'string' ? plan.aircraft_faa : typeof plan.aircraft === 'string' ? plan.aircraft : '';
-  const cleaned = raw.trim().toUpperCase().replace(/^[HJLMS]\//u, '').split('/')[0].split('-')[0].trim();
-  return /^[A-Z0-9]{2,6}$/u.test(cleaned) ? cleaned : '';
+  for (const raw of [plan.aircraft_short, plan.aircraft_faa, plan.aircraft]) {
+    if (typeof raw !== 'string') continue;
+    const code = raw.trim().toUpperCase().replace(/^[HJLMS]\//u, '').split(/[/-]/u)[0].trim();
+    if (/^[A-Z0-9]{2,4}$/u.test(code)) return code;
+  }
+  return '';
 }
 
 function normalizeCallsign(value) {
@@ -74,6 +75,7 @@ export function parseVatsimPilots(data, fallbackTimestamp = Date.now()) {
     const filedAltitude = typeof fp?.altitude === 'string' ? fp.altitude.trim().toUpperCase() : '';
     const route = typeof fp?.route === 'string' ? fp.route.trim().slice(0, 240) : '';
     const aircraft = normalizeAircraftType(fp);
+    const onGround = p.on_ground ?? p.onGround;
     const pilotUpdated = Date.parse(p.last_updated);
     pilots.push({
       cid,
@@ -83,6 +85,7 @@ export function parseVatsimPilots(data, fallbackTimestamp = Date.now()) {
       lon,
       altitude,
       groundspeed,
+      ...(typeof onGround === 'boolean' ? { onGround } : {}),
       heading,
       transponder,
       aircraft,

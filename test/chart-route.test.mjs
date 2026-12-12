@@ -45,6 +45,39 @@ const destination = fix('DEST', 120, { airport: true });
 const dep = [fix('RW01', 110), fix('EXIT', 112)];
 const arr = [fix('ENTRY', 118), fix('RW02', 120)];
 
+test('a SID alone connects the departure exit directly to the destination on DCT routes', () => {
+  const linked = joinMapRoute([origin, destination], dep);
+  assert.deepEqual(linked.located.map(p => [p.ident, p.index, p.viaAirway]),
+    [['EXIT', -1, null], ['DEST', 2, 'DCT']]);
+  assert.deepEqual(linked.route.map(p => p.ident), ['RW01', 'EXIT', 'DEST']);
+});
+
+test('a STAR alone connects the origin directly to the arrival entry on DCT routes', () => {
+  const linked = joinMapRoute([origin, destination], [], arr);
+  assert.deepEqual(linked.located.map(p => [p.ident, p.index, p.viaAirway]),
+    [['ORIG', 0, undefined], ['ENTRY', -1, 'DCT']]);
+  assert.deepEqual(linked.route.map(p => p.ident), ['ORIG', 'ENTRY', 'RW02']);
+});
+
+test('DCT routes retain the opposite airport when replacing all planned legs on one side', () => {
+  const base = [origin, fix('OLD', 115, { viaAirway: 'PROC1' }), destination];
+  const planned = { departure: ['PROC1'], arrival: ['PROC1'] };
+  assert.deepEqual(joinMapRoute(base, dep, [], planned).located.map(p => p.ident), ['EXIT', 'DEST']);
+  assert.deepEqual(joinMapRoute(base, [], arr, planned).located.map(p => p.ident), ['ORIG', 'ENTRY']);
+  assert.deepEqual(joinMapRoute([origin, destination], dep, arr).located.map(p => p.ident), ['EXIT', 'ENTRY']);
+});
+
+test('clearing a procedure with no replacement geometry retains both airports and the unmodified OFP', () => {
+  const base = [origin, fix('OLDDEP', 111, { viaAirway: 'DEP1' }), fix('OLDTRANS', 112, { viaAirway: 'WEST' }),
+    fix('KEEP', 114, { viaAirway: 'Y1' }), fix('OLDARR', 118, { viaAirway: 'ARR1' }),
+    fix('OLDAPP', 119, { viaAirway: 'ILS Y' }), destination];
+  const linked = joinMapRoute(base, [], [], { departure: ['DEP1', 'WEST'], arrival: ['ARR1', 'ILS Y'] });
+  assert.deepEqual(linked.located.map(p => p.ident), ['ORIG', 'KEEP', 'DEST']);
+  assert.deepEqual(linked.route.map(p => p.ident), ['ORIG', 'KEEP', 'DEST']);
+  assert.equal(base.length, 7);
+  assert.deepEqual(joinMapRoute(base).route.map(p => p.ident), base.map(p => p.ident));
+});
+
 test('DEP and ARR join the edited route, including airborne fixes without shared junctions', () => {
   const base = [origin, fix('MANUAL', 114), destination];
   const linked = joinMapRoute(base, dep, arr);

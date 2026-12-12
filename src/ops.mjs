@@ -161,6 +161,7 @@ export class OpsRecorder {
   }
 
   get phase() {
+    if (this.deleted) return 'idle';
     if (this.report) return 'complete';
     if (this.stopSince != null) return this.enginesOff == null ? 'engine-data' : 'shutdown';
     return this.landing ? 'landed' : 'recording';
@@ -210,8 +211,13 @@ export class OpsRecorder {
     }
   }
 
+  deleteReport() {
+    this.report = null;
+    this.deleted = true;
+  }
+
   update(sample, live) {
-    if (this.report) return null;
+    if (this.report || this.deleted) return null;
     if (sample.paused || sample.replay) { this.resetSamples(); return null; }
     this.sawTurbineSpeed ||= Boolean(sample.engineN1?.some(value => value >= 3));
     const time = sample.simTimeSec;

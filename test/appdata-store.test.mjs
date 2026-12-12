@@ -15,6 +15,7 @@ import {
   createAppDataStore,
 } from '../src/appdata-store.mjs';
 import { buildOpsTrackGeometry } from '../public/ops-track.js';
+import { createOfpOriginals } from '../src/ofp-original.mjs';
 
 function makePlan({ callsign = 'JAL26', airline = 'JAL', origin = 'VHHH', destination = 'RJTT', generatedUnix = 1765100000, aircraft = 'B789' } = {}) {
   return {
@@ -274,7 +275,17 @@ describe('AppData REST API endpoints (server integration)', () => {
     // Seed AppData before starting the server.
     const seedStore = createAppDataStore({ dir: appDataDir });
     await seedStore.saveOpsReport(makeOpsReport({ id: 'hist-1', callsign: 'BAW6', origin: 'RJTT', destination: 'EGLL', completedUnix: 1765160000, rateFpm: -118 }));
-    const savedOfp = await seedStore.saveOfp({ pilotId: '999999', plan: makePlan({ callsign: 'DKH1123', airline: 'DKH', origin: 'ZSPD', destination: 'RJTT', aircraft: 'B789' }) });
+    const html = ' <pre> TEST   FLIGHT\r\n</pre>\n';
+    const pdf = '%PDF-1.7\nTEST\n%%EOF';
+    const docs = createOfpOriginals({ dir: appDataDir, fetcher: async () => new Response(pdf) });
+    const plan = makePlan({ callsign: 'DKH1123', airline: 'DKH', origin: 'ZSPD', destination: 'RJTT', aircraft: 'B789' });
+    plan.release = '2';
+    plan.originalOfp = await docs.capture({
+      text: { plan_html: html },
+      files: { directory: 'https://www.simbrief.com/ofp/flightplans/', pdf: { link: 'ZSPDRJTT_PDF_1765100000.pdf' } },
+    }, '999999');
+    assert.equal((await docs.read(plan.originalOfp)).format, 'pdf');
+    const savedOfp = await seedStore.saveOfp({ pilotId: '999999', plan });
 
     port = 4300 + Math.floor(Math.random() * 500);
     child = spawn(process.execPath, ['scripts/server.mjs'], {
@@ -340,6 +351,17 @@ describe('AppData REST API endpoints (server integration)', () => {
     const preview = await loadRes.json();
     assert.ok(preview.id);
     assert.equal(preview.flight.airline.callsign, 'DKH1123');
+    const original = `${base}/api/ofp/original?id=${preview.id}`;
+    // The history key alone cannot authorize reading a document.
+    assert.equal((await fetch(`${base}/api/ofp/original?id=${savedOfp.summary.key}`)).status, 404);
+    assert.deepEqual(await (await fetch(original + '&info=1')).json(), {
+      format: 'pdf', key: plan.originalOfp.key, hasHtml: true, release: '2', generatedUnix: plan.generatedUnix,
+    });
+    const range = await fetch(original, { headers: { Range: 'bytes=0-4' } });
+    assert.equal(range.status, 206);
+    assert.equal(range.headers.get('content-type'), 'application/pdf');
+    assert.equal(range.headers.get('cache-control'), 'no-store');
+    assert.equal(await range.text(), '%PDF-');
 
     const confirmRes = await fetch(`${base}/api/simbrief`, {
       method: 'POST',
@@ -349,6 +371,11 @@ describe('AppData REST API endpoints (server integration)', () => {
     assert.equal(confirmRes.status, 200);
     const session = await confirmRes.json();
     assert.equal(session.flight.plan.flight.airline.callsign, 'DKH1123');
+    assert.equal((await fetch(original, { method: 'HEAD' })).headers.get('content-length'), String(pdf.length));
+    assert.equal(await (await fetch(original)).text(), pdf);
+    const fallback = await fetch(original + '&format=html');
+    assert.match(fallback.headers.get('content-type'), /^application\/json/u);
+    assert.deepEqual(await fallback.json(), { html });
 
     // 5. DELETE /api/ops/history/:id
     const delRes = await fetch(`${base}/api/ops/history/hist-1`, { method: 'DELETE' });

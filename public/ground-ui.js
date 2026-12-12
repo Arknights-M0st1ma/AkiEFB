@@ -2,11 +2,13 @@ import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { departureClearance } from '/departure-ui.js';
 import { arrivalClearance } from '/arrival-ui.js';
 import { createGroundMap } from '/ground-map.js';
-import { standIdent } from '/ground-model.js';
+import { standIdent, taxiwayName } from '/ground-model.js';
 import {
   VATSIM_PREFS_EVENT,
   createTrafficPoller,
   formatTrafficAltitude,
+  isTrafficOnGround,
+  trafficHeading,
   getTrafficPrefs,
   setTrafficPrefs,
 } from '/vatsim-client.js';
@@ -18,6 +20,7 @@ const visible = () => !$('ground-view').hidden;
 
 let plan = null, airport = '', role = '', customAirport = '', data = null, loading = false, request = 0, loadError = '';
 let autoPicked = false, autoFollowed = false, linkedBay = '', manualStand = '', touchdown = null;
+let detailRequest = null;
 
 const map = createGroundMap({
   box: $('gm-map'), canvas: $('gm-canvas'),
@@ -36,6 +39,23 @@ const gmInspectTitle = $('gm-inspect-title');
 const gmInspectSub = $('gm-inspect-sub');
 const gmInspectRows = $('gm-inspect-rows');
 const gmInspectClose = $('gm-inspect-close');
+const gmInfo = $('gm-info');
+
+function dismissMapInfo(event) {
+  if (gmInfo.open && !gmInfo.contains(event.target)) gmInfo.open = false;
+}
+document.addEventListener('pointerdown', dismissMapInfo, true);
+document.addEventListener('focusin', dismissMapInfo);
+document.addEventListener('wheel', dismissMapInfo, { passive: true });
+document.addEventListener('keydown', event => {
+  if (!gmInfo.open || event.key !== 'Escape') return;
+  gmInfo.open = false;
+  $('gm-info-toggle').focus();
+  event.preventDefault();
+});
+gmInfo.ontoggle = () => {
+  if (gmInfo.open && !gmInspect.hidden) gmInspectClose.click();
+};
 
 function showTrafficInspect(pilot) {
   if (!gmInspect) return;
@@ -43,10 +63,11 @@ function showTrafficInspect(pilot) {
   gmInspectTitle.textContent = pilot.callsign;
   const depArr = pilot.departure || pilot.arrival ? `${pilot.departure || '—'} → ${pilot.arrival || '—'}` : '';
   gmInspectSub.textContent = [pilot.aircraft, depArr].filter(Boolean).join(' · ') || 'VATSIM Pilot';
-  const rows = [
-    ['Altitude', formatTrafficAltitude(pilot.altitude)],
-    ['Speed / Hdg', `${pilot.groundspeed ?? 0} kt · ${String(pilot.heading ?? 0).padStart(3, '0')}°`],
-  ];
+  const rows = [];
+  if (!isTrafficOnGround(pilot, { groundElevationFt: data?.airport?.elevationFt })) {
+    rows.push(['Altitude', formatTrafficAltitude(pilot.altitude)]);
+  }
+  rows.push(['Speed / Hdg', `${pilot.groundspeed ?? 0} kt · ${trafficHeading(pilot.heading) || '—'}`]);
   if (pilot.transponder) rows.push(['Squawk', pilot.transponder]);
   if (pilot.cid) rows.push(['Pilot', pilot.name ? `${pilot.name} (${pilot.cid})` : `CID ${pilot.cid}`]);
   gmInspectRows.replaceChildren(...rows.flatMap(([k, v]) => {
@@ -68,6 +89,7 @@ if (gmInspectClose) {
 let gmTrafficAnimTimer = null;
 const gmTrafficPoller = createTrafficPoller({
   getBounds() {
+    if (!visible()) return null;
     const apt = data?.airport;
     if (!apt || !finite(apt.lat) || !finite(apt.lon)) return null;
     const dLat = 0.14;
@@ -174,9 +196,9 @@ function syncGroundTrack(summary) {
     return;
   }
   if (summary.seq === gmTrackSeq + 1 && summary.last) {
+    map.appendTrackPoint(summary, gmTrackCount);
     gmTrackSeq = summary.seq;
     gmTrackCount = summary.count;
-    map.appendTrackPoint(summary.last, Boolean(summary.break));
   }
 }
 
@@ -246,21 +268,64 @@ function renderState() {
   const empty = $('gm-empty');
   const ready = data?.status === 'ready';
   empty.hidden = ready;
-  $('gm-info').hidden = !ready;
+  gmInfo.hidden = !ready && !loading;
+  $('gm-sources').hidden = !ready;
+  if (loading) {
+    $('gm-attribution').textContent = `Loading ${airport}…`;
+    $('gm-state').textContent = `Loading ${airport}…`;
+  }
   if (ready) {
     $('gm-state').textContent = [airport, data.airport.name].filter(Boolean).join(' · ');
-    $('gm-source').textContent = data.airac ? `Little Navmap AIRAC ${data.airac}` : 'Little Navmap';
-    $('gm-source').hidden = Boolean(data.layout) && !data.airac;
-    $('gm-osm-credit').hidden = data.layoutSource !== 'osm';
+    const osm = data.layoutSource === 'osm';
+    const hasNavdata = data.runways?.length || (data.stands?.length && data.standSource === 'littlenavmap');
+    const nav = data.airac ? `Little Navmap AIRAC ${data.airac}` : hasNavdata ? 'Little Navmap' : '—';
+    const sources = { osm: 'OpenStreetMap', littlenavmap: 'Little Navmap', navigraph: 'Navigraph' };
+    const hasTaxiIds = data.layout?.taxiwayguidanceline?.some(item => taxiwayName(item.p?.idlin));
+    $('gm-source').textContent = nav;
+    $('gm-taxi-source').textContent = hasTaxiIds ? sources[data.layoutSource] ?? '—' : '—';
+    $('gm-stand-source').textContent = data.stands?.length ? sources[data.standSource] ?? '—' : '—';
+    $('gm-attribution').textContent = data.tileDetail ? '© OpenStreetMap · © OpenMapTiles'
+      : osm ? ['© OpenStreetMap', data.airac && `AIRAC ${data.airac}`].filter(Boolean).join(' · ') : nav;
+    $('gm-osm-credit').hidden = !osm;
+    $('gm-tile-credit').hidden = $('gm-schema-credit').hidden = !data.tileDetail;
     return;
   }
+  if (!loading) gmInfo.open = false;
   empty.textContent = !airport ? 'Select a flight airport or enter an ICAO code.' : loading ? `Loading ${airport}…`
     : data?.status === 'navdata-missing' ? `No local airport data for ${airport}. Load navdata on this PC.`
       : loadError ? `Unable to load ${airport} · ${loadError}` : `No map data for ${airport}.`;
 }
 
+// A slow or unavailable tile service must never hold up the local runway map.
+async function addDetail() {
+  if (!visible() || !data?.detailAvailable || data.layout || detailRequest) return;
+  const controller = detailRequest = new AbortController();
+  const base = data;
+  const hint = setTimeout(() => { if (!controller.signal.aborted) $('gm-detail-state').hidden = false; }, 500);
+  try {
+    const response = await fetch(`/api/ground-map?icao=${encodeURIComponent(airport)}&detail=1`, {
+      cache: 'no-store', signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const detail = await response.json();
+    if (controller.signal.aborted || base !== data || !visible() || !detail.layout ||
+        detail.icao !== airport || detail.airac !== base.airac) return;
+    data = { ...base, layout: detail.layout, layoutSource: 'osm', tileDetail: true };
+    map.setData(data, { preserveView: true });
+    renderState();
+  } catch { /* The basic map is already usable offline. */ }
+  finally {
+    clearTimeout(hint);
+    if (detailRequest === controller) {
+      detailRequest = null;
+      $('gm-detail-state').hidden = true;
+    }
+  }
+}
+
 async function load(icao) {
   const id = ++request;
+  suspendGround();
   airport = icao;
   data = null;
   loadError = '';
@@ -293,8 +358,8 @@ async function load(icao) {
   renderState();
   if (visible() && data?.airport && getTrafficPrefs().enabled) {
     gmTrafficPoller.setActive(true);
-    void gmTrafficPoller.refreshNow();
   }
+  void addDetail();
 }
 
 function savedBay() {
@@ -341,6 +406,7 @@ function selectStation(station, marker = null) {
   }
   renderStations();
   map.fit();
+  void addDetail();
   applyFocus();
   updateAircraft();
 }
@@ -383,15 +449,17 @@ $('gm-follow').onclick = () => $('gm-follow').setAttribute('aria-pressed', Strin
 $('gm-fit').onclick = () => { map.fit(); $('gm-follow').setAttribute('aria-pressed', 'false'); };
 $('gm-zoom-in').onclick = () => map.zoomBy(1);
 $('gm-zoom-out').onclick = () => map.zoomBy(-1);
-setInterval(() => {
-  if (visible()) {
-    updateAircraft();
-  } else if (gmTrafficAnimTimer) {
-    gmTrafficPoller.setActive(false);
-    clearInterval(gmTrafficAnimTimer);
-    gmTrafficAnimTimer = null;
-  }
-}, 1000);
+setInterval(() => { if (visible()) updateAircraft(); }, 1000);
+
+export function suspendGround() {
+  gmInfo.open = false;
+  detailRequest?.abort();
+  detailRequest = null;
+  $('gm-detail-state').hidden = true;
+  gmTrafficPoller.stop();
+  clearInterval(gmTrafficAnimTimer);
+  gmTrafficAnimTimer = null;
+}
 
 export function refreshGround(airportRole) {
   syncGroundTrafficControls();
@@ -407,6 +475,7 @@ export function refreshGround(airportRole) {
     renderStations();
     renderState();
     map.redraw();
+    void addDetail();
     return;
   }
   if (airportRole?.icao) {
@@ -422,6 +491,7 @@ export function refreshGround(airportRole) {
   renderStations();
   renderState();
   map.redraw();
+  void addDetail();
 }
 
 export function setGroundPlan(next) {

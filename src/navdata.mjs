@@ -51,6 +51,62 @@ const airportBrief = airport => ({
   transitionLevelFt: airport.transition_level, magneticVariation: airport.mag_var,
 });
 
+// A vector or an unlocated leg at the boundary is not a published connection.
+// Never search inward for a more convenient fix.
+function boundaryFix(leg) {
+  const ident = leg.fix_ident?.trim().toUpperCase();
+  if (!ident || !fixedTerminator(leg.type) || !chartPoint(leg.fix_lonx, leg.fix_laty)) return null;
+  return { ident, lat: leg.fix_laty, lon: leg.fix_lonx };
+}
+
+// Read each airport's legs in bulk. Older databases may only provide the names.
+function procedureEndpoints(db, airportId, suffix) {
+  const main = new Map(), branches = new Map();
+  const columns = tableColumns(db, 'approach_leg');
+  const hasGeometry = (cols, key) => [key + '_id', key + '_leg_id', 'type', 'fix_ident', 'fix_lonx', 'fix_laty']
+    .every(field => cols.has(field));
+  if (hasGeometry(columns, 'approach')) {
+    for (const leg of db.prepare(`
+      SELECT a.approach_id, l.type, l.fix_ident, l.fix_lonx, l.fix_laty
+      FROM approach a JOIN approach_leg l USING (approach_id)
+      WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = ?
+        ${columns.has('is_missed') ? 'AND COALESCE(l.is_missed, 0) = 0' : ''}
+      ORDER BY a.approach_id, l.approach_leg_id
+    `).iterate(airportId, suffix)) {
+      const fix = boundaryFix(leg);
+      const ends = main.get(leg.approach_id);
+      if (ends) ends.exit = fix;
+      else main.set(leg.approach_id, { entry: fix, exit: fix });
+    }
+  }
+  if (hasGeometry(tableColumns(db, 'transition_leg'), 'transition') && tableColumns(db, 'transition').has('transition_id')) {
+    // The outer end is last on a SID and first on a STAR.
+    for (const leg of db.prepare(`
+      SELECT t.approach_id, t.transition_id, t.fix_ident AS name, l.type, l.fix_ident, l.fix_lonx, l.fix_laty
+      FROM approach a JOIN transition t USING (approach_id) LEFT JOIN transition_leg l USING (transition_id)
+      WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = ? AND t.fix_ident <> ''
+      ORDER BY t.transition_id, l.transition_leg_id ${suffix === 'D' ? 'DESC' : 'ASC'}
+    `).iterate(airportId, suffix)) {
+      if (!branches.has(leg.approach_id)) branches.set(leg.approach_id, new Map());
+      const fixes = branches.get(leg.approach_id);
+      const previous = fixes.get(leg.name);
+      if (previous?.id === leg.transition_id) continue;
+      const fix = boundaryFix(leg);
+      // A single name with conflicting published endpoints cannot be recommended.
+      const conflict = previous && (previous.fix?.ident !== fix?.ident ||
+        previous.fix?.lat !== fix?.lat || previous.fix?.lon !== fix?.lon);
+      fixes.set(leg.name, { id: leg.transition_id, fix: conflict ? null : fix });
+    }
+  }
+  return (id, transitions) => ({
+    transitions,
+    ...(main.get(id) ?? { entry: null, exit: null }),
+    ...(transitions.length ? {
+      transitionFixes: Object.fromEntries(transitions.map(name => [name, branches.get(id)?.get(name)?.fix ?? null])),
+    } : {}),
+  });
+}
+
 export function readAirportNavdata(icao, path) {
   const empty = { source, airac: null, runways: [], sids: {}, allSids: [] };
   return withAirport(icao, path, empty, (db, airport, airac) => {
@@ -78,13 +134,14 @@ export function readAirportNavdata(icao, path) {
       if (!transitionsByProcedure.has(row.approach_id)) transitionsByProcedure.set(row.approach_id, []);
       transitionsByProcedure.get(row.approach_id).push(row.fix_ident);
     }
+    const endpoints = procedureEndpoints(db, airport.airport_id, 'D');
     const procedures = departures.map(row => {
       const match = runwayName(row.runway || row.applicability);
       return {
         sid: row.sid,
         runways: runways.filter(runway => match === 'ALL' || match === runway ||
           (/^\d{2}B$/u.test(match) && runway.slice(0, 2) === match.slice(0, 2) && /[LR]$/u.test(runway))),
-        transitions: [...new Set(transitionsByProcedure.get(row.approach_id))].sort(),
+        ...endpoints(row.approach_id, [...new Set(transitionsByProcedure.get(row.approach_id))].sort()),
       };
     });
     const sids = Object.fromEntries(runways.map(runway => [runway, [...new Set(
@@ -167,13 +224,15 @@ export function readArrivalNavdata(icao, path) {
     }
     const via = id => [...(transitions.get(id) ?? [])].sort();
 
+    const endpoints = procedureEndpoints(db, airport.airport_id, 'A');
     const starProcedures = db.prepare(`
       SELECT a.approach_id, a.fix_ident AS star, a.arinc_name AS applicability, COALESCE(e.name, a.runway_name) AS runway
       FROM approach AS a LEFT JOIN runway_end AS e USING (runway_end_id)
       WHERE a.airport_id = ? AND a.type = 'GPS' AND a.suffix = 'A' AND a.fix_ident <> ''
       ORDER BY a.fix_ident
     `).all(airport.airport_id).map(row => ({
-      star: row.star, runways: appliesTo(row.runway || row.applicability, runways), transitions: via(row.approach_id),
+      star: row.star, runways: appliesTo(row.runway || row.applicability, runways),
+      ...endpoints(row.approach_id, via(row.approach_id)),
     }));
     const stars = Object.fromEntries(runways.map(runway => [runway, [...new Set(
       starProcedures.filter(row => row.runways.includes(runway)).map(row => row.star),
@@ -512,6 +571,7 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
             ...(hasHard ? { hard: Number(row.num_runway_hard) > 0 } : {}),
             rwyHdg: Number.isFinite(row.longest_runway_heading) ? Math.round(row.longest_runway_heading) : null,
             ils: Number(row.num_runway_end_ils) > 0,
+            ...(row.num_runway_end_ils > 1 ? { ilsEnds: Number(row.num_runway_end_ils) } : {}),
             mil: Number(row.is_military) === 1,
             elevFt: Number.isFinite(row.altitude) ? Math.round(row.altitude) : null,
           },
@@ -586,6 +646,7 @@ export function readChartNavdata({ west, east, south, north, layers }, path) {
 
 const STRAIGHT_LEGS = new Set(['TF', 'DF', 'CF']);
 const CURVED_LEGS = new Set(['RF', 'AF']);
+const fixedTerminator = type => type === 'IF' || STRAIGHT_LEGS.has(type) || CURVED_LEGS.has(type);
 const RUNWAY_CLIMB = new Set(['VA', 'CA']);
 const chartPoint = (lon, lat) => Number.isFinite(lon) && Number.isFinite(lat) &&
   Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null;
@@ -594,9 +655,11 @@ export function chartProcedureQuery(params) {
   const icao = params.get('icao')?.trim().toUpperCase();
   const side = params.get('side');
   if (!/^[A-Z0-9]{4}$/u.test(icao ?? '') || !['departure', 'arrival'].includes(side)) return null;
-  const values = Object.fromEntries(['runway', 'procedure', 'transition', 'approach'].map(key =>
+  const values = Object.fromEntries(['runway', 'procedure', 'transition', 'approach', 'via'].map(key =>
     [key, (params.get(key) ?? '').trim().toUpperCase().replace(/\s+/gu, ' ')]));
   if (Object.values(values).some(value => value.length > 40)) return null;
+  if (values.via && side !== 'arrival') return null;
+  if (values.via && values.via !== 'NONE' && (!values.approach || values.approach === 'NONE')) return null;
   return { icao, side, ...values };
 }
 
@@ -701,7 +764,10 @@ export function readChartRoute({ route, origin, destination }, path) {
   });
 }
 
-export function readChartProcedures({ icao, side, runway, procedure, transition, approach }, path) {
+export function readChartProcedures({ icao, side, runway, procedure, transition, approach, via }, path) {
+  if (procedure === 'NONE') procedure = '';
+  if (transition === 'NONE') transition = '';
+  if (approach === 'NONE') approach = '';
   const empty = { airac: null, runway: null, paths: [], unresolved: [] };
   return withAirport(icao, path, empty, (db, airport, airac) => {
     const result = { ...empty, airac, status: 'ready' };
@@ -904,18 +970,27 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
         }).sort((a, b) => String(b.suffix || '').localeCompare(String(a.suffix || '')));
       }
       let selection = matches[0];
+      const explicitVia = via && via !== 'NONE';
       if (selection) {
         const starExit = result.paths.find(path => path.kind === 'star')?.legs.at(-1);
-        for (const candidate of matches) {
-          const branch = starExit?.ident && starExit.at && findTransition.get(candidate.approach_id, starExit.ident);
-          if (!branch) continue;
-          const entry = pathFor('approach-transition', starExit.ident, transLegs.all(branch.transition_id));
-          const first = entry.legs[0];
-          if (first?.ident === starExit.ident && first.at?.every((value, axis) => Math.abs(value - starExit.at[axis]) < .001)) {
+        // A blank VIA permits the existing exact STAR connection. NONE suppresses it.
+        const name = via === 'NONE' ? '' : via || (starExit?.at && fixedTerminator(starExit.type) && starExit.ident);
+        if (name) {
+          let resolved = false;
+          for (const candidate of matches) {
+            const branch = findTransition.get(candidate.approach_id, name);
+            if (!branch) continue;
+            const entry = pathFor('approach-transition', name, transLegs.all(branch.transition_id));
+            const first = entry.legs[0];
+            if (!explicitVia && !(first?.ident === starExit.ident && fixedTerminator(first.type) &&
+              first.at?.every((value, axis) => Math.abs(value - starExit.at[axis]) < .001))) continue;
+            if (!entry.legs.some(leg => leg.at)) continue;
             addPath(entry);
             selection = candidate;
+            resolved = true;
             break;
           }
+          if (explicitVia && !resolved) result.unresolved.push(name);
         }
         addPath(pathFor('approach', approach, mainLegs.all(selection.approach_id)));
         const rawMissed = missedLegsQuery.all(selection.approach_id);
@@ -936,7 +1011,7 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
           };
         });
         if (missed.some(leg => leg.at)) result.missed = missed;
-      } else result.unresolved.push(approach);
+      } else result.unresolved.push(approach, ...(explicitVia ? [via] : []));
     }
     return result;
   });

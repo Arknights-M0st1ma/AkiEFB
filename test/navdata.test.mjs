@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { chartQuery, readAirportNavdata, readChartNavdata, readChartProcedures } from '../src/navdata.mjs';
+import {
+  chartProcedureQuery, chartQuery, readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures,
+} from '../src/navdata.mjs';
 
 test('chart reads both sides of the dateline and separates high from low airways', t => {
   const folder = mkdtempSync(join(tmpdir(), 'akiefb-chart-'));
@@ -60,6 +62,66 @@ test('chart reads both sides of the dateline and separates high from low airways
   }
 });
 
+test('airport lists include actual SID exits and STAR entries without guessing past vectors or missing fixes', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-procedure-ends-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, 'navdata.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE metadata (airac_cycle, data_source);
+    INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+    CREATE TABLE airport (airport_id, ident, icao, altitude, transition_altitude, transition_level, mag_var);
+    INSERT INTO airport VALUES (1, 'TEST', 'TEST', 10, 3000, 40, 0);
+    CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, length, width);
+    INSERT INTO runway VALUES (1, 1, 2, 12000, 197);
+    CREATE TABLE runway_end (runway_end_id, name, has_closed_markings, is_takeoff, is_landing, heading, offset_threshold, altitude, ils_ident);
+    INSERT INTO runway_end VALUES (1,'07L',0,1,1,73,0,10,NULL), (2,'25R',0,1,1,253,0,10,NULL);
+    CREATE TABLE ils (ident, frequency, loc_heading, mag_var, gs_pitch, loc_airport_ident, loc_runway_name);
+    CREATE TABLE com (airport_id, type, frequency);
+    CREATE TABLE approach (approach_id, airport_id, runway_end_id, type, suffix, fix_ident, arinc_name, runway_name);
+    INSERT INTO approach VALUES (1,1,1,'GPS','D','SID1','RW07L',NULL), (2,1,1,'GPS','A','STAR1','RW07L',NULL),
+      (3,1,1,'GPS','D','SID2','RW07L',NULL);
+    CREATE TABLE approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty);
+    INSERT INTO approach_leg VALUES
+      (2,1,0,'TF','END',114,22), (1,1,0,'VA',NULL,NULL,NULL), (3,1,1,'TF','MISSED',114,23),
+      (4,2,0,'IF','FIRST',115,23), (5,2,0,'TF','LAST',116,24),
+      (6,3,0,'DF','GOOD',114,23), (7,3,0,'VM','VECTOR',115,22);
+    CREATE TABLE transition (transition_id, approach_id, fix_ident);
+    INSERT INTO transition VALUES (11,1,'NORTH'), (12,1,'SOUTH'), (13,2,'WEST'), (14,2,'EAST'),
+      (15,1,'DUP'), (16,1,'DUP');
+    CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty);
+    INSERT INTO transition_leg VALUES
+      (2,11,'TF','OUT',113,21), (1,11,'IF','END',114,22),
+      (3,12,'IF','END',114,22), (4,12,'TF','MISSING',NULL,21),
+      (6,13,'TF','FIRST',115,23), (5,13,'IF','IN',117,25),
+      (7,14,'FM','VECTOR',113,20), (8,14,'TF','FIRST',115,23),
+      (9,15,'TF','DUP',114,20), (10,16,'TF','DUP',114,22);
+  `);
+  db.close();
+  const { procedures } = readAirportNavdata('TEST', path);
+  assert.deepEqual(procedures, [
+    { sid: 'SID1', runways: ['07L'], transitions: ['DUP', 'NORTH', 'SOUTH'], entry: null, exit: { ident: 'END', lat: 22, lon: 114 },
+      transitionFixes: { DUP: null, NORTH: { ident: 'OUT', lat: 21, lon: 113 }, SOUTH: null } },
+    { sid: 'SID2', runways: ['07L'], transitions: [], entry: { ident: 'GOOD', lat: 23, lon: 114 }, exit: null },
+  ]);
+  assert.deepEqual(readArrivalNavdata('TEST', path).starProcedures, [
+    { star: 'STAR1', runways: ['07L'], transitions: ['EAST', 'WEST'],
+      entry: { ident: 'FIRST', lat: 23, lon: 115 }, exit: { ident: 'LAST', lat: 24, lon: 116 },
+      transitionFixes: { EAST: null, WEST: { ident: 'IN', lat: 25, lon: 117 } } },
+  ]);
+});
+
+test('chart accepts APP VIA only with an arrival approach and bounds its length', () => {
+  const parse = values => chartProcedureQuery(new URLSearchParams({
+    side: 'arrival', icao: 'TEST', approach: 'ILS 07L', via: ' limes ', ...values,
+  }));
+  assert.equal(parse().via, 'LIMES');
+  assert.equal(parse({ via: 'none' }).via, 'NONE');
+  assert.equal(parse({ side: 'departure' }), null);
+  assert.equal(parse({ approach: 'NONE' }), null);
+  assert.equal(parse({ via: 'X'.repeat(41) }), null);
+});
+
 test('chart joins an approach via the STAR exit and keeps procedure restrictions', t => {
   const folder = mkdtempSync(join(tmpdir(), 'akiefb-chart-legs-'));
   t.after(() => rmSync(folder, { recursive: true }));
@@ -88,13 +150,15 @@ test('chart joins an approach via the STAR exit and keeps procedure restrictions
       (5, 3, 0, 'DF', 'EXIT', 114.1, 22.2, '+', 4000, 0, '-', 210),
       (6, 0, 0, 'IF', 'OTHER', 113.5, 22.4, 'A', 1500, 0, NULL, NULL);
     CREATE TABLE transition (transition_id, approach_id, fix_ident);
-    INSERT INTO transition VALUES (10, 2, 'LIMES');
+    INSERT INTO transition VALUES (10, 2, 'LIMES'), (11, 0, 'OTHER'), (12, 1, 'WEST'), (13, 2, 'EMPTY');
     CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty,
       alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit);
     INSERT INTO transition_leg VALUES
       (1, 10, 'IF', 'LIMES', 113.7, 22.1, 'B', 6000, 3000, NULL, NULL),
       (2, 10, 'TF', 'TUTBA', 113.75, 22.15, '+', 2000, 0, NULL, 180),
-      (3, 10, 'TF', 'IFIX', 113.8, 22.2, '+', 1500, 0, NULL, 180);
+      (3, 10, 'TF', 'IFIX', 113.8, 22.2, '+', 1500, 0, NULL, 180),
+      (4, 11, 'IF', 'OTHER', 113.5, 22.4, NULL, NULL, NULL, NULL, NULL),
+      (5, 12, 'IF', 'WEST', 113.1, 22.5, NULL, NULL, NULL, NULL, NULL);
   `);
   db.close();
   const arrival = readChartProcedures({ icao: 'TEST', side: 'arrival', runway: '07L', procedure: 'STAR1', approach: 'ILS 07L' }, path);
@@ -104,9 +168,29 @@ test('chart joins an approach via the STAR exit and keeps procedure restrictions
     [['star', ['LIMES']], ['approach-transition', ['LIMES', 'TUTBA', 'IFIX']], ['approach', ['IFIX']]]);
   assert.deepEqual(arrival.paths[0].legs[0].altitude, ['B', 6000, 3000]);
   assert.deepEqual(arrival.paths[1].legs[1].speed, [null, 180]);
+  const select = values => readChartProcedures({
+    icao: 'TEST', side: 'arrival', runway: '07L', procedure: 'STAR1', approach: 'ILS 07L', ...values,
+  }, path);
+  const labels = values => select(values).paths.map(section => section.label);
+  assert.deepEqual(labels({ transition: 'WEST', via: 'OTHER' }), ['WEST', 'STAR1', 'OTHER', 'ILS 07L']);
+  assert.deepEqual(labels({ transition: 'NONE', via: 'NONE' }), ['STAR1', 'ILS 07L']);
+  const viaOnly = select({ procedure: 'NONE', via: 'LIMES' });
+  assert.deepEqual(viaOnly.paths.map(section => section.label), ['LIMES', 'ILS 07L']);
+  assert.equal(viaOnly.paths.at(-1).legs[0].ident, 'IFIX', 'the selected VIA determines the approach variant');
+  assert.deepEqual(labels({ procedure: 'NONE', approach: 'NONE' }), []);
+  for (const via of ['UNKNOWN', 'EMPTY']) {
+    assert.deepEqual(select({ via }).unresolved, [via]);
+    assert.deepEqual(labels({ via }), ['STAR1', 'ILS 07L'], 'a missing VIA cannot silently auto-select LIMES');
+  }
+  assert.deepEqual(select({ approach: 'LOC 07L', via: 'LIMES' }).unresolved, ['LOC 07L', 'LIMES']);
   const departure = readChartProcedures({ icao: 'TEST', side: 'departure', runway: '07L', procedure: 'SID1' }, path);
   assert.deepEqual(departure.runwayLink, { to: [114.1, 22.2], approximate: true });
   assert.deepEqual(departure.paths[0].legs[1].speed, ['-', 210]);
+  const vector = new DatabaseSync(path);
+  vector.exec("UPDATE approach_leg SET type = 'VM' WHERE approach_id = 1");
+  vector.close();
+  assert.deepEqual(labels({}), ['STAR1', 'ILS 07L'], 'do not infer an approach VIA after vectors');
+  assert.deepEqual(labels({ via: 'LIMES' }), ['STAR1', 'LIMES', 'ILS 07L']);
 });
 
 test('reads Little Navmap runways and filters SIDs by runway applicability', t => {
@@ -164,7 +248,7 @@ test('reads Little Navmap runways and filters SIDs by runway applicability', t =
   assert.deepEqual(data.runwayDetails['07R'], { lengthFt: 12000, widthFt: 200, headingTrue: 71 });
   assert.equal(data.brief.transitionLevelFt, 11000);
   assert.deepEqual(data.procedures.find(row => row.sid === 'RIGHT1'), {
-    sid: 'RIGHT1', runways: ['07R'], transitions: ['EXIT1'],
+    sid: 'RIGHT1', runways: ['07R'], transitions: ['EXIT1'], entry: null, exit: null, transitionFixes: { EXIT1: null },
   });
   assert.equal(readAirportNavdata('ZZZZ', path).status, 'airport-missing');
 
@@ -228,7 +312,7 @@ test('chart enriches navaids, airports, fixes, flyover flags, and ILS localizer 
   const chart = readChartNavdata(query, path);
   assert.equal(chart.status, 'ready');
   assert.deepEqual(chart.layers.airports, [
-    ['VHHH', [113.915, 22.309], { rwyLenFt: 12467, rwyHdg: 73, ils: true, mil: false, elevFt: 28 }],
+    ['VHHH', [113.915, 22.309], { rwyLenFt: 12467, rwyHdg: 73, ils: true, ilsEnds: 6, mil: false, elevFt: 28 }],
   ]);
   const vors = Object.fromEntries(chart.layers.vor.map(([id, , meta]) => [id, meta]));
   assert.deepEqual(vors.SMT, { kind: 'vordme', freq: '114.80', ch: '95X' });

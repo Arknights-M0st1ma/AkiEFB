@@ -1,4 +1,4 @@
-import { TILE } from '/map-projection.js';
+import { TILE } from './map-projection.js';
 
 const svgNs = 'http://www.w3.org/2000/svg';
 const detailZoom = 6;
@@ -21,8 +21,12 @@ export function createChartBasemap(base) {
     if (displayed === key) return;
     displayed = key;
     base.dataset.detail = 'overview';
-    base.replaceChildren(...Array.from({ length: last - first + 1 }, (_, i) =>
-      svgNode('use', { href: '/otp-basemap.svg#world', x: (first + i) * TILE })));
+    // Reference only the geometry. External SVG styles on #world can fall
+    // back to its own palette instead of inheriting the chart's night colors.
+    base.replaceChildren(...['land', 'lakes'].flatMap(layer =>
+      Array.from({ length: last - first + 1 }, (_, i) => svgNode('use', {
+        href: `/otp-basemap.svg#${layer}`, class: `chart-base-${layer}`, x: (first + i) * TILE,
+      }))));
   }
 
   async function loadTile(key, entry) {

@@ -1,13 +1,16 @@
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createPlanStore } from '../src/plan-store.mjs';
+import { fetchSimBrief } from '../src/simbrief.mjs';
+import { createOfpOriginals } from '../src/ofp-original.mjs';
 import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
+import { subscribe } from '../src/telemetry-stream.mjs';
 import {
   chartProcedureQuery, chartQuery, chartRouteQuery, readAirportNavdata, readArrivalNavdata,
   readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata,
@@ -23,8 +26,9 @@ import { parseComFrequency } from '../src/radio-tune.mjs';
 import { weatherFetch } from '../src/weather-fetch.mjs';
 import { createNavigraph, navigraphCredentials } from '../src/navigraph.mjs';
 import { createGroundMap, readProjectLayout } from '../src/ground-map.mjs';
+import { createAirportDetail } from '../src/airport-detail.mjs';
 import { normalizeCrew, savedCrew } from '../src/crew.mjs';
-import { serveManuals } from '../src/manuals.mjs';
+import { serveManualFile, serveManuals } from '../src/manuals.mjs';
 import { createGitHubAccess, isLocalAccessRequest } from '../src/github-access.mjs';
 import { createGitHubManuals } from '../src/github-manuals.mjs';
 import { createGitHubCabinPacks } from '../src/github-cabin-packs.mjs';
@@ -86,7 +90,6 @@ function flightReply(res, status, value) {
   const body = JSON.stringify(value);
   res.writeHead(status, { ...accessHeaders, 'Content-Length': Buffer.byteLength(body) }).end(body);
 }
-const getPlan = createPlanStore({ directory: new URL('../.local/', import.meta.url) });
 const port = Number(process.env.PORT || 4173);
 const navlogFile=new URL('../.local/navlog-records.json',import.meta.url);
 let navlogRecords={};
@@ -101,9 +104,28 @@ const appVersion = String(process.env.AKIEFB_APP_VERSION || pkg.version || '0.0.
 const bootId = String(process.env.AKIEFB_BOOT_ID || randomUUID()).trim();
 const bridgeId = randomUUID(), flightPreviews = new Map();
 let activeFlight = null;
-const conclusionFile = new URL('../.local/flight-conclusion.json', import.meta.url);
+const sessionFile = process.env.AKIEFB_SESSION_FILE
+  ? pathToFileURL(process.env.AKIEFB_SESSION_FILE)
+  : new URL('../.local/flight-session.json', import.meta.url);
+const conclusionFile = new URL('./flight-conclusion.json', sessionFile);
 const appData = createAppDataStore();
+const originals = createOfpOriginals({ dir: appData.dir });
+const getPlan = createPlanStore({
+  directory: new URL('../.local/', import.meta.url),
+  loader: options => fetchSimBrief({ ...options, preserveOriginal: originals.capture }),
+  metadataLoader: fetchSimBrief, // Metadata repair must not cache a different release's document.
+});
+function saveOfp(flight) {
+  void appData.saveOfp(flight).then(({ ofps }) => {
+    const keep = new Set(ofps.map(entry => entry.key));
+    for (const item of [activeFlight, pendingRecovery?.activeFlight, ...flightPreviews.values()]) {
+      keep.add(item?.plan.originalOfp?.key);
+    }
+    return originals.prune(keep);
+  }).catch(err => console.warn('OFP cache update failed:', err.message));
+}
 let lastConclusion = null, ops = null, conclusionSave = Promise.resolve();
+let retryConclusionAt = 0;
 try {
   const report = JSON.parse(await readFile(conclusionFile, 'utf8'));
   if (report?.version === 1 && typeof report.id === 'string') lastConclusion = report;
@@ -113,11 +135,16 @@ const opsState = () => {
   const report = visibleConclusion();
   return { phase: report ? 'complete' : activeFlight ? ops?.phase ?? 'recording' : 'idle', reportId: report?.id ?? null };
 };
-const sessionFile = process.env.AKIEFB_SESSION_FILE
-  ? pathToFileURL(process.env.AKIEFB_SESSION_FILE)
-  : new URL('../.local/flight-session.json', import.meta.url);
 const sessionStore = createFlightSessionStore({ file: sessionFile });
 let pendingRecovery = await sessionStore.loadRecoverable();
+// A restart may have interrupted cleanup immediately after a successful archive.
+if (pendingRecovery) {
+  const id = pendingRecovery.activeFlight.id;
+  if ((await appData.listOpsReports()).some(item => item.id === id) && await appData.getOpsReport(id)) {
+    pendingRecovery = null;
+    await sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+  }
+}
 let lastSessionSaveAt = 0;
 let lastSavedOooi = '';
 function currentRecoverySummary() {
@@ -142,10 +169,10 @@ function oooiSignature(live) {
 }
 function scheduleSessionSave(immediate = false) {
   if (pendingRecovery) return;
-  if (!activeFlight) return;
-  if (simulator.live?.events?.in || ops?.report) {
-    lastSavedOooi = oooiSignature(simulator.live);
-    void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
+  // setPlan/restoreSession publish before the new recorder has been installed.
+  if (!activeFlight || ops?.id !== activeFlight.id) return;
+  if (ops?.deleted || ops?.report) {
+    if (ops.report && retryConclusionAt && Date.now() >= retryConclusionAt) saveConclusion(ops.report);
     return;
   }
   const now = Date.now();
@@ -232,17 +259,43 @@ function recordConclusion(report) {
     segments: downsampleTrackSegments(simulator.track?.segments ?? []),
     plannedRoute: plan ? compactPlannedRoute(plan) : [],
   };
-  lastConclusion = report;
-  void sessionStore.clear().catch(error => console.warn('Flight session clear failed:', error.message));
-  void appData.saveOpsReport(report).catch(error => console.warn('OPS history save failed:', error.message));
-  const json = JSON.stringify(report);
+  saveConclusion(report);
+}
+
+// Serialize the history and last-report copies with deletion, including OOOI edits.
+function saveConclusion(report) {
+  retryConclusionAt = 0;
+  const recorder = ops;
+  const saved = structuredClone(report);
   conclusionSave = conclusionSave.catch(() => {}).then(async () => {
-    await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
-    const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
-    await writeFile(temp, json);
+    if (recorder.deleted) return;
+    await appData.saveOpsReport(saved);
+    lastConclusion = saved;
+    const temp = new URL('./flight-conclusion.tmp', conclusionFile);
+    await mkdir(new URL('.', conclusionFile), { recursive: true });
+    await writeFile(temp, JSON.stringify(saved));
     await rename(temp, conclusionFile);
+    if (activeFlight?.id === saved.id) await sessionStore.clear();
+  }).catch(error => {
+    if (ops?.report === report) retryConclusionAt = Date.now() + 5000;
+    console.warn('Flight conclusion could not be saved:', error.message);
   });
-  conclusionSave.catch(error => console.warn('Flight conclusion could not be saved:', error.message));
+}
+
+function deleteConclusion(id) {
+  conclusionSave = conclusionSave.catch(() => {}).then(async () => {
+    if (lastConclusion?.id === id) {
+      await rm(conclusionFile, { force: true });
+      lastConclusion = null;
+    }
+    const recorder = ops?.report?.id === id ? ops : null;
+    if (recorder && activeFlight?.id === id) await sessionStore.clear();
+    const result = await appData.deleteOpsReport(id);
+    recorder?.deleteReport();
+    if (recorder === ops) retryConclusionAt = 0;
+    return result;
+  });
+  return conclusionSave;
 }
 
 for(const service of Object.values(simulators)) {
@@ -320,7 +373,7 @@ function selectSimulator(name) {
   simulator.disconnect();
   simulator.interrupt('The simulator changed. Start a new record.');
   simulator=next;
-  if (activeFlight && !ops?.report) ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
+  if (activeFlight && !ops?.report && !ops?.deleted) ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
   simulator.setTimeSource(timeSource);
   if(plan)simulator.setPlan(plan);
   simulator.connect(...xplaneTarget);
@@ -332,13 +385,31 @@ const navigraph = createNavigraph({
   directory: new URL('../.local/', import.meta.url),
   credentials: navigraphCredentials({ file: new URL('../.local/navigraph-client.json', import.meta.url) }),
 });
-const groundMap = createGroundMap({ readLayout: readProjectLayout });
+const groundMap = createGroundMap({
+  readLayout: readProjectLayout,
+  readDetail: process.env.AKIEFB_AIRPORT_DETAIL === '0' ? null : createAirportDetail({
+    directory: fileURLToPath(new URL('../.local/airport-layouts/', import.meta.url)),
+  }),
+});
 const vatsimTraffic = createVatsimTraffic();
 const vatsimCtr = createVatsimCtr({
   getSnapshot: () => vatsimTraffic.getSnapshot(),
   cacheDirectory: new URL('../.local/wx/', import.meta.url),
 });
 const gzipAsync = promisify(gzip);
+
+async function mapReply(req, res, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  const gzipAccepted = req.headers['accept-encoding']?.split(',').some(item => {
+    const [name, quality] = item.trim().toLowerCase().split(/\s*;\s*q\s*=\s*/u);
+    return name === 'gzip' && (quality === undefined || Number(quality) > 0);
+  });
+  if (body.length > 1024 && gzipAccepted) {
+    const compressed = await gzipAsync(body);
+    res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }).end(compressed);
+  } else res.writeHead(200, headers).end(body);
+}
 simulator.connect(...xplaneTarget);
 async function jsonBody(req) {
   let body='';
@@ -488,11 +559,8 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result)); return;
     }
     if (url.pathname === '/api/xplane/events' && req.method === 'GET') {
-      res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});
-      const send = s => res.write(`data: ${JSON.stringify(s)}\n\n`);
-      events.on('state',send); send(telemetryState());
-      const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),15000);
-      req.on('close',()=>{clearInterval(heartbeat);events.off('state',send);}); return;
+      subscribe({ req, res, events, telemetryState });
+      return;
     }
     if (url.pathname.startsWith('/api/xplane/') && req.method === 'POST') {
       try {
@@ -531,15 +599,7 @@ const server = createServer(async (req, res) => {
             simulator.editOooi(b);
             if (ops?.report && ops.id === activeFlight?.id) {
               syncReportOooi(ops.report, simulator.live);
-              lastConclusion = ops.report;
-              void appData.saveOpsReport(ops.report).catch(error => console.warn('OPS history update failed:', error.message));
-              const json = JSON.stringify(ops.report);
-              conclusionSave = conclusionSave.catch(() => {}).then(async () => {
-                await mkdir(new URL('../.local/', import.meta.url), { recursive: true });
-                const temp = new URL('../.local/flight-conclusion.tmp', import.meta.url);
-                await writeFile(temp, json);
-                await rename(temp, conclusionFile);
-              });
+              saveConclusion(ops.report);
             }
             scheduleSessionSave(true);
             break;
@@ -730,7 +790,7 @@ const server = createServer(async (req, res) => {
           };
           simulator.restoreSession({
             plan: restoredPlan,
-            timeSource: saved.timeSource,
+            timeSource: ['simulator', 'real'].includes(settings.timeSource) ? settings.timeSource : saved.timeSource,
             live: saved.live,
             tracker: saved.tracker,
             track: saved.track,
@@ -780,10 +840,10 @@ const server = createServer(async (req, res) => {
           if (automatic === true && activeFlight) {
             flightReply(res, 200, flightSession()); return;
           }
-          void appData.saveOfp({ pilotId, plan }).catch(err => console.warn('OFP cache save failed:', err.message));
           const preview = { id: randomUUID(), pilotId, plan };
           flightPreviews.set(preview.id, preview);
           if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);
+          saveOfp(preview);
           result = { bridgeId, id: preview.id, flight: plan.flight, times: plan.planned.times };
         } else if (action === 'load-saved') {
           if (typeof key !== 'string' || !key.trim()) throw new Error('Select a saved OFP first.');
@@ -807,7 +867,8 @@ const server = createServer(async (req, res) => {
             if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
             else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });
             flightPreviews.delete(id);
-            void appData.saveOfp({ pilotId: preview.pilotId, plan: preview.plan }).catch(() => {});
+            saveOfp(preview);
+            void originals.read(preview.plan.originalOfp, 'pdf').catch(() => {});
             scheduleSessionSave(true);
             simulator.publish();
             result = flightSession(simulator.live === record ? record.events : {});
@@ -828,10 +889,29 @@ const server = createServer(async (req, res) => {
         return;
       }
       const reportId = decodeURIComponent(url.pathname.slice('/api/ops/history/'.length));
-      const outcome = await appData.deleteOpsReport(reportId);
-      if (lastConclusion?.id === reportId) lastConclusion = null;
-      if (ops?.report?.id === reportId) ops.report = null;
+      const outcome = await deleteConclusion(reportId);
       res.writeHead(200, accessHeaders).end(JSON.stringify(outcome));
+      return;
+    }
+    if (url.pathname === '/api/ofp/original' && ['GET', 'HEAD'].includes(req.method)) {
+      const id = url.searchParams.get('id');
+      const flight = activeFlight?.id === id ? activeFlight : flightPreviews.get(id);
+      const original = flight?.plan.originalOfp;
+      const document = await originals.read(original, url.searchParams.get('format'));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      if (!document || (flight !== activeFlight && flight !== flightPreviews.get(id))) {
+        flightReply(res, 404, { error: 'Original OFP unavailable for this flight.' });
+      } else if (url.searchParams.get('info') === '1') {
+        flightReply(res, 200, {
+          format: document.format, key: original.key, hasHtml: original.hasHtml,
+          release: flight.plan.release, generatedUnix: flight.plan.generatedUnix,
+        });
+      } else if (document.format === 'html') {
+        flightReply(res, 200, { html: document.html });
+      } else if (!await serveManualFile(req, res, document.path, accessHeaders, document.size)) {
+        flightReply(res, 404, { error: 'Original PDF unavailable.' });
+      }
       return;
     }
     if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
@@ -869,7 +949,7 @@ const server = createServer(async (req, res) => {
       if (!query) {
         res.writeHead(400, headers).end(JSON.stringify({ error: 'Enter a route of up to 1,200 characters' })); return;
       }
-      res.writeHead(200, headers).end(JSON.stringify(readChartRoute(query))); return;
+      await mapReply(req, res, readChartRoute(query)); return;
     }
     if (url.pathname === '/api/chart' || url.pathname === '/api/chart/procedures') {
       const procedures = url.pathname.endsWith('/procedures');
@@ -879,19 +959,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(400, headers).end(JSON.stringify({ error: 'Invalid chart query' })); return;
       }
       const result = (procedures ? readChartProcedures : readChartNavdata)(query);
-      res.writeHead(200, headers).end(JSON.stringify(result)); return;
+      await mapReply(req, res, result); return;
     }
     if (url.pathname === '/api/ground-map') {
       const icao = url.searchParams.get('icao')?.trim().toUpperCase();
       if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) {
         res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Invalid airport ICAO' })); return;
       }
-      const body = Buffer.from(JSON.stringify(await groundMap.get(icao)));
-      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
-      if (/\bgzip\b/u.test(req.headers['accept-encoding'] ?? '') && body.length > 1024) {
-        res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }); res.end(await gzipAsync(body)); return;
-      }
-      res.writeHead(200, headers); res.end(body); return;
+      await mapReply(req, res, await groundMap.get(icao, {
+        runwaysOnly: url.searchParams.get('runways') === '1',
+        detail: url.searchParams.get('detail') === '1',
+      })); return;
     }
     if (url.pathname === '/api/radar/meta') {
       try {

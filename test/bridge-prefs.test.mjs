@@ -26,6 +26,15 @@ static class BridgePrefsProbe
     static int Main(string[] args)
     {
         string root = args[0];
+        if (args.Length == 2)
+        {
+            var result = UpdateForm.CheckQuiet(root, args[1]);
+            if (result == null || !result.MetadataOnly || result.Version != "5.0.0" || !result.UpdateAvailable) return 16;
+            File.WriteAllText(Path.Combine(root, "hang"), "");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            if (UpdateForm.CheckQuiet(root, args[1], 250) != null || watch.ElapsedMilliseconds > 3500) return 17;
+            return 0;
+        }
         string prefPath = Path.Combine(root, ".local", "bridge-prefs.txt");
 
         // 1. Defaults when file does not exist: light mode, minimizeToTray OFF.
@@ -68,7 +77,7 @@ static class BridgePrefsProbe
 }
 `;
 
-test('bridge preferences default minimize-to-tray to OFF, preserve legacy night files, and round-trip cleanly', t => {
+test('native Bridge preferences and startup update probe', async t => {
   if (!csc) return t.skip('csc.exe is not available');
   const directory = mkdtempSync(join(tmpdir(), 'aki-bridge-prefs-'));
   try {
@@ -97,7 +106,23 @@ test('bridge preferences default minimize-to-tray to OFF, preserve legacy night 
         source('tools/bridge/Changelog.cs'),
         probe,
       ], { stdio: 'pipe' });
-      execFileSync(exe, [installRoot], { stdio: 'pipe' });
+      await t.test('legacy preferences and minimize-to-tray round-trip', () => {
+        execFileSync(exe, [installRoot], { stdio: 'pipe', windowsHide: true });
+      });
+      await t.test('startup uses metadata only and times out with stdout still open', () => {
+        mkdirSync(join(installRoot, 'scripts'));
+        writeFileSync(join(installRoot, 'scripts', 'update.mjs'), `
+          import { existsSync } from 'node:fs';
+          let body = '';
+          for await (const chunk of process.stdin) body += chunk;
+          const input = JSON.parse(body);
+          if (input.mode !== 'check' || input.startup !== true) process.exit(1);
+          console.log(JSON.stringify({type: 'progress'}));
+          if (existsSync('hang')) await new Promise(resolve => setTimeout(resolve, 5000));
+          console.log(JSON.stringify({type: 'result', version: '5.0.0', metadataOnly: true, updateAvailable: true}));
+        `);
+        execFileSync(exe, [installRoot, process.execPath], { stdio: 'pipe', windowsHide: true, timeout: 10000 });
+      });
     } catch (error) {
       if (error.code === 'EPERM') return t.skip('this sandbox cannot spawn the compiler');
       throw error;

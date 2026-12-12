@@ -79,3 +79,96 @@ test('MSFS uses its own waypoint records and restores legacy X-Plane records',()
   assert.equal(oldXp.state().navlog.records[0].manual.fuelKg,5000);
   assert.equal(oldMsfs.state().navlog.records[0].manual.fuelKg,4000);
 });
+
+function connectedRadio(t) {
+  const worker = new Worker();
+  const msfs = new MsfsService({ spawnWorker: () => worker });
+  t.after(() => msfs.disconnect());
+  msfs.connect();
+  worker.send(sample);
+  return { worker, msfs };
+}
+
+test('COM1 accepts only an explicit matching ACK and protects the single collector slot', async t => {
+  const { worker, msfs } = connectedRadio(t);
+  const tuning = msfs.tuneCom1Standby('132.450');
+  await assert.rejects(msfs.tuneCom1Standby('133.450'), /in progress/);
+  assert.equal(worker.stdin.read().toString(), 'TUNE_COM1_STBY 132450000\n');
+  worker.send({ ack: 'com1_stby', hz: 133450000, ok: true });
+  worker.send({ ack: 'com1_stby', hz: 132450000, ok: false });
+  await assert.rejects(tuning, /rejected/);
+
+  for (const ok of [undefined, 'true', 1]) {
+    const retry = msfs.tuneCom1Standby('132.450');
+    worker.send({ ack: 'com1_stby', hz: 132450000, ok });
+    await assert.rejects(retry, /Invalid/);
+  }
+});
+
+test('COM1 times out, isolates a late ACK and releases the same frequency after it arrives', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { worker, msfs } = connectedRadio(t);
+  const first = assert.rejects(msfs.tuneCom1Standby('132.450'), /timed out/);
+  t.mock.timers.tick(2500);
+  await first;
+  await assert.rejects(msfs.tuneCom1Standby('132.450'), /unconfirmed/);
+
+  const second = msfs.tuneCom1Standby('133.450');
+  worker.send({ ack: 'com1_stby', hz: 132450000, ok: true });
+  worker.send({ ack: 'com1_stby', hz: 133450000, ok: false });
+  await assert.rejects(second, /rejected/);
+  const retry = msfs.tuneCom1Standby('132.450');
+  worker.send({ ack: 'com1_stby', hz: 132450000, ok: true });
+  assert.equal((await retry).hz, 132450000);
+});
+
+test('COM1 write failures settle one request even if the worker acknowledges then exits', async t => {
+  const { worker, msfs } = connectedRadio(t);
+  worker.stdin.write = () => { throw new Error('Write failed'); };
+  await assert.rejects(msfs.tuneCom1Standby('132.450'), /Write failed/);
+  worker.stdin.write = (line, encoding, callback) => {
+    worker.send({ ack: 'com1_stby', hz: 132450000, ok: true });
+    callback(new Error('EPIPE'));
+  };
+  await assert.rejects(msfs.tuneCom1Standby('132.450'), /EPIPE/);
+  worker.stdin.write = (line, encoding, callback) => callback(new Error('Broken pipe'));
+  await assert.rejects(msfs.tuneCom1Standby('133.450'), /Broken pipe/);
+  worker.kill();
+});
+
+test('COM1 reconnect permits same-frequency retry and ignores an old worker pipe failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const workers = [new Worker(), new Worker()];
+  const msfs = new MsfsService({ spawnWorker: () => workers.shift() });
+  t.after(() => msfs.disconnect());
+  msfs.connect();
+  const old = msfs.child;
+  old.send(sample);
+  const expired = assert.rejects(msfs.tuneCom1Standby('132.450'), /timed out/);
+  t.mock.timers.tick(2500);
+  await expired;
+  msfs.connect();
+  msfs.child.send(sample);
+  const retry = msfs.tuneCom1Standby('132.450');
+  old.stdin.emit('error', new Error('EPIPE'));
+  msfs.child.send({ ack: 'com1_stby', hz: 132450000, ok: true });
+  assert.equal((await retry).frequency, '132.450');
+});
+
+for (const [reason, interrupt, expected] of [
+  ['disconnect', ({ msfs }) => msfs.disconnect(), /disconnected/],
+  ['worker exit', ({ worker }) => worker.kill(), /worker exited/],
+  ['telemetry loss', ({ worker }) => worker.send({ status: 'waiting' }), /interrupted/],
+  ['pipe error', ({ worker }) => worker.stdin.emit('error', new Error('EPIPE')), /EPIPE/],
+  ['pipe close', ({ worker }) => worker.stdin.emit('close'), /pipe closed/],
+]) {
+  test(`COM1 rejects a pending write on ${reason}`, async t => {
+    const radio = connectedRadio(t);
+    let completeWrite;
+    radio.worker.stdin.write = (line, encoding, callback) => { completeWrite = callback; };
+    const result = assert.rejects(radio.msfs.tuneCom1Standby('132.450'), expected);
+    interrupt(radio);
+    await result;
+    completeWrite(new Error('Late write failure'));
+  });
+}

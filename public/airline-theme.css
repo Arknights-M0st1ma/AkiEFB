@@ -210,13 +210,13 @@
 }
 
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #checklist-reminder-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
 }
 
-[data-airline-theme] .topbar {
+[data-airline-theme] .topbar, [data-airline-theme] #ofp-reader .ofp-toolbar {
   background: var(--brand-surface);
   box-shadow: inset 0 -2px var(--brand-detail);
 }
@@ -227,12 +227,11 @@
 }
 
 [data-airline-theme] .bottom-nav button,
-[data-airline-theme] :is(.header-actions button, .date-cell small, .flight-route small, .header-times small, .notepad-button) {
+[data-airline-theme] :is(.header-actions button, .date-cell small, .flight-route small, .header-times small) {
   color: var(--brand-muted);
 }
 [data-airline-theme] .bottom-nav button.active { color: var(--brand-accent); }
 [data-airline-theme] .bottom-nav button.active::after { background: var(--brand-accent); }
-[data-airline-theme] .notepad-button { background: var(--brand-raised); }
 [data-airline-theme] .plane { color: var(--brand-accent); }
 [data-airline-theme] .brand { color: var(--brand-accent); }
 [data-airline-theme] .pill { background: var(--brand-raised); color: var(--brand-accent); }
@@ -526,7 +525,7 @@
   color: var(--brand-muted);
 }
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog) :focus-visible {
   outline-color: var(--brand-accent);
 }
@@ -559,24 +558,17 @@
 [data-airline-theme] .chart-view .chart-inspect button:hover:not(:disabled) {
   background-color: var(--chart-selected);
 }
-[data-airline-theme] .chart-view .chart-traffic-widget button:hover:not(:disabled) {
-  background-color: #233752;
-}
-[data-airline-theme] .chart-view .chart-traffic-widget .chart-traffic-btn[aria-pressed="true"]:hover:not(:disabled) {
-  background-color: #3c3018;
-}
-[data-airline-theme] .chart-view .chart-traffic-widget button:disabled {
-  color: #c2d2e5;
-}
 [data-airline-theme] .gm-view {
   --gm-panel: var(--brand-surface);
   --gm-border: var(--brand-border);
 }
 [data-airline-theme] .gm-view button:hover:not(:disabled) { background: var(--brand-raised); }
 [data-airline-theme] :is(.gm-field input, .gm-field button) { color: var(--brand-text); }
-[data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty, .gm-credits small, .gm-credits a) {
+[data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty) {
   color: var(--brand-muted);
 }
+[data-airline-theme] .gm-stations [aria-pressed="true"] small { color: var(--brand-on-accent); }
+[data-airline-theme] .gm-view button[aria-pressed="true"]:hover:not(:disabled) { background: var(--brand-accent); }
 [data-airline-theme] #gm-stand-state[data-state="found"] { color: var(--brand-positive); }
 
 /* ------------------------------------------------------------ basemap tiles
@@ -613,7 +605,8 @@
 }
 
 /* ------------------------------------------------------- DEP and ARR cards */
-[data-airline-theme] :is(.dep-runway, .arr-refresh, #dep-atis-refresh, .arr-approach, .arr-eta-periods > div,
+[data-airline-theme] #dep-atis-refresh,
+[data-airline-theme] :is(.dep-runway, .arr-refresh, .arr-approach, .arr-eta-periods > div,
   .dep-clearance-grid input, .dep-clearance-grid textarea) {
   background: var(--brand-raised);
   color: var(--brand-text);
@@ -752,8 +745,9 @@
 
 /* ------------------------------------------------- labels, captions, values
    These views hardcode dark-theme greys, which disappear on the day canvas. */
+[data-airline-theme] #dep-atis-reports small,
 [data-airline-theme] :is(.dep-airport-meta, .dep-clearance-grid dt, .dep-airport-brief dt, .dep-weather h3 small,
-  .dep-options-popup > span, .dep-runway small, #dep-atis-reports small,
+  .dep-options-popup > span, .dep-runway small,
   .arr-times dt, .arr-fuel-notes dt, .arr-frequencies dt, .arr-wind-source button:not([aria-pressed="true"]), .arr-wind-note,
   .arr-eta-periods small, .arr-atis-reports small, .arr-diversion-table td:last-child) {
   color: var(--brand-muted);
@@ -775,6 +769,11 @@
 [data-airline-theme] :is(.dep-runway[aria-pressed="true"] small, .arr-approach[aria-pressed="true"] small,
   .arr-runway[aria-pressed="true"] .arr-runway-wind[data-tailwind="false"]) {
   color: var(--brand-on-accent);
+}
+[data-airline-theme] .arr-runway[aria-pressed="true"] .arr-runway-wind[data-tailwind="true"] {
+  background: var(--brand-surface);
+  border-radius: 3px;
+  padding: 2px 4px;
 }
 [data-airline-theme] .ats-plan { color: var(--brand-text); }
 [data-airline-theme] .tool-ring {

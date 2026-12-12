@@ -62,10 +62,10 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
   - Default-ON zero-config hybrid **Weather Radar Echo Layer** (RainViewer primary + automatic Open-Meteo GFS precipitation fallback).
   - Route-scoped **ICAO SIGWX** vector overlays (SIGMETs, CB, CAT, jet streams, and tropopause) from SimBrief OFP and AWC feeds.
 - **Live VATSIM Traffic, Enroute `CTR` Sectors & Runway Safety**:
-  - Compact live **VATSIM V3** traffic markers with smooth dead-reckoning, automatic ground-traffic hiding enroute, and **VATSIM CID** self-filtering.
+  - Toggle **Layers → VATSIM Traffic**. Enroute labels show the callsign only. Tap an arrow or label for details. Airport Map also shows ground traffic, aircraft type and airborne altitude, with optional **Detail** labels. Your **VATSIM CID** filters out your own aircraft.
   - Toggleable **VATSIM Enroute `CTR`** sector boundaries (default OFF in **Layers**) paired with an independent 5-minute airborne English entry alert (`Entering XXX_CTR Airspace`) styled with a pale-blue card, ATC tower watermark, and one-click **`Tune COM1 STBY`** tuning for both MSFS 2024 and X-Plane 12.
   - Ground taxi **`APPROACHING RWY XX`** runway incursion prevention alert banner when taxiing toward a runway holding position/boundary.
-- **16 Bundled Offline Airport Layouts**: High-resolution OpenStreetMap ground layouts with aprons, named taxiways, terminals, and stands (`EDDM`, `EFHK`, `EGLL`, `KJFK`, `KSEA`, `LFPG`, `RJAA`, `RJBB`, `RJCC`, `RJFF`, `RJOO`, `RJTT`, `ROAH`, `UUEE`, `VHHH`, `ZSPD`) merged with user Little Navmap runways and direct BAY linking.
+- **[Airport Map](docs/ground-map.md)** includes 16 offline layouts. At other airports Bridge loads available OpenStreetMap detail on demand through OpenFreeMap, caches it locally and preserves Little Navmap runways, stands and BAY linking.
 
 ### Interactive Normal Checklists & OOOI Verification
 - **Fleet Checklists**: Strictly manual, compact centered checklists (`560px` single-line Challenge / Response cards with full-width Below-the-Line dividers and bold green `Checklist Complete` banners) covering **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), **Boeing B777** (10 phases / 45 items), and **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** (9 phases / 61 items).
@@ -74,6 +74,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 
 ### SimBrief OFP Integration & Local OFP Vault
 - **One-Click OFP Import**: Imports flight routing, navlog, fuel & weight margins, alternates, weather, NOTAMs, and ATC flight plans directly from SimBrief.
+- Open **View OFP** on the flight preview or tap **OFP** in the header during a flight. The reader shows the original SimBrief PDF or the same release’s imported HTML. Edits in AkiEFB never change this document. Older saved plans may lack an original.
 - **Rolling 5-Flight Recent OFP Vault**: Automatically caches the **5 most recent OFPs** locally in OS AppData (`%LOCALAPPDATA%\AkiEFB\`) so active or previous plans remain loadable offline even after newer plans are generated on SimBrief.
 
 ### Persistent OPS Flight Logbook & Conclusion Reports
@@ -90,9 +91,11 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **CHECKLIST** — Two-column interactive fleet normal checklists with auto-matching, manual override, and OOOI prerequisite verification.
 - **MAP** — Aero Chart Pro enroute chart and offline Airport Map with weather radar, SIGWX, Grid MORA, VATSIM traffic & `CTR` sectors, runway incursion alert, and historical flight track.
 - **DEP & ARR** — Runway-filtered SIDs, STARs, coded transitions, approaches, ILS details, wind components, NOAA AWC METAR/TAF, VATSIM simulation ATIS, ATC flight plan, and diversion fuel calculations.
+  - Tap a runway, then choose a SID on **DEP**, or an approach followed by a STAR on **ARR**. A single TRANS is shown on its card. Multiple branches open a separate choice. The final tap applies the selection immediately. **Undo** restores the previous selection.
+  - **OFP** marks a planned procedure or branch. **MATCH** marks an alternative with a matching route fix and position. **APP VIA** selects an approach transition independently of **STAR TRANS**. You can still type clearances directly.
 - **LOG** — Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates.
 - **WX** — Airport weather, ETA-linked TAF periods, international SIGMETs, and an offline route basemap with Open-Meteo GFS cloud, precipitation, and 10 m wind overlays.
-- **NOTAM** — Decoded SimBrief departure, arrival, alternate, and FIR NOTAM briefing with filterable categories and original text.
+- **NOTAM** — Filter SimBrief departure, arrival, alternate and FIR notices by category. Summaries cover common international wording, including partial taxiway closures, conditional drone operations and approach chart changes. Check the displayed limits and conditions and expand the original notice for full details. Unrecognized wording keeps the decoded text.
 - **ENROUTE** — Real-time diversion screening by aircraft and runway suitability with fuel checks and nominated alternate support.
 - **OPS** — Post-flight conclusion recorded on engine shutdown, touchdown & flare analysis, and persistent AppData Flight History with offline SVG track previews.
 
@@ -136,7 +139,7 @@ AkiEFB does **not** bundle proprietary navigation databases, flight manuals, or 
 
 ## Automatic Updates
 
-The Windows launcher checks for newer GitHub Releases automatically on startup, or manually via **Check for updates**—no GitHub token is required for public releases. When an update or file repair is available, click **Download and update**:
+The Windows launcher checks for newer GitHub Releases on startup. Choose **Update now** on the release card, or use **Check for updates** for a manual check and file repair. Public releases require no GitHub token.
 
 - Downloads only changed files via HTTP Range requests (with automatic mirror and verified full-ZIP fallbacks) and verifies size, SHA-256 digest, and internal manifest before staging changes.
 - Preserves `.local/` (settings, cached weather, navdata backups, and local resources) and OS AppData (`%LOCALAPPDATA%\AkiEFB\` OPS history, Recent OFPs, and DPAPI-encrypted GitHub authorization), while notifying open iPad/browser tabs with a one-tap **Reload Now** banner whenever the Bridge version advances.
@@ -146,7 +149,7 @@ See [docs/updates.md](docs/updates.md) for details.
 
 ## Development & Contributing
 
-AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite (`363` tests), and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
+AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite, and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
 
 ```powershell
 # Clone the repository

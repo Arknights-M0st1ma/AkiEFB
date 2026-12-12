@@ -43,6 +43,8 @@ export class SimulatorService extends EventEmitter {
     this.plan = plan;
     this.live = new LiveFlight(plan, this.timeSource, this.simulator);
     if (live) this.live.restore(live);
+    // A recovered flight may predate a change to the global record clock.
+    if (this.live.timeSource !== this.timeSource) this.live.setTimeSource(this.timeSource);
     this.track.reset(key);
     if (track) this.track.restore(track);
     const storageKey = this.simulator === 'xplane' ? key : `${this.simulator}:${key}`;

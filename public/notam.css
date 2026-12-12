@@ -1,0 +1,28 @@
+.notam-view { background: var(--bg); color: var(--text) }
+#notam-source, #notam-state { color: var(--muted) }
+#notam-bulletin, .notam-filters button {
+  background: var(--brand-raised, var(--panel));
+  border-color: var(--line);
+  color: var(--text);
+}
+.notam-filters button[aria-pressed=true] {
+  background: var(--brand-accent, var(--green));
+  border-color: var(--brand-accent, var(--green));
+  color: var(--brand-on-accent, var(--bg));
+}
+.notam-view .notam-card {
+  padding: 12px 15px 2px;
+  background: var(--panel);
+  border-color: var(--line);
+}
+.notam-card .notam-card-heading { margin-bottom: 4px }
+.notam-card .notam-card-heading h2 { font-size: 13px; color: var(--text) }
+.notam-card-heading span, .notam-details dt { color: var(--muted) }
+.notam-headline { color: var(--text); font: 500 17px/1.4 'EFB Sans', Arial, sans-serif }
+/* Keep the published times and limits visible next to the briefing text. */
+.notam-card .notam-details { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 0 }
+.notam-details > div { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0 }
+.notam-details dd { font-variant-numeric: tabular-nums }
+.notam-raw .notam-summary { margin-bottom: 8px }
+.notam-raw summary { color: var(--brand-accent, var(--green)) }
+.notam-raw pre { background: var(--bg); color: var(--text); border: 1px solid var(--line) }

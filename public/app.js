@@ -3,11 +3,12 @@ import { bindAirlineTheme } from '/airline-theme.js';
 import { setNotamPlan, refreshNotam } from '/notam-ui.js';
 import { setEnroutePlan, refreshEnroute } from '/enroute-ui.js';
 import { refreshAircraft } from '/aircraft-ui.js';
+import { cabinSettings } from '/cabin-status.js';
 import { setLogPlan, refreshLog } from '/log-ui.js';
 import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
 import { setArrivalPlan, refreshArrival, arrivalClearance } from '/arrival-ui.js';
-import { setGroundPlan, refreshGround } from '/ground-ui.js';
+import { setGroundPlan, refreshGround, suspendGround } from '/ground-ui.js';
 import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
@@ -314,9 +315,10 @@ $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
       const r = await fetch('/api/cabin', { cache: 'no-store' });
       if (r.ok) {
         const c = await r.json();
-        text('settings-cabin-pack', c.pack || 'None');
-        text('settings-cabin-mode', c.automatic === false ? 'Manual' : 'Automatic');
-        text('settings-cabin-status', c.current ? `Playing · ${c.current}` : c.flight === 'active' ? 'Ready' : 'Idle');
+        const { pack, mode, status } = cabinSettings(c);
+        text('settings-cabin-pack', pack);
+        text('settings-cabin-mode', mode);
+        text('settings-cabin-status', status);
       }
     } catch { /* Keep previous readout. */ }
   };
@@ -360,6 +362,7 @@ function showView(view, airportRole) {
   if(view==='checklist')refreshChecklist();
   if(view==='enroute')refreshEnroute();
   if(view==='ground')refreshGround(airportRole);
+  else if(activeView==='ground')suspendGround();
   if(view==='chart')refreshChart();
   else if(activeView==='chart')suspendChart();
   if(view==='weather')refreshWx();
@@ -566,8 +569,8 @@ $('undo-routes').onclick = () => {
   setInterval(() => { if (!document.hidden) void pollStatus(); }, 60_000);
   void pollStatus();
 }
-function notepad(){if(!plan)return;$('notepad-dialog').showModal();}
-$('notepad-open').onclick=notepad;$('notepad-nav').onclick=notepad;$('close-notepad').onclick=()=>$('notepad-dialog').close();
+$('notepad-nav').onclick=()=>{if(plan)$('notepad-dialog').showModal();};
+$('close-notepad').onclick=()=>$('notepad-dialog').close();
 $('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};
 
 // Watch the departure and arrival METARs for changes worth a prompt.

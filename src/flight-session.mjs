@@ -20,7 +20,8 @@ export function isValidSnapshot(session) {
 
 export function isSessionComplete(session) {
   if (!session || typeof session !== 'object') return false;
-  return Boolean(session.live?.events?.in || session.ops?.report);
+  // IN can precede the recorder's stop confirmation by up to a minute.
+  return Boolean(session.ops?.report);
 }
 
 export function isSessionRecoverable(session, now = Date.now(), expiryMs = SESSION_EXPIRY_MS) {
@@ -33,8 +34,8 @@ export function isSessionRecoverable(session, now = Date.now(), expiryMs = SESSI
 
 export function sessionPhase(session) {
   const events = session?.live?.events;
-  if (events?.in || session?.ops?.report) return 'COMPLETE';
-  if (events?.on || session?.tracker?.landing || session?.ops?.landing) return 'LANDED';
+  if (session?.ops?.report) return 'COMPLETE';
+  if (events?.in || events?.on || session?.tracker?.landing || session?.ops?.landing) return 'LANDED';
   if (events?.off || session?.tracker?.takeoff) return 'AIRBORNE';
   if (events?.out || session?.tracker?.out) return 'TAXI';
   return 'PREFLIGHT';
@@ -79,7 +80,7 @@ export function buildSessionSnapshot({ activeFlight, simulator, ops, cabin, now 
   if (!activeFlight?.id || !activeFlight?.plan) return null;
   const live = simulator?.live?.serialize?.() ?? null;
   const opsData = ops?.serialize?.() ?? null;
-  if (live?.events?.in || opsData?.report) return null;
+  if (opsData?.report) return null;
   return {
     version: SESSION_SCHEMA_VERSION,
     savedAt: now,

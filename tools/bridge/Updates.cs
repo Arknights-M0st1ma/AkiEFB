@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -223,6 +225,7 @@ namespace AkiEFB.Bridge
 
         internal void SetIndeterminate()
         {
+            if (_indeterminate) return;
             _indeterminate = true;
             _pulsePos = -0.35f;
             _pulseTimer.Start();
@@ -278,6 +281,7 @@ namespace AkiEFB.Bridge
         public bool Ahead;
         public bool UpdateAvailable;
         public bool Incremental;
+        public bool MetadataOnly;
         public string Current;
         public string Version;
         public string Source;
@@ -292,13 +296,16 @@ namespace AkiEFB.Bridge
     internal sealed class UpdateForm : Form
     {
         readonly string _root, _node, _currentVersion;
-        readonly Action<string> _install;
+        readonly Func<string, Task> _install;
         readonly UpdateCheckResult _startupResult;
         readonly Color _cBg, _cCard, _cLine, _cText, _cStrong, _cMuted, _cAccent, _cAccentDisabled, _cBtnText, _cGreen, _cRed, _cTrack;
         readonly Label _versionBadge;
         readonly Label _headline;
         readonly Label _meta;
-        readonly TextBox _notes;
+        readonly RichTextBox _notes;
+        readonly Label _notesTitle;
+        readonly Button _dismiss;
+        readonly Color _tint;
         readonly ThemedProgressBar _progress;
         readonly Label _progressText;
         readonly Button _check;
@@ -307,12 +314,12 @@ namespace AkiEFB.Bridge
         bool _busy;
         string _lastMirror = "";
 
-        internal UpdateForm(string root, string node, bool night, Action<string> install)
+        internal UpdateForm(string root, string node, bool night, Func<string, Task> install)
             : this(root, node, night, install, null)
         {
         }
 
-        internal UpdateForm(string root, string node, bool night, Action<string> install, UpdateCheckResult startupResult)
+        internal UpdateForm(string root, string node, bool night, Func<string, Task> install, UpdateCheckResult startupResult)
         {
             _root = root;
             _node = node;
@@ -322,7 +329,8 @@ namespace AkiEFB.Bridge
 
             if (night)
             {
-                _cBg = Color.FromArgb(16, 18, 23);
+                _cBg = Color.FromArgb(14, 17, 22);
+                _tint = Color.FromArgb(28, 38, 52);
                 _cCard = Color.FromArgb(24, 27, 34);
                 _cLine = Color.FromArgb(44, 50, 60);
                 _cText = Color.FromArgb(230, 234, 240);
@@ -338,6 +346,7 @@ namespace AkiEFB.Bridge
             else
             {
                 _cBg = Color.FromArgb(243, 246, 250);
+                _tint = Color.FromArgb(231, 239, 246);
                 _cCard = Color.FromArgb(255, 255, 255);
                 _cLine = Color.FromArgb(220, 227, 237);
                 _cText = Color.FromArgb(27, 36, 48);
@@ -353,201 +362,157 @@ namespace AkiEFB.Bridge
 
             Text = startupResult != null ? "AkiEFB · Update Available" : "AkiEFB · Software Update";
             StartPosition = FormStartPosition.Manual;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Segoe UI", 9.5f);
-            ClientSize = new Size(548, 452);
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            DoubleBuffered = true;
+            AutoScaleMode = AutoScaleMode.None;
             BackColor = _cBg;
             ForeColor = _cText;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            var layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(24, 20, 24, 20),
-                ColumnCount = 1,
-                RowCount = 6,
-                BackColor = _cBg,
+            _headline = Caption("Checking for updates…", 15f, _cStrong, true);
+            _meta = Caption("", 9.5f, _cMuted, false);
+            _versionBadge = Caption("", 9.5f, _cAccent, true);
+            _versionBadge.TextAlign = ContentAlignment.MiddleCenter;
+            _versionBadge.BackColor = _tint;
+            _notesTitle = Caption("Release notes", 10.5f, _cStrong, true);
+            _notes = new RichTextBox {
+                Multiline = true, ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Vertical,
+                BorderStyle = BorderStyle.None, BackColor = _cCard, ForeColor = _cText,
+                Font = new Font("Microsoft YaHei UI", 10f), DetectUrls = false, TabStop = true,
+                AccessibleName = "Release notes", Text = "Contacting GitHub Releases…",
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // header
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // headline
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // meta
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // release notes card
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // progress
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f)); // footer buttons
-
-            var header = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                AutoSize = true,
-                BackColor = _cBg,
-                Margin = new Padding(0, 0, 0, 8),
-            };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-            var title = new Label
-            {
-                Text = "Software Update",
-                Font = new Font("Segoe UI Semibold", 13.5f),
-                ForeColor = _cStrong,
-                AutoSize = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0),
-            };
-            _versionBadge = new Label
-            {
-                Text = _currentVersion.Length > 0 ? "v" + _currentVersion : "",
-                Font = new Font("Segoe UI", 9f),
-                ForeColor = _cMuted,
-                AutoSize = true,
-                Anchor = AnchorStyles.Right,
-                Margin = new Padding(8, 5, 0, 0),
-            };
-            header.Controls.Add(title, 0, 0);
-            header.Controls.Add(_versionBadge, 1, 0);
-
-            _headline = new Label
-            {
-                Text = "Checking for updates…",
-                Font = new Font("Segoe UI Semibold", 10f),
-                ForeColor = _cText,
-                AutoSize = true,
-                MaximumSize = new Size(498, 0),
-                Margin = new Padding(0, 0, 0, 3),
-            };
-
-            _meta = new Label
-            {
-                Text = "",
-                Font = new Font("Segoe UI", 8.8f),
-                ForeColor = _cMuted,
-                AutoSize = true,
-                MaximumSize = new Size(498, 0),
-                Margin = new Padding(0, 0, 0, 12),
-            };
-
-            var cardBorder = new Panel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(1),
-                BackColor = _cLine,
-                Margin = new Padding(0, 0, 0, 14),
-            };
-            var cardInner = new Panel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(14, 12, 10, 12),
-                BackColor = _cCard,
-            };
-            _notes = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.None,
-                BackColor = _cCard,
-                ForeColor = _cText,
-                Font = new Font("Segoe UI", 9.2f),
-                TabStop = false,
-                Text = "Connecting to GitHub Releases…",
-            };
-            cardInner.Controls.Add(_notes);
-            cardBorder.Controls.Add(cardInner);
-
-            var progressWrap = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 2,
-                AutoSize = true,
-                BackColor = _cBg,
-                Margin = new Padding(0, 0, 0, 12),
-            };
-            progressWrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 6f));
-            progressWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            _progress = new ThemedProgressBar(_cTrack, _cAccent)
-            {
-                Dock = DockStyle.Fill,
-                Margin = new Padding(0),
-            };
-            _progressText = new Label
-            {
-                Text = " ",
-                Font = new Font("Segoe UI", 8.5f),
-                ForeColor = _cMuted,
-                AutoSize = true,
-                MaximumSize = new Size(498, 0),
-                Margin = new Padding(0, 5, 0, 0),
-            };
-            progressWrap.Controls.Add(_progress, 0, 0);
-            progressWrap.Controls.Add(_progressText, 0, 1);
-
-            var footer = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 4,
-                RowCount = 1,
-                BackColor = _cBg,
-                Margin = new Padding(0),
-            };
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-            _check = MakeSecondaryButton("Check again", 112);
-            _check.Margin = new Padding(0);
-
-            _close = MakeSecondaryButton(startupResult != null ? "Not Now" : "Close", 92);
-            _close.Margin = new Padding(0, 0, 10, 0);
-            _close.DialogResult = DialogResult.Cancel;
-
-            _apply = new Button
-            {
-                Text = startupResult != null ? "Update Now" : "Download & Update",
-                Width = 154,
-                Height = 36,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI Semibold", 9.5f),
-                Margin = new Padding(0),
-            };
-            _apply.FlatAppearance.BorderSize = 0;
+            _progress = new ThemedProgressBar(_cTrack, _cAccent);
+            _progressText = Caption("", 9f, _cMuted, false);
+            _progressText.BackColor = _cBg;
+            _check = MakeButton("Check again", false);
+            _close = MakeButton(startupResult != null ? "Not now" : "Close", false);
+            _dismiss = MakeButton("×", false);
+            _dismiss.AccessibleName = "Close";
+            _dismiss.TabStop = false;
+            _dismiss.Font = new Font("Segoe UI", 14f);
+            _apply = MakeButton(startupResult != null ? "Update now" : "Download update", true);
+            Controls.AddRange(new Control[] { _headline, _meta, _versionBadge, _notesTitle, _notes, _progress, _progressText, _dismiss, _check, _close, _apply });
             SetApplyEnabled(false);
-
-            footer.Controls.Add(_check, 0, 0);
-            footer.Controls.Add(_close, 2, 0);
-            footer.Controls.Add(_apply, 3, 0);
-
-            layout.Controls.Add(header, 0, 0);
-            layout.Controls.Add(_headline, 0, 1);
-            layout.Controls.Add(_meta, 0, 2);
-            layout.Controls.Add(cardBorder, 0, 3);
-            layout.Controls.Add(progressWrap, 0, 4);
-            layout.Controls.Add(footer, 0, 5);
-            Controls.Add(layout);
-
             CancelButton = _close;
+            _close.Click += delegate { Close(); };
+            _dismiss.Click += delegate { Close(); };
             _check.Click += delegate { Run("check"); };
             _apply.Click += delegate { Run("prepare"); };
-            FormClosing += delegate(object sender, FormClosingEventArgs e) { if (_busy) e.Cancel = true; };
+            FormClosing += delegate(object sender, FormClosingEventArgs e)
+            {
+                if (_preparing) { e.Cancel = true; return; }
+                _cancel.Cancel();
+            };
             Shown += delegate
             {
                 if (_startupResult != null) ApplyCheckResult(_startupResult, true);
                 else Run("check");
+                _close.Focus();
             };
+        }
+
+        bool _preparing;
+        readonly CancellationTokenSource _cancel = new CancellationTokenSource();
+        float _scale;
+        int _height;
+
+        Label Caption(string text, float size, Color color, bool bold)
+        {
+            return new Label { Text = text, AutoEllipsis = true, UseMnemonic = false,
+                Font = new Font(bold ? "Segoe UI Semibold" : "Segoe UI", size),
+                BackColor = _cCard, ForeColor = color, TextAlign = ContentAlignment.MiddleLeft };
+        }
+
+        Button MakeButton(string text, bool primary)
+        {
+            return new FlightRecoveryForm.RoundedActionButton(text, primary, _cBg,
+                primary ? _cAccent : _cCard, primary ? ControlPaint.Light(_cAccent, .15f) : _tint,
+                primary ? _cAccentDisabled : _cBg, _cLine, primary ? _cBtnText : _cText, _cMuted);
         }
 
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            LayoutCards(DeviceDpi, Owner == null ? Screen.FromControl(this) : Screen.FromControl(Owner));
             Location = FlightRecoveryForm.AnchorToOwner(Owner, Size);
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            LayoutCards(e.DeviceDpiNew, Screen.FromRectangle(e.SuggestedRectangle));
+        }
+
+        void LayoutCards(int dpi, Screen screen)
+        {
+            _scale = dpi / 96f;
+            _height = Math.Max(356, Math.Min(510, (int)((screen.WorkingArea.Height - 28) / _scale)));
+            SuspendLayout();
+            ClientSize = new Size((int)(546 * _scale), (int)(_height * _scale));
+            using (var edge = BridgeForm.Round(ClientRectangle, (int)(16 * _scale)))
+            {
+                Region previous = Region;
+                Region = new Region(edge);
+                if (previous != null) previous.Dispose();
+            }
+            Action<Control,int,int,int,int> place = (c,x,y,w,h) => c.SetBounds(
+                (int)(x*_scale), (int)(y*_scale), (int)(w*_scale), (int)(h*_scale));
+            place(_dismiss, 490, 12, 34, 32);
+            place(_headline, 102, 76, 398, 34);
+            place(_meta, 103, 111, 398, 24);
+            place(_versionBadge, 260, 175, 241, 22);
+            place(_notesTitle, 43, 173, 198, 26);
+            place(_notes, 45, 212, 457, _height - (_progress.Visible ? 331 : 300));
+            place(_progress, 23, _height - 91, 500, 4);
+            place(_progressText, 23, _height - 85, 500, 21);
+            place(_check, 21, _height - 58, 116, 39);
+            place(_close, 258, _height - 58, 96, 39);
+            place(_apply, 362, _height - 58, 163, 39);
+            ResumeLayout();
+            Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x84 && (int)m.Result == 1 && PointToClient(Cursor.Position).Y < 54 * _scale)
+                m.Result = (IntPtr)2; // Let Windows drag the custom title bar.
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (_scale <= 0) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(_scale, _scale);
+            BridgeForm.Fill(g, new Rectangle(0, 0, 545, _height - 1), _cBg, _cLine, 16);
+            BridgeForm.DrawMark(g, new Rectangle(23, 15, 26, 26));
+            using (var font = new Font("Segoe UI Semibold", 16, GraphicsUnit.Pixel))
+            using (var brush = new SolidBrush(_cStrong))
+                g.DrawString("AkiEFB   /   Software update", font, brush, 58, 17);
+            BridgeForm.Fill(g, new Rectangle(22, 56, 502, 94), _cCard, _cLine, 14);
+            BridgeForm.Fill(g, new Rectangle(42, 78, 48, 48), _tint, Color.Transparent, 14);
+            using (var p = new Pen(_headline.ForeColor == _cStrong ? _cAccent : _headline.ForeColor, 2.3f)
+                { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                if (_headline.ForeColor == _cGreen)
+                    g.DrawLines(p, new[] { new Point(55,102), new Point(63,110), new Point(77,94) });
+                else if (_headline.ForeColor == _cRed)
+                {
+                    g.DrawLine(p, 66, 92, 66, 105);
+                    g.DrawLine(p, 66, 111, 66, 112);
+                }
+                else
+                {
+                    g.DrawLine(p, 66, 92, 66, 108);
+                    g.DrawLines(p, new[] { new Point(58,100), new Point(66,92), new Point(74,100) });
+                    g.DrawLine(p, 56, 113, 76, 113);
+                }
+            }
+            BridgeForm.Fill(g, new Rectangle(22, 162, 502, _height - (_progress.Visible ? 266 : 235)), _cCard, _cLine, 14);
+            if (_versionBadge.Visible)
+                BridgeForm.Fill(g, new Rectangle(255, 173, 251, 26), _tint, Color.Transparent, 10);
         }
 
         internal static UpdateCheckResult ParseResult(Dictionary<string, object> evt)
@@ -557,6 +522,7 @@ namespace AkiEFB.Bridge
                 Ahead = GetBool(evt, "ahead"),
                 UpdateAvailable = GetBool(evt, "updateAvailable"),
                 Incremental = GetBool(evt, "incremental"),
+                MetadataOnly = GetBool(evt, "metadataOnly"),
                 Current = GetString(evt, "current"),
                 Version = GetString(evt, "version"),
                 Source = GetString(evt, "source"),
@@ -569,7 +535,7 @@ namespace AkiEFB.Bridge
             };
         }
 
-        internal static UpdateCheckResult CheckQuiet(string root, string node)
+        internal static UpdateCheckResult CheckQuiet(string root, string node, int timeoutMs = 20000)
         {
             if (String.IsNullOrEmpty(root) || String.IsNullOrEmpty(node) || !File.Exists(node)) return null;
             if (!File.Exists(Path.Combine(root, "scripts", "update.mjs"))) return null;
@@ -589,25 +555,31 @@ namespace AkiEFB.Bridge
                 {
                     p.ErrorDataReceived += delegate { };
                     p.BeginErrorReadLine();
+                    var output = p.StandardOutput.ReadToEndAsync();
                     byte[] request = Encoding.UTF8.GetBytes(UpdateInstaller.Json.Serialize(new
                     {
                         root = root,
                         mode = "check",
+                        startup = true,
                         mirror = "",
                     }));
                     p.StandardInput.BaseStream.Write(request, 0, request.Length);
                     p.StandardInput.Close();
 
-                    string line;
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch (InvalidOperationException) { }
+                        return null;
+                    }
+                    if (p.ExitCode != 0 || !output.Wait(1000)) return null;
                     UpdateCheckResult result = null;
-                    while ((line = p.StandardOutput.ReadLine()) != null)
+                    foreach (string line in output.Result.Split('\n'))
                     {
                         if (String.IsNullOrWhiteSpace(line)) continue;
                         var evt = UpdateInstaller.Json.Deserialize<Dictionary<string, object>>(line);
                         if (GetString(evt, "type") == "result") result = ParseResult(evt);
                     }
-                    p.WaitForExit(15000);
-                    return p.ExitCode == 0 ? result : null;
+                    return result;
                 }
             }
             catch { return null; }
@@ -620,6 +592,10 @@ namespace AkiEFB.Bridge
             if (!String.IsNullOrEmpty(r.Version) && r.Version != r.Current) badge = "v" + r.Current + " → v" + r.Version;
             if (!String.IsNullOrEmpty(r.Source)) badge += "  ·  " + r.Source;
             _versionBadge.Text = badge;
+            _versionBadge.Visible = true;
+            _notesTitle.Text = "Release notes";
+            ShowProgress(false);
+            Invalidate();
 
             _progress.SetIdle();
             _progressText.Text = " ";
@@ -627,7 +603,7 @@ namespace AkiEFB.Bridge
             if (r.Ahead)
             {
                 _headline.ForeColor = _cGreen;
-                _headline.Text = "Ahead of latest release (v" + r.Version + ")";
+                _headline.Text = "Ahead of the latest release";
                 _meta.Text = "Current installation v" + r.Current + " is newer than the published release.";
                 SetNotes(FormatReleaseNotes(r.ReleaseNotes, r.Version));
                 SetApplyEnabled(false);
@@ -645,19 +621,21 @@ namespace AkiEFB.Bridge
             else
             {
                 _headline.ForeColor = _cStrong;
-                _headline.Text = r.Current == r.Version
-                    ? "Repair available for v" + r.Version
-                    : startupPrompt
-                        ? "AkiEFB v" + r.Version + " is available — update now?"
-                        : "Update available · v" + r.Version;
+                _headline.Text = r.Current == r.Version ? "Repair available" : "AkiEFB " + r.Version + " is available";
+                _apply.Text = r.Current == r.Version ? "Repair installation" : startupPrompt ? "Update now" : "Download update";
 
-                if (r.Incremental)
+                if (r.MetadataOnly)
+                {
+                    _meta.Text = (r.PackageBytes > 0 ? "Full package " + FormatBytes(r.PackageBytes) + "  ·  " : "")
+                        + "Incremental when available";
+                }
+                else if (r.Incremental)
                 {
                     string filesPart = r.Count + " file" + (r.Count == 1 ? "" : "s");
                     if (r.Removed > 0) filesPart += ", " + r.Removed + " removed";
                     string sizePart = FormatBytes(r.DownloadBytes);
                     if (r.PackageBytes > 0 && r.DownloadBytes < r.PackageBytes)
-                        sizePart += " incremental (full " + FormatBytes(r.PackageBytes) + ")";
+                        sizePart += " delta (full " + FormatBytes(r.PackageBytes) + ")";
                     _meta.Text = filesPart + "  ·  " + sizePart;
                 }
                 else if (r.PackageBytes > 0)
@@ -674,22 +652,11 @@ namespace AkiEFB.Bridge
             }
         }
 
-        Button MakeSecondaryButton(string text, int width)
+
+        void ShowProgress(bool active)
         {
-            var btn = new Button
-            {
-                Text = text,
-                Width = width,
-                Height = 36,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = _cCard,
-                ForeColor = _cText,
-                Font = new Font("Segoe UI", 9.3f),
-                Cursor = Cursors.Hand,
-            };
-            btn.FlatAppearance.BorderColor = _cLine;
-            btn.FlatAppearance.BorderSize = 1;
-            return btn;
+            _progress.Visible = _progressText.Visible = active;
+            _notes.Height = (int)((_height - (active ? 331 : 300)) * _scale);
         }
 
         void SetApplyEnabled(bool enabled)
@@ -776,33 +743,72 @@ namespace AkiEFB.Bridge
             try { return Convert.ToInt32(value); } catch { return 0; }
         }
 
-        void UI(Action action) { if (!IsDisposed) BeginInvoke(action); }
+        void UI(Action action)
+        {
+            if (_cancel.IsCancellationRequested) return;
+            try { BeginInvoke(new Action(delegate { if (!IsDisposed && !_cancel.IsCancellationRequested) action(); })); }
+            catch (InvalidOperationException) { /* Closed while checking. */ }
+        }
 
         void SetNotes(string text)
         {
             _notes.Text = text;
-            _notes.SelectionStart = 0;
-            _notes.SelectionLength = 0;
+            // Native RichEdit can otherwise change the entire paragraph's font after a CJK bullet.
+            _notes.SelectAll();
+            _notes.SelectionFont = _notes.Font;
+            _notes.SelectionColor = _cText;
+            _notes.SelectionRightIndent = 5;
+            string[] lines = _notes.Lines;
+            int offset = 0;
+            using (var heading = new Font(_notes.Font, FontStyle.Bold))
+            {
+                for (int i = 0; i < lines.Length - 1 && i < 200; i++)
+                {
+                    string line = lines[i];
+                    if (line.Length > 0 && !line.StartsWith("• ") && lines[i + 1].StartsWith("• "))
+                    {
+                        _notes.Select(offset, line.Length);
+                        _notes.SelectionFont = heading;
+                        _notes.SelectionColor = _cAccent;
+                    }
+                    offset += line.Length + 1;
+                }
+            }
+            _notes.Select(0, 0);
+            _notes.ScrollToCaret();
         }
 
-        void Run(string mode)
+        async void Run(string mode)
         {
             if (_busy) return;
             _busy = true;
+            _preparing = mode == "prepare";
             SetSecondaryEnabled(_check, false);
-            SetSecondaryEnabled(_close, false);
+            SetSecondaryEnabled(_close, !_preparing);
+            _dismiss.Enabled = !_preparing;
             SetApplyEnabled(false);
 
-            bool preparing = mode == "prepare";
-            _headline.ForeColor = _cText;
+            bool preparing = _preparing;
+            _headline.ForeColor = _cStrong;
+            ShowProgress(true);
+            if (!preparing)
+            {
+                _versionBadge.Visible = false;
+                _meta.Text = _currentVersion.Length > 0 ? "Installed version " + _currentVersion : "";
+                _notesTitle.Text = "Release notes";
+                SetNotes("Checking published versions and installed files…");
+            }
+            Invalidate();
             _headline.Text = preparing ? "Downloading update…" : "Checking for updates…";
             _progressText.Text = preparing ? "Preparing download…" : "Contacting GitHub Releases…";
             _progress.SetIndeterminate();
 
             string stickyMirror = _lastMirror;
-            new Thread(delegate()
+            string job = null;
+            UpdateCheckResult result = null;
+            try
             {
-                try
+                await Task.Run(delegate
                 {
                     var info = new ProcessStartInfo(_node, "\"scripts/update.mjs\"")
                     {
@@ -815,6 +821,10 @@ namespace AkiEFB.Bridge
                         StandardOutputEncoding = Encoding.UTF8,
                     };
                     using (var p = Process.Start(info))
+                    using (_cancel.Token.Register(delegate
+                    {
+                        try { if (!preparing && !p.HasExited) p.Kill(); } catch (Exception) { }
+                    }))
                     {
                         p.ErrorDataReceived += delegate { };
                         p.BeginErrorReadLine();
@@ -828,7 +838,6 @@ namespace AkiEFB.Bridge
                         p.StandardInput.Close();
 
                         string line;
-                        bool completed = false;
                         while ((line = p.StandardOutput.ReadLine()) != null)
                         {
                             if (String.IsNullOrWhiteSpace(line)) continue;
@@ -854,54 +863,51 @@ namespace AkiEFB.Bridge
                                     }
                                 });
                             }
-                            if (type == "result")
-                            {
-                                completed = true;
-                                UpdateCheckResult parsed = ParseResult(evt);
-                                UI(delegate { ApplyCheckResult(parsed, false); });
-                            }
-                            if (type == "prepared")
-                            {
-                                completed = true;
-                                string job = GetString(evt, "job");
-                                UI(delegate
-                                {
-                                    _progress.SetProgress(1.0);
-                                    _progressText.Text = "Verified. Restarting launcher to apply update…";
-                                    _busy = false;
-                                    _install(job);
-                                    Close();
-                                });
-                            }
+                            if (type == "result") result = ParseResult(evt);
+                            if (preparing && type == "prepared") job = GetString(evt, "job");
                         }
                         p.WaitForExit();
-                        if (p.ExitCode != 0 || !completed) throw new IOException("The update did not finish. Try again.");
+                        if (p.ExitCode != 0 || (result == null && String.IsNullOrEmpty(job))) throw new IOException("The update did not finish. Try again.");
                     }
-                }
-                catch (Exception e)
+                });
+                if (_cancel.IsCancellationRequested) return;
+                if (result != null) ApplyCheckResult(result, false);
+                else
                 {
-                    string message = e.Message;
-                    UI(delegate
-                    {
-                        _progress.SetIdle();
-                        _progressText.Text = " ";
-                        _headline.ForeColor = _cRed;
-                        _headline.Text = preparing ? "Update failed" : "Unable to check for updates";
-                        _meta.Text = "No installed files were modified.";
-                        SetNotes(message);
-                        SetApplyEnabled(false);
-                    });
+                    _progress.SetProgress(1.0);
+                    _progressText.Text = "Verified. Preparing to restart…";
+                    await _install(job);
+                    _preparing = false;
+                    Form owner = Owner;
+                    Close();
+                    if (owner != null) owner.Close();
                 }
-                finally
+            }
+            catch (Exception e)
+            {
+                if (_cancel.IsCancellationRequested) return;
+                _progress.SetIdle();
+                ShowProgress(false);
+                _versionBadge.Visible = false;
+                _notesTitle.Text = "Details";
+                _progressText.Text = "";
+                _headline.ForeColor = _cRed;
+                _headline.Text = preparing ? "Update failed" : "Unable to check for updates";
+                _meta.Text = "No installed files were modified.";
+                SetNotes(e.Message);
+                SetApplyEnabled(false);
+                Invalidate();
+            }
+            finally
+            {
+                _busy = _preparing = false;
+                if (!_cancel.IsCancellationRequested)
                 {
-                    UI(delegate
-                    {
-                        _busy = false;
-                        SetSecondaryEnabled(_check, true);
-                        SetSecondaryEnabled(_close, true);
-                    });
+                    _dismiss.Enabled = true;
+                    SetSecondaryEnabled(_check, true);
+                    SetSecondaryEnabled(_close, true);
                 }
-            }) { IsBackground = true }.Start();
+            }
         }
     }
 }

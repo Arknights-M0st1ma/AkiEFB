@@ -5,6 +5,7 @@ export const VATSIM_PREFS_EVENT = 'akiefb:vatsim-prefs';
 const STORAGE_ENABLED = 'akiefb-vatsim-traffic';
 const STORAGE_DETAILED = 'akiefb-vatsim-detailed';
 const DEG_TO_RAD = Math.PI / 180;
+const TRAFFIC_MAX_AGE_MS = 90_000;
 
 function readBool(key, fallback) {
   try {
@@ -45,15 +46,16 @@ export function setTrafficPrefs(partial) {
 }
 
 export function isTrafficOnGround(pilot, { groundElevationFt = null } = {}) {
+  if (typeof pilot?.onGround === 'boolean') return pilot.onGround;
   const gs = Number(pilot?.groundspeed);
   const alt = Number(pilot?.altitude);
   if (!Number.isFinite(gs)) return false;
   if (Number.isFinite(groundElevationFt) && Number.isFinite(alt)) {
     return gs <= 45 && alt <= groundElevationFt + 500;
   }
-  // Fixed-wing airborne traffic flies well above 40 kt; capping at 14,500 ft covers
+  // VATSIM V3 normally only supplies MSL altitude and speed. The altitude cutoff covers
   // high-elevation airports (e.g. KDEN, MMMX, SLLP) without hiding paused cruise aircraft.
-  return gs <= 40 && (!Number.isFinite(alt) || alt <= 14500);
+  return gs <= 45 && (!Number.isFinite(alt) || alt <= 14500);
 }
 
 export function formatTrafficAltitude(altitudeFt) {
@@ -64,22 +66,27 @@ export function formatTrafficAltitude(altitudeFt) {
   return `${Math.max(0, Math.round(alt))}ft`;
 }
 
-export function formatTrafficLabel(pilot, detailed = false, { surface = false } = {}) {
-  const alt = formatTrafficAltitude(pilot.altitude);
-  const primary = pilot.callsign;
-  if (!detailed) return { primary, details: surface ? [] : [alt] };
-  const details = [];
-  const line2 = [
-    alt,
-    pilot.aircraft || '',
-    Number.isFinite(pilot.groundspeed) ? `${pilot.groundspeed}kt` : '',
-    Number.isFinite(pilot.heading) ? `${String(pilot.heading).padStart(3, '0')}°` : '',
-  ].filter(Boolean).join(' · ');
-  if (line2) details.push(line2);
-  const routePart = pilot.departure || pilot.arrival ? `${pilot.departure || '—'} → ${pilot.arrival || '—'}` : '';
-  const line3 = [routePart, pilot.transponder ? `SQ ${pilot.transponder}` : ''].filter(Boolean).join(' · ');
-  if (line3) details.push(line3);
-  return { primary, details };
+export function trafficHeading(heading) {
+  if (!Number.isFinite(heading)) return '';
+  return String((Math.round(heading) % 360 + 360) % 360).padStart(3, '0') + '°';
+}
+
+export function formatTrafficLabel(pilot, detailed = false, { groundElevationFt } = {}) {
+  const grounded = isTrafficOnGround(pilot, { groundElevationFt });
+  const label = {
+    primary: pilot.callsign,
+    aircraft: pilot.aircraft || '—',
+    altitude: grounded ? null : formatTrafficAltitude(pilot.altitude),
+    details: [],
+  };
+  if (detailed) {
+    const route = pilot.departure || pilot.arrival ? `${pilot.departure || '—'} → ${pilot.arrival || '—'}` : '';
+    const squawk = pilot.transponder ? `SQ ${pilot.transponder}` : '';
+    const motion = [Number.isFinite(pilot.groundspeed) ? `${pilot.groundspeed}kt` : '',
+      trafficHeading(pilot.heading)].filter(Boolean).join(' · ');
+    label.details = grounded ? [route, [motion, squawk].filter(Boolean).join(' · ')] : [route, squawk, motion];
+  }
+  return label;
 }
 
 function advancePosition(lat, lon, headingDeg, groundspeedKt, dtSec) {
@@ -117,6 +124,8 @@ function lerpLon(fromLon, toLon, t) {
  */
 export function createTrafficTracker({ blendMs = 1200, maxExtrapolateSec = 18 } = {}) {
   const entries = new Map();
+  let motionUntil = 0;
+  let frozenAt = null;
 
   function positionOf(entry, nowMs) {
     const elapsedSec = Math.max(0, Math.min(maxExtrapolateSec, (nowMs - entry.receivedAt) / 1000));
@@ -141,14 +150,19 @@ export function createTrafficTracker({ blendMs = 1200, maxExtrapolateSec = 18 } 
 
   function ingest(pilots, nowMs = Date.now()) {
     const nextKeys = new Set();
+    motionUntil = 0;
     for (const pilot of pilots ?? []) {
       const key = `${pilot.cid}:${pilot.callsign}`;
       nextKeys.add(key);
+      if (pilot.groundspeed >= 3) motionUntil = Math.max(motionUntil, nowMs + maxExtrapolateSec * 1000);
       const prev = entries.get(key);
       if (prev) {
-        const cur = positionOf(prev, nowMs);
+        const cur = positionOf(prev, frozenAt ?? nowMs);
         // Only blend if the displacement is reasonable (< 0.5 deg); teleports snap cleanly.
         const jump = Math.hypot(pilot.lat - cur.lat, pilot.lon - cur.lon);
+        if (jump < 0.5 && (jump > 0 || pilot.heading !== cur.heading)) {
+          motionUntil = Math.max(motionUntil, nowMs + blendMs);
+        }
         entries.set(key, {
           pilot,
           receivedAt: nowMs,
@@ -171,12 +185,13 @@ export function createTrafficTracker({ blendMs = 1200, maxExtrapolateSec = 18 } 
     for (const key of entries.keys()) {
       if (!nextKeys.has(key)) entries.delete(key);
     }
+    frozenAt = null;
   }
 
   function sample(nowMs = Date.now()) {
     const out = [];
     for (const entry of entries.values()) {
-      const pos = positionOf(entry, nowMs);
+      const pos = positionOf(entry, frozenAt ?? nowMs);
       out.push({
         ...entry.pilot,
         lat: pos.lat,
@@ -187,18 +202,13 @@ export function createTrafficTracker({ blendMs = 1200, maxExtrapolateSec = 18 } 
     return out;
   }
 
-  function hasMotion() {
-    for (const entry of entries.values()) {
-      if (entry.pilot.groundspeed >= 3) return true;
-    }
-    return false;
-  }
-
   return {
     ingest,
     sample,
-    hasMotion,
-    clear: () => entries.clear(),
+    hasMotion: (nowMs = Date.now()) => nowMs < motionUntil,
+    get motionUntil() { return motionUntil; },
+    freeze(nowMs = Date.now()) { frozenAt ??= nowMs; motionUntil = 0; },
+    clear() { entries.clear(); frozenAt = null; motionUntil = 0; },
     get size() { return entries.size; },
   };
 }
@@ -214,15 +224,35 @@ export function createTrafficPoller({
   let active = false;
   let timer = null;
   let debounceTimer = null;
+  let stateTimer = null;
   let controller = null;
-  let lastMeta = { count: 0, total: 0, updatedAt: null, error: null };
+  let lastMeta = { count: 0, total: 0, updatedAt: null, stale: false, error: null };
+
+  function clearTraffic(error = null) {
+    clearTimeout(stateTimer);
+    stateTimer = null;
+    tracker.clear();
+    lastMeta = { count: 0, total: 0, updatedAt: null, stale: false, error };
+    onUpdate?.(tracker, lastMeta);
+  }
+
+  // Both maps start/stop their animation loops on updates, including while a fetch is stalled.
+  function publish() {
+    clearTimeout(stateTimer);
+    const now = Date.now();
+    const expires = lastMeta.updatedAt + TRAFFIC_MAX_AGE_MS;
+    if (lastMeta.updatedAt == null || now >= expires) return clearTraffic('Traffic expired');
+    const next = tracker.hasMotion(now) ? Math.min(tracker.motionUntil, expires) : expires;
+    stateTimer = setTimeout(publish, next - now);
+    onUpdate?.(tracker, lastMeta);
+  }
 
   async function fetchNow() {
     if (!active || !getTrafficPrefs().enabled) return;
     const bounds = getBounds?.();
     if (!bounds) return;
     controller?.abort();
-    controller = new AbortController();
+    const request = controller = new AbortController();
     const params = new URLSearchParams({
       west: bounds.west.toFixed(4),
       south: bounds.south.toFixed(4),
@@ -235,18 +265,27 @@ export function createTrafficPoller({
     try {
       const response = await fetch(`/api/vatsim/traffic?${params}`, {
         cache: 'no-store',
-        signal: controller.signal,
+        signal: request.signal,
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
-      if (!active || !getTrafficPrefs().enabled) return;
-      tracker.ingest(data.pilots ?? [], Date.now());
-      lastMeta = { count: data.count ?? 0, total: data.total ?? 0, updatedAt: data.updatedAt ?? null, error: null };
-      onUpdate?.(tracker, lastMeta);
+      if (request.signal.aborted || !active || !getTrafficPrefs().enabled) return;
+      if (!Number.isFinite(data.updatedAt) || !Array.isArray(data.pilots)) throw new Error('Invalid traffic feed');
+      const now = Date.now();
+      const updatedAt = Math.min(now, data.updatedAt);
+      if (now - updatedAt >= TRAFFIC_MAX_AGE_MS) return clearTraffic('Traffic expired');
+      if (data.stale || (lastMeta.stale && updatedAt <= lastMeta.updatedAt)) {
+        // A cached response can only freeze existing targets, never revive or extend them.
+        tracker.freeze(now);
+        lastMeta = { ...lastMeta, stale: true };
+      } else {
+        tracker.ingest(data.pilots, updatedAt);
+        lastMeta = { count: data.pilots.length, total: data.total ?? 0, updatedAt, stale: false, error: null };
+      }
+      publish();
     } catch (error) {
-      if (error?.name === 'AbortError') return;
-      lastMeta = { ...lastMeta, error: error.message || 'Unavailable' };
-      onUpdate?.(tracker, lastMeta);
+      if (request.signal.aborted || !active || !getTrafficPrefs().enabled) return;
+      clearTraffic(error.message || 'Unavailable');
     }
   }
 
@@ -256,6 +295,7 @@ export function createTrafficPoller({
   }
 
   function stop() {
+    const wasActive = active;
     active = false;
     clearInterval(timer);
     timer = null;
@@ -263,17 +303,13 @@ export function createTrafficPoller({
     debounceTimer = null;
     controller?.abort();
     controller = null;
+    if (wasActive) clearTraffic();
   }
 
   function setActive(next) {
     const want = Boolean(next) && getTrafficPrefs().enabled;
     if (!want) {
       stop();
-      if (!getTrafficPrefs().enabled) {
-        tracker.clear();
-        lastMeta = { count: 0, total: 0, updatedAt: null, error: null };
-        onUpdate?.(tracker, lastMeta);
-      }
       return;
     }
     const wasActive = active;

@@ -18,7 +18,9 @@ import {
   predictCtrEntry,
   setCtrPrefs,
   shouldRunCtrEntryAlerts,
+  tuneCom1Standby,
 } from '../public/vatsim-ctr-client.js';
+import { hideCtrEntryPopup, showCtrEntryPopup } from '../public/live-ui.js';
 import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
 
@@ -232,6 +234,69 @@ test('parseComFrequency validates VHF range, 8.33 kHz spacing, and encodes Hz / 
   assert.equal(isValidComFrequency('137.000'), false);
   assert.equal(isValidComFrequency('122.801'), false);
   assert.throws(() => parseComFrequency('abc'));
+});
+
+test('COM1 tuning needs both an HTTP success and an explicit positive acknowledgement', async () => {
+  const tune = response => tuneCom1Standby('132.450', async () => response);
+  await assert.rejects(tune(Response.json({ ok: false, error: 'Write failed' })), /Write failed/);
+  await assert.rejects(tune(Response.json({ ok: true }, { status: 503 })), /HTTP 503/);
+  for (const reply of [null, {}, { ok: 'true' }, { ok: false }]) {
+    await assert.rejects(tune(Response.json(reply)), /not confirmed/);
+  }
+  await assert.rejects(tune(new Response(null, { status: 204 })), /not confirmed/);
+  const ack = { ok: true, frequency: '132.450' };
+  assert.deepEqual(await tune(Response.json(ack)), ack);
+});
+
+test('CTR tuning keeps the popup visible, retries after errors and ignores obsolete responses', async t => {
+  const original = globalThis.document;
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, addEventListener(type, fn) { this[type] = fn; } });
+    return elements.get(id);
+  };
+  globalThis.document = { getElementById: get };
+  t.after(() => {
+    hideCtrEntryPopup();
+    if (original) globalThis.document = original;
+    else delete globalThis.document;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = [];
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => pending.push(resolve)));
+  const popup = get('ctr-entry-popup'), button = get('ctr-entry-tune'), status = get('ctr-entry-status');
+  const first = { sector: { callsign: 'FIRST_CTR', frequency: '132.450' } };
+  const second = { sector: { callsign: 'SECOND_CTR', frequency: '133.450' } };
+  showCtrEntryPopup(first);
+  const attempt = button.click();
+  t.mock.timers.tick(11_000);
+  assert.equal(popup.hidden, false);
+  assert.equal(button.disabled, true);
+  pending.shift()(Response.json({ ok: false, error: 'Write failed' }));
+  await attempt;
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, 'Write failed');
+  assert.equal(button.disabled, false);
+  t.mock.timers.tick(9999);
+  assert.equal(popup.hidden, false);
+  t.mock.timers.tick(1);
+  assert.equal(popup.hidden, true);
+
+  showCtrEntryPopup(first);
+  const stale = button.click();
+  showCtrEntryPopup(second);
+  const current = button.click();
+  pending.shift()(Response.json({ ok: true }));
+  await stale;
+  assert.match(button.textContent, /Tuning 133\.450/);
+  assert.equal(button.disabled, true);
+  t.mock.timers.tick(4000);
+  assert.equal(popup.hidden, false);
+  pending.shift()(Response.json({ ok: true }));
+  await current;
+  assert.match(button.textContent, /Tuned 133\.450/);
+  t.mock.timers.tick(3500);
+  assert.equal(popup.hidden, true);
 });
 
 test('XPlaneService.tuneCom1Standby resolves 8.33 kHz dataref and PATCHes kHz integer value', async () => {

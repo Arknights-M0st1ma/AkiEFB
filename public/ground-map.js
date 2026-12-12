@@ -1,31 +1,29 @@
 // Canvas airport map with local geometry, runways, stands and own aircraft.
 import { bindMapGestures } from '/map-gestures.js';
+import { appendTrackDelta } from '/chart-flight.js';
 import { paletteFor } from '/map-palette.js';
-import { formatTrafficLabel } from '/vatsim-client.js';
+import { paintTraffic, trafficKey, trafficTagAt, trafficTargets } from '/traffic-display.js';
 import {
   REF_ZOOM, alongLine, createFrame, findStand, fitView, metersPerPixel, placeLabels, ringCenter, runwayOutline, standIdent, taxiwayName,
 } from '/ground-model.js';
 
 const FONT = '"EFB Sans", Arial, sans-serif';
-// The airline theme publishes [data-theme-tone]; "day" switches to the pale chart palette.
 const paletteNow = () => paletteFor(document.documentElement.dataset.themeTone);
 // Layer styles store palette keys, so a tone change repaints without recompiling geometry.
 const textStyles = colors => ({
-  runway: { font: `700 13px ${FONT}`, color: colors.labelRunway },
-  taxiway: { font: `700 12px ${FONT}`, color: colors.labelTaxiway },
-  terminal: { font: `700 11px ${FONT}`, color: colors.labelTerminal },
-  apron: { font: `500 10px ${FONT}`, color: colors.labelApron },
+  runway: { font: `700 14px ${FONT}`, color: colors.labelRunway, fill: colors.labelRunwayFill, edge: colors.labelRunwayEdge, pad: 6 },
+  taxiway: { font: `700 12px ${FONT}`, color: colors.labelTaxiway, fill: colors.labelTaxiwayFill, edge: colors.labelTaxiwayEdge, pad: 4 },
+  terminal: { font: `700 12px ${FONT}`, color: colors.labelTerminal },
+  apron: { font: `500 11px ${FONT}`, color: colors.labelApron },
   deicing: { font: `700 11px ${FONT}`, color: colors.labelDeicing },
   hotspot: { font: `700 11px ${FONT}`, color: colors.labelHotspot },
-  stand: { font: `400 11px ${FONT}`, color: colors.labelStand, fill: colors.labelStandFill, edge: colors.labelStandEdge },
-  selected: { font: `700 13px ${FONT}`, color: colors.labelSelected, fill: colors.labelSelectedFill, edge: colors.labelSelectedEdge },
+  stand: { font: `500 11px ${FONT}`, color: colors.labelStand, fill: colors.labelStandFill, edge: colors.labelStandEdge },
+  selected: { font: `700 14px ${FONT}`, color: colors.labelSelected, fill: colors.labelSelectedFill, edge: colors.labelSelectedEdge, pad: 6 },
   aircraft: { font: `700 12px ${FONT}`, color: colors.labelAircraft },
 });
 const MIN_ZOOM = { runway: 11.5, taxiway: 14.25, terminal: 14.4, hotspot: 14.4, apron: 15.4, deicing: 15.4, stand: 14.6, standDot: 13.8 };
 // Unit airliner, nose up, one aircraft length tall.
 const AIRCRAFT = new Path2D('M0 -.5L.06 -.38L.06 -.1L.5 .08L.5 .15L.06 .06L.05 .32L.18 .42L.18 .47L0 .43L-.18 .47L-.18 .42L-.05 .32L-.06 .06L-.5 .15L-.5 .08L-.06 -.1L-.06 -.38Z');
-// Minimalist directional chevron arrow for VATSIM traffic targets.
-const TRAFFIC_ARROW = new Path2D('M0 -.5L.38 .42L0 .18L-.38 .42Z');
 
 export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
   const context = canvas.getContext('2d');
@@ -35,13 +33,22 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
   let trafficList = [], trafficDetailed = false, trafficHits = [], inspectedTrafficKey = null;
   let width = 0, height = 0, ratio = 1;
   const measured = new Map();
+  let surface = null, lastSurface = null;
+
+  function releaseSurface() {
+    if (surface) surface.width = 0;
+    surface = lastSurface = null;
+  }
 
   function resize() {
     const rect = box.getBoundingClientRect();
     ratio = Math.min(2, window.devicePixelRatio || 1);
     width = Math.round(rect.width); height = Math.round(rect.height);
     const w = Math.max(1, Math.round(width * ratio)), h = Math.max(1, Math.round(height * ratio));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    if (canvas.width !== w || canvas.height !== h) {
+      releaseSurface();
+      canvas.width = w; canvas.height = h;
+    }
   }
 
   function grow(x, y) {
@@ -107,7 +114,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       fillLayer('blastpad', 'blastpad', { fill: 'blastPad' });
       fillLayer('stopway', 'blastpad', { fill: 'blastPad' });
       fillLayer('runwaydisplacedarea', 'displaced', { fill: 'displaced' });
-      fillLayer('runwayelement', 'runway', { fill: 'runway', stroke: 'runwayEdge', width: 1 });
+      fillLayer('runwayelement', 'runway', { fill: 'runway', stroke: 'runwayEdge', width: 1.3 });
       fillLayer('runwayintersection', 'runway-intersection', { fill: 'runway' });
       fillLayer('runwaymarking', 'marking', { fill: 'marking', minZoom: 13.5 });
       fillLayer('finalapproachandtakeoffarea', 'fato', { fill: 'fato', stroke: 'fatoLine', width: 1 });
@@ -128,18 +135,18 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
         }
       }
       strokeLayer('standguidanceline', () => ['standline', { stroke: 'standLine', width: 1, minZoom: 15 }]);
-      strokeLayer('runwayexitline', () => ['exitline', { stroke: 'exitLine', width: 1, minZoom: 14 }]);
+      strokeLayer('runwayexitline', () => ['exitline', { stroke: 'exitLine', width: 1.4, minZoom: 14 }]);
       strokeLayer('taxiwayguidanceline', item => {
         const color = item.p?.color, dashed = item.p?.style === 1;
         if (color === 1) return ['guidance-orange', { stroke: 'guidanceOrange', width: 1.5 }];
         if (color === 2) return ['guidance-blue', { stroke: 'guidanceBlue', width: 1.5 }];
         if (dashed) return ['guidance-white', { stroke: 'guidanceWhite', width: 1, dash: [4, 4] }];
-        return ['guidance', { stroke: 'guidance', width: 1.15, round: true }];
+        return ['guidance', { stroke: 'guidance', width: 1.45, round: true }];
       });
       strokeLayer('taxiwayintersectionmarking', () => ['intersection', { stroke: 'intersection', width: 1, dash: [3, 4], minZoom: 15 }]);
       strokeLayer('taxiwayholdingposition', item => item.p?.catstop === 2
-        ? ['holding-lowvis', { stroke: 'holdingLowVis', width: 1.4, minZoom: 14 }]
-        : ['holding', { stroke: 'holding', width: 1.4, minZoom: 14 }]);
+        ? ['holding-lowvis', { stroke: 'holdingLowVis', width: 2.2, minZoom: 14 }]
+        : ['holding', { stroke: 'holding', width: 2.2, minZoom: 14 }]);
       fillLayer('hotspot', 'hotspot', { fill: 'hotspotFill', stroke: 'hotspot', width: 1.2, dash: [5, 4] }, false);
 
       for (const item of layout.taxiwayguidanceline ?? []) {
@@ -168,7 +175,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     }
 
     // Little Navmap runways: the base map without Navigraph, and runway idents in both modes.
-    const runwayStyle = { fill: 'runway', stroke: 'runwayEdge', width: 1 };
+    const runwayStyle = { fill: 'runway', stroke: 'runwayEdge', width: 1.3 };
     for (const runway of data.runways ?? []) {
       const outline = runwayOutline(frame, runway);
       if (!outline) continue;
@@ -214,7 +221,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
           }
           return threshold;
         });
-        const centerline = group('lnm-centerline', { stroke: 'marking', width: .55, widthM: .9, dashM: [30, 20], minZoom: 13 });
+        const centerline = group('lnm-centerline', { stroke: 'marking', width: .9, widthM: .9, dashM: [30, 20], minZoom: 13 });
         const inset = Math.min(38 * unit, Math.hypot(thresholds[1][0] - thresholds[0][0], thresholds[1][1] - thresholds[0][1]) / 3);
         centerline.moveTo(thresholds[0][0] + dx * inset, thresholds[0][1] + dy * inset);
         centerline.lineTo(thresholds[1][0] - dx * inset, thresholds[1][1] - dy * inset);
@@ -257,26 +264,25 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
 
   function measure(label) {
     const style = label.style;
-    const key = style.font + '|' + label.text;
+    const pad = style.pad ?? 3;
+    const key = style.font + '|' + pad + '|' + label.text;
     if (!measured.has(key)) {
       context.font = style.font;
-      measured.set(key, { width: context.measureText(label.text).width + 6, height: parseFloat(style.font.split(' ')[1]) + 4 });
+      measured.set(key, { width: Math.ceil(context.measureText(label.text).width) + pad * 2, height: parseFloat(style.font.split(' ')[1]) + pad + 2 });
     }
     return measured.get(key);
   }
 
-  function draw() {
-    resize();
-    const colors = paletteNow(), styles = textStyles(colors);
+  function drawSurface(colors, scale, cx, cy) {
+    // After a repeat draw, reuse the raster for traffic and telemetry. Moving views skip the copy.
+    const same = lastSurface && lastSurface.colors === colors && lastSurface.ratio === ratio
+      && lastSurface.width === width && lastSurface.height === height
+      && lastSurface.scale === scale && lastSurface.cx === cx && lastSurface.cy === cy;
+    if (same && lastSurface.ready) {
+      context.drawImage(surface, 0, 0);
+      return;
+    }
     const paint = key => colors[key] ?? key;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = colors.background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    if (!data || !frame || width < 2 || height < 2) return;
-    if (needsFit || !view) { view = fitView(frame, bounds, width, height); needsFit = false; }
-    const scale = 2 ** (view.zoom - REF_ZOOM);
-    const [cx, cy] = frame.toLocal(view.lat, view.lon);
-    const screen = (x, y) => [(x - cx) * scale + width / 2, (y - cy) * scale + height / 2];
     context.setTransform(ratio * scale, 0, 0, ratio * scale, ratio * (width / 2 - cx * scale), ratio * (height / 2 - cy * scale));
     context.lineJoin = 'round';
     for (const entry of groups) {
@@ -296,6 +302,35 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
         context.stroke(entry.path);
       }
     }
+    lastSurface = { colors, ratio, width, height, scale, cx, cy };
+    // Keep one viewport (at most 16 MiB of RGBA) and leave plain airport maps uncached.
+    if (same && data.layout && canvas.width * canvas.height <= 4 * 1024 * 1024) {
+      if (!surface) {
+        surface = document.createElement('canvas');
+        surface.width = canvas.width; surface.height = canvas.height;
+        surface.addEventListener('contextlost', releaseSurface);
+      }
+      const buffer = surface.getContext('2d');
+      if (buffer) {
+        buffer.drawImage(canvas, 0, 0);
+        lastSurface.ready = true;
+      }
+    }
+  }
+
+  function draw() {
+    resize();
+    const colors = paletteNow(), styles = textStyles(colors);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.fillStyle = colors.background;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!data || !frame || width < 2 || height < 2) return;
+    // Leave room for a horizontal runway designator beyond either threshold.
+    if (needsFit || !view) { view = fitView(frame, bounds, width, height, { padding: 44 }); needsFit = false; }
+    const scale = 2 ** (view.zoom - REF_ZOOM);
+    const [cx, cy] = frame.toLocal(view.lat, view.lon);
+    const screen = (x, y) => [(x - cx) * scale + width / 2, (y - cy) * scale + height / 2];
+    drawSurface(colors, scale, cx, cy);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.setLineDash([]);
 
@@ -315,11 +350,13 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       const selected = label.stand && label.stand === selectedStand;
       if (!selected && view.zoom < (MIN_ZOOM[label.kind] ?? 0)) continue;
       let [x, y] = screen(label.x, label.y);
-      if (label.outward) { x += label.outward[0] * 16; y += label.outward[1] * 16; }
-      if (selected) y -= 20;
-      else if (label.kind === 'stand' && pointStands) y -= 10;
+      if (label.outward) { x += label.outward[0] * 22; y += label.outward[1] * 17; }
+      if (selected) y -= 24;
+      else if (label.kind === 'stand' && pointStands) y -= 11;
+      if (x < 0 || x > width || y < 0 || y > height) continue;
+      // Anchors require the whole sign to fit. A clipped identifier can look like a different taxiway.
       candidates.push({
-        ...label, x, y,
+        ...label, anchors: [[x, y]],
         style: selected ? styles.selected : styles[label.kind],
         priority: selected ? -1 : label.priority,
       });
@@ -343,22 +380,26 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     drawTrack(screen, colors);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
+    const placed = [];
     for (const label of placeLabels(candidates, measure, { width, height, margin: 2 })) {
-      const { style, text, x, y, outward } = label;
+      const { style, text, x, y } = label;
+      const { width: w, height: h } = measure(label);
+      if (trafficList.length) placed.push({
+        kind: style === styles.selected ? 'selected' : label.kind,
+        x0: x - w / 2, y0: y - h / 2, x1: x + w / 2, y1: y + h / 2,
+      });
       context.save();
       context.translate(x, y);
-      if (outward) {
-        const angle = Math.atan2(outward[0], -outward[1]);
-        context.rotate(angle > Math.PI / 2 ? angle - Math.PI : angle < -Math.PI / 2 ? angle + Math.PI : angle);
-      }
       context.font = style.font;
       if (style.fill) {
-        const { width: w, height: h } = measure(label);
+        context.beginPath();
+        if (context.roundRect) context.roundRect(-w / 2, -h / 2, w, h, style === styles.stand ? 5 : 3);
+        else context.rect(-w / 2, -h / 2, w, h);
         context.fillStyle = style.fill;
-        context.fillRect(-w / 2, -h / 2, w, h);
+        context.fill();
         context.strokeStyle = style.edge;
         context.lineWidth = 1;
-        context.strokeRect(-w / 2, -h / 2, w, h);
+        context.stroke();
       } else {
         context.lineWidth = 3;
         context.strokeStyle = colors.halo;
@@ -369,7 +410,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       context.restore();
     }
     // Draw live VATSIM traffic above airport labels and beneath ownship.
-    drawTraffic(screen, colors);
+    drawTraffic(screen, colors, placed);
     // Draw ownship above airport labels and traffic so nothing obscures the user's aircraft.
     if (aircraft) drawAircraft(screen, colors, styles);
   }
@@ -415,73 +456,19 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     context.restore();
   }
 
-  function drawTraffic(screen, colors) {
+  function drawTraffic(screen, colors, obstacles) {
     trafficHits = [];
     if (!trafficList.length) return;
-    const labelFont = `700 10.5px ${FONT}`;
-    const detailFont = `500 9.5px "EFB Mono", monospace`;
-    for (const pilot of trafficList) {
-      const [x, y] = screen(...frame.toLocal(pilot.lat, pilot.lon));
-      if (x < -70 || y < -70 || x > width + 70 || y > height + 70) continue;
-      const size = Math.max(16, Math.min(34, 30 / metersPerPixel(pilot.lat, view.zoom)));
-      const key = `${pilot.cid}:${pilot.callsign}`;
-      if (inspectedTrafficKey === key) {
-        context.save();
-        context.beginPath();
-        context.arc(x, y, Math.max(13, size * 0.62), 0, Math.PI * 2);
-        context.strokeStyle = colors.trafficBody;
-        context.lineWidth = 1.8;
-        context.stroke();
-        context.restore();
-      }
-      context.save();
-      context.translate(x, y);
-      context.rotate((pilot.heading ?? 0) * Math.PI / 180);
-      context.scale(size, size);
-      context.lineJoin = 'miter';
-      context.miterLimit = 3;
-      context.fillStyle = colors.trafficBody;
-      context.fill(TRAFFIC_ARROW);
-      context.strokeStyle = colors.trafficOutline;
-      context.lineWidth = 0.9 / size;
-      context.stroke(TRAFFIC_ARROW);
-      context.restore();
-
-      trafficHits.push({ x, y, radius: Math.max(16, size * 0.65), key, pilot });
-
-      if (view.zoom >= 13.2) {
-        const { primary, details } = formatTrafficLabel(pilot, trafficDetailed, { surface: true });
-        context.save();
-        context.font = labelFont;
-        let boxW = context.measureText(primary).width;
-        if (details.length) {
-          context.font = detailFont;
-          for (const line of details) boxW = Math.max(boxW, context.measureText(line).width);
-        }
-        const padX = 5, padY = 3, lineH = 11.5;
-        const totalW = Math.ceil(boxW + padX * 2);
-        const totalH = Math.ceil(12.5 + details.length * lineH + padY * 2);
-        const bx = Math.round(x + size * 0.42 + 5);
-        const by = Math.round(y - totalH / 2);
-        context.fillStyle = colors.labelTrafficFill;
-        context.strokeStyle = colors.labelTrafficEdge;
-        context.lineWidth = 1;
-        context.fillRect(bx, by, totalW, totalH);
-        context.strokeRect(bx, by, totalW, totalH);
-        context.textAlign = 'left';
-        context.textBaseline = 'top';
-        context.fillStyle = colors.labelTraffic;
-        context.font = labelFont;
-        context.fillText(primary, bx + padX, by + padY);
-        if (details.length) {
-          context.font = detailFont;
-          details.forEach((line, idx) => {
-            context.fillText(line, bx + padX, by + padY + 12.5 + idx * lineH);
-          });
-        }
-        context.restore();
-      }
-    }
+    const project = (lon, lat) => screen(...frame.toLocal(lat, lon));
+    const [x, y] = aircraft ? project(aircraft.lon, aircraft.lat) : [];
+    const own = aircraft && { x, y, radius: Math.max(21, 35 / metersPerPixel(aircraft.lat, view.zoom)) };
+    obstacles.push({ x0: 0, y0: 0, x1: Math.min(width, 380), y1: 105 },
+      { x0: 0, y0: height - 68, x1: width, y1: height },
+      { x0: width - 66, y0: height - 196, x1: width, y1: height });
+    const options = { project, width, height, zoom: view.zoom, own, surface: true, groundElevationFt: data.airport.elevationFt,
+      detailed: trafficDetailed, selected: inspectedTrafficKey, obstacles };
+    trafficHits = trafficTargets(trafficList, options);
+    paintTraffic(context, trafficHits, options, colors);
   }
 
   function drawAircraft(screen, colors, styles) {
@@ -539,10 +526,10 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     getView: () => data && view ? view : null,
     drawView(next) { view = next; following = false; draw(); onUserMove?.(); },
     onTap(x, y) {
-      let best = null, bestDist = Infinity;
+      let best = trafficTagAt(trafficHits, x, y), bestDist = best ? 0 : Infinity;
       for (const hit of trafficHits) {
         const d = Math.hypot(x - hit.x, y - hit.y);
-        if (d <= hit.radius && d < bestDist) { bestDist = d; best = hit; }
+        if (d <= 16 && d < bestDist) { bestDist = d; best = hit; }
       }
       inspectedTrafficKey = best?.key ?? null;
       draw();
@@ -554,20 +541,34 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
 
   new ResizeObserver(() => { if (data) draw(); }).observe(box);
   document.fonts.ready.then(() => { measured.clear(); if (data) draw(); });
-  // The airline theme switches palettes; repaint so the map follows the day tone.
   document.addEventListener('akiefb-theme', () => { if (data) draw(); });
 
   return {
-    setData(next) {
+    setData(next, { preserveView = false } = {}) {
       gestures.finish();
+      releaseSurface();
+      measured.clear();
+      // An asynchronous detail layer may arrive after the pilot has moved or focused the map.
+      const icao = data?.icao ?? data?.airport?.icao;
+      const keep = preserveView && frame && next?.airport && icao && icao === (next.icao ?? next.airport.icao);
+      if (!keep) {
+        trafficHits = [];
+        trafficList = [];
+        inspectedTrafficKey = null;
+        selectedStand = null;
+        touchdown = null;
+        following = false;
+        view = null;
+        needsFit = true;
+      } else if (selectedStand) {
+        const { name, lat, lon } = selectedStand;
+        selectedStand = next.stands?.find(s => s.name === name && s.lat === lat && s.lon === lon)
+          ?? findStand(next.stands ?? [], name, { partial: false });
+      }
       data = next;
-      selectedStand = null;
-      touchdown = null;
-      following = false;
       frame = next?.airport ? createFrame(next.airport.lat, next.airport.lon) : null;
       if (frame) compile();
-      view = null;
-      needsFit = true;
+      else { groups = []; labels = []; }
       draw();
     },
     fit() { if (frame) { gestures.finish(); needsFit = true; following = false; draw(); } },
@@ -585,11 +586,8 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       trackSegments = Array.isArray(segments) ? segments.map(seg => seg.slice()) : [];
       if (data && !gestures.active) draw();
     },
-    appendTrackPoint(point, segmentBreak = false) {
-      if (!Array.isArray(point) || point.length < 2) return;
-      if (segmentBreak || !trackSegments.length) trackSegments.push([point]);
-      else trackSegments.at(-1).push(point);
-      if (data && !gestures.active) draw();
+    appendTrackPoint(summary, previousCount) {
+      if (appendTrackDelta(trackSegments, summary, previousCount) && data && !gestures.active) draw();
     },
     setShowTrack(visible) {
       const next = Boolean(visible);
@@ -600,6 +598,15 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     setTraffic(list, detailed = trafficDetailed) {
       trafficList = Array.isArray(list) ? list : [];
       trafficDetailed = Boolean(detailed);
+      if (inspectedTrafficKey) {
+        const pilot = trafficList.find(p => trafficKey(p) === inspectedTrafficKey);
+        const old = trafficHits.find(hit => hit.key === inspectedTrafficKey)?.pilot;
+        if (!pilot) inspectedTrafficKey = null;
+        if (!pilot || !old || old.onGround !== pilot.onGround || old.aircraft !== pilot.aircraft ||
+            old.altitude !== pilot.altitude || old.groundspeed !== pilot.groundspeed ||
+            Math.round(old.heading) !== Math.round(pilot.heading)) onInspect?.(pilot ?? null);
+      }
+      if (!trafficList.length) trafficHits = [];
       if (data && !gestures.active) draw();
     },
     clearInspection() {
@@ -614,11 +621,12 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     },
     get following() { return following; },
     focusStand(query, options) {
+      const previous = selectedStand;
       selectedStand = findStand(data?.stands ?? [], query, options);
       if (selectedStand) {
         setView({ lat: selectedStand.lat, lon: selectedStand.lon, zoom: Math.max(view?.zoom ?? 17, 17.2) });
         following = false;
-      } else draw();
+      } else if (previous) draw();
       return selectedStand;
     },
     focusTouchdown(point) {

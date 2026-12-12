@@ -21,10 +21,12 @@ function card(notice) {
   header.append(node('h2', title));
   if (caption) header.append(node('span', caption));
   item.append(header);
-  if (notice.summary) item.append(node('p', notice.summary, 'notam-summary'));
-  if (notice.details.length) {
+  if (notice.headline) item.append(node('p', notice.headline, 'notam-headline'));
+  else if (notice.summary) item.append(node('p', notice.summary, 'notam-summary'));
+  const fields = notice.details.filter(([label]) => label !== 'Cancels' || !notice.headline);
+  if (fields.length) {
     const details = node('dl', null, 'notam-details');
-    for (const [label, content] of notice.details) {
+    for (const [label, content] of fields) {
       const field = node('div');
       field.append(node('dt', label), node('dd', content));
       details.append(field);
@@ -32,7 +34,9 @@ function card(notice) {
     item.append(details);
   }
   const raw = node('details', null, 'notam-raw');
-  raw.append(node('summary', 'Original NOTAM'), node('pre', notice.raw));
+  raw.append(node('summary', 'Original NOTAM'));
+  if (notice.headline && notice.summary) raw.append(node('p', notice.summary, 'notam-summary'));
+  raw.append(node('pre', notice.raw));
   item.append(raw);
   return item;
 }

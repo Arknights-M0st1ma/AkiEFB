@@ -149,7 +149,7 @@ namespace AkiEFB.Bridge
                 (int)Math.Round(bg.B + (fg.B - bg.B) * alpha));
         }
 
-        sealed class RoundedActionButton : Button
+        internal sealed class RoundedActionButton : Button
         {
             readonly Color _fill, _hover, _disabled, _border, _text, _disabledText, _parentBg;
             readonly bool _isPrimary;
