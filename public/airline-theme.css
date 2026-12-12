@@ -559,24 +559,17 @@
 [data-airline-theme] .chart-view .chart-inspect button:hover:not(:disabled) {
   background-color: var(--chart-selected);
 }
-[data-airline-theme] .chart-view .chart-traffic-widget button:hover:not(:disabled) {
-  background-color: #233752;
-}
-[data-airline-theme] .chart-view .chart-traffic-widget .chart-traffic-btn[aria-pressed="true"]:hover:not(:disabled) {
-  background-color: #3c3018;
-}
-[data-airline-theme] .chart-view .chart-traffic-widget button:disabled {
-  color: #c2d2e5;
-}
 [data-airline-theme] .gm-view {
   --gm-panel: var(--brand-surface);
   --gm-border: var(--brand-border);
 }
 [data-airline-theme] .gm-view button:hover:not(:disabled) { background: var(--brand-raised); }
 [data-airline-theme] :is(.gm-field input, .gm-field button) { color: var(--brand-text); }
-[data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty, .gm-credits small, .gm-credits a) {
+[data-airline-theme] :is(.gm-stations small, .gm-field, .gm-status p, .gm-empty) {
   color: var(--brand-muted);
 }
+[data-airline-theme] .gm-stations [aria-pressed="true"] small { color: var(--brand-on-accent); }
+[data-airline-theme] .gm-view button[aria-pressed="true"]:hover:not(:disabled) { background: var(--brand-accent); }
 [data-airline-theme] #gm-stand-state[data-state="found"] { color: var(--brand-positive); }
 
 /* ------------------------------------------------------------ basemap tiles

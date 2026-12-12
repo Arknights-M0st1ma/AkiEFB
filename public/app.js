@@ -8,7 +8,7 @@ import { setLogPlan, refreshLog } from '/log-ui.js';
 import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
 import { setArrivalPlan, refreshArrival, arrivalClearance } from '/arrival-ui.js';
-import { setGroundPlan, refreshGround } from '/ground-ui.js';
+import { setGroundPlan, refreshGround, suspendGround } from '/ground-ui.js';
 import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
@@ -362,6 +362,7 @@ function showView(view, airportRole) {
   if(view==='checklist')refreshChecklist();
   if(view==='enroute')refreshEnroute();
   if(view==='ground')refreshGround(airportRole);
+  else if(activeView==='ground')suspendGround();
   if(view==='chart')refreshChart();
   else if(activeView==='chart')suspendChart();
   if(view==='weather')refreshWx();

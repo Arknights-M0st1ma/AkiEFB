@@ -846,7 +846,7 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .gm-map .map-scene>*{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .gm-toolbar{position:absolute;inset:var(--gm-inset) var(--gm-inset) auto;display:grid;gap:6px;pointer-events:none}
 .gm-airports,.gm-stations,.gm-search,.gm-status{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.gm-field,.gm-view button,.gm-status p,.gm-footer{background:var(--gm-panel);border:1px solid var(--gm-border);border-radius:7px}
+.gm-field,.gm-view button,.gm-status p{background:var(--gm-panel);border:1px solid var(--gm-border);border-radius:7px}
 .gm-view button{min-height:38px;padding:0 9px;font-weight:600;white-space:nowrap;pointer-events:auto}
 .gm-view button:hover:not(:disabled){background:#293640}
 .gm-view button[aria-pressed=true]{color:#d4e9cc;border-color:#657e70;background:#2b3b35}
@@ -875,11 +875,34 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .gm-inspect-rows{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;padding:8px 10px;font-size:12px}
 .gm-inspect-rows dt{color:var(--muted,#aeb8c4);font-weight:600}
 .gm-inspect-rows dd{margin:0;font-family:'EFB Mono',monospace;text-align:right;overflow-wrap:anywhere}
-.gm-footer{position:absolute;bottom:var(--gm-inset);left:var(--gm-inset);max-width:calc(100% - 70px);padding:8px 11px;pointer-events:none}
-.gm-footer h1{font-size:15px;line-height:1.3}
-.gm-credits{display:flex;flex-wrap:wrap;column-gap:10px}
-.gm-credits small,.gm-credits a{font-size:11px;color:#adadad}
-.gm-credits a{pointer-events:auto}
+.gm-footer{
+  position:absolute;bottom:var(--gm-inset);left:var(--gm-inset);width:226px;height:26px;
+  color:var(--text);font:400 11.5px/1.3 'EFB Sans',Arial,sans-serif;
+}
+.gm-footer summary{
+  position:relative;display:flex;align-items:center;gap:6px;height:100%;padding:0 7px;cursor:pointer;
+  list-style:none;white-space:nowrap;border-radius:6px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--panel) 94%,transparent);touch-action:manipulation;
+}
+.gm-footer summary::-webkit-details-marker{display:none}
+.gm-footer summary::after{content:"";position:absolute;inset:-8px 0}
+.gm-footer summary:is(:hover,:focus-visible),.gm-footer[open] summary{background:var(--brand-raised,var(--panel));border-color:var(--muted)}
+.gm-footer summary:focus-visible{outline:2px solid var(--brand-accent,var(--green));outline-offset:2px}
+.gm-footer summary svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.gm-footer summary span{color:color-mix(in srgb,var(--text) 55%,var(--muted))}
+.gm-footer summary:has(#gm-detail-state:not([hidden])) #gm-attribution{display:none}
+.gm-info-panel{
+  position:absolute;bottom:calc(100% + 9px);left:0;width:min(292px,calc(100vw - 76px));
+  padding:12px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);
+  box-shadow:0 3px 18px color-mix(in srgb,var(--bg) 24%,transparent);overflow-wrap:anywhere;
+}
+.gm-info-panel h1{font-size:14px;line-height:1.35}
+.gm-info-panel dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:10px 0 0;font-size:12px}
+.gm-info-panel dt{color:var(--muted)}
+.gm-info-panel dd{margin:0;text-align:right}
+.gm-credits{display:flex;flex-wrap:wrap;column-gap:14px;line-height:2}
+.gm-credits:has(a:not([hidden])){margin-top:10px;padding-top:7px;border-top:1px solid var(--line)}
+.gm-credits a{color:var(--text);text-underline-offset:2px}
 dialog .secondary{margin-top:12px;width:100%;padding:12px;border-radius:4px;background:#2c2e35;color:#e3e5ec;font-size:15px}
 
 /* DASH Crew card and its edit dialog. */

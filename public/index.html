@@ -417,6 +417,13 @@
           <button type="button" data-preset="terminal" aria-pressed="false">Terminal</button>
           <button type="button" data-preset="vfr" aria-pressed="false">VFR</button>
         </div>
+        <div class="chart-layer-group chart-traffic-layer">
+          <span class="chart-layer-heading">VATSIM Traffic <span id="chart-traffic-count" hidden></span></span>
+          <div class="chart-traffic-modes" role="group" aria-label="VATSIM traffic">
+            <button type="button" data-traffic-mode="off" aria-pressed="false">Off</button>
+            <button type="button" data-traffic-mode="on" aria-pressed="true">On</button>
+          </div>
+        </div>
         <div class="chart-layer-group">
           <span class="chart-layer-heading">Airways &amp; Nav</span>
           <div class="chart-layer-grid">
@@ -515,14 +522,6 @@
     <dl id="chart-inspect-rows" class="chart-inspect-rows"></dl>
     <div id="chart-inspect-actions" class="chart-inspect-actions" hidden></div>
   </aside>
-  <div id="chart-traffic-widget" class="chart-traffic-widget" role="group" aria-label="VATSIM traffic controls">
-    <button id="chart-traffic-pill" class="chart-traffic-btn" type="button" aria-pressed="true" title="Toggle live VATSIM traffic">
-      <svg class="chart-traffic-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 13.8 8 10.6 2.5 13.8Z"/></svg>
-      <span>VATSIM</span>
-      <span id="chart-traffic-count" class="chart-traffic-count">0</span>
-    </button>
-    <button id="chart-traffic-detail-pill" class="chart-traffic-detail-btn" type="button" aria-pressed="false" title="Switch between compact and detailed traffic labels">Compact</button>
-  </div>
   <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span><span id="chart-radar-credit" class="chart-radar-credit" hidden></span></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
   <div class="map-mode-switch" role="group" aria-label="Map mode">
@@ -586,13 +585,28 @@
     </header>
     <dl id="gm-inspect-rows" class="gm-inspect-rows"></dl>
   </aside>
-  <footer class="gm-footer" id="gm-info" hidden>
-    <h1 id="gm-state"></h1>
-    <div class="gm-credits">
-      <small id="gm-source"></small>
-      <a id="gm-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
-    </div>
-  </footer>
+  <details class="gm-footer" id="gm-info" hidden>
+    <summary id="gm-info-toggle" title="Airport and map sources">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.3"/></svg>
+      <span id="gm-attribution"></span>
+      <span id="gm-detail-state" role="status" hidden>Loading airport detail…</span>
+    </summary>
+    <section class="gm-info-panel" aria-labelledby="gm-state">
+      <h1 id="gm-state"></h1>
+      <div id="gm-sources">
+        <dl>
+          <dt>Navdata</dt><dd id="gm-source"></dd>
+          <dt>Taxiway IDs</dt><dd id="gm-taxi-source"></dd>
+          <dt>Stand IDs</dt><dd id="gm-stand-source"></dd>
+        </dl>
+        <div class="gm-credits">
+          <a id="gm-tile-credit" href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer" hidden>OpenFreeMap</a>
+          <a id="gm-schema-credit" href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer" hidden>© OpenMapTiles</a>
+          <a id="gm-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+        </div>
+      </div>
+    </section>
+  </details>
   <div class="map-mode-switch" role="group" aria-label="Map mode">
     <button id="gm-chart" class="map-mode-btn" type="button" aria-pressed="false" aria-label="Switch to Enroute map">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/></svg>
@@ -996,7 +1010,7 @@
               <input id="settings-map-traffic" type="checkbox" checked>
             </label>
             <label class="settings-switch">
-              <span>Detailed traffic labels</span>
+              <span>Detailed traffic labels on Airport Map</span>
               <input id="settings-map-traffic-detail" type="checkbox">
             </label>
           </div>

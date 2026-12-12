@@ -22,6 +22,30 @@ test('the day tone selects the light palette and the stock map keeps the dark on
   assert.equal(paletteFor('original'), DARK);
 });
 
+test('airport numbers remain legible and taxi guidance stands apart from runway paint in both tones', () => {
+  function luminance(hex) {
+    const [r, g, b] = hex.slice(1).match(/../gu).map(channel => {
+      const s = parseInt(channel, 16) / 255;
+      return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
+    });
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
+  for (const [name, palette] of Object.entries(PALETTES)) {
+    function check(foreground, background, minimum) {
+      const a = luminance(palette[foreground]), b = luminance(palette[background]);
+      const contrast = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      assert.ok(contrast >= minimum, `${name} ${foreground}/${background} contrast ${contrast.toFixed(2)}`);
+    }
+    for (const kind of ['Runway', 'Taxiway', 'Stand', 'Selected']) {
+      check('label' + kind, 'label' + kind + 'Fill', 4.5);
+    }
+    for (const kind of ['Apron', 'Terminal', 'Aircraft', 'Hotspot', 'Deicing']) check('label' + kind, 'halo', 4.5);
+    check('runway', 'taxiway', 3);
+    check('marking', 'runway', 3);
+    check('guidance', 'taxiway', 3);
+  }
+});
+
 test('every palette key the ground map paints exists in both palettes', () => {
   const source = readFileSync(new URL('../public/ground-map.js', import.meta.url), 'utf8');
   const keys = [...source.matchAll(/(?:fill|stroke|casing): '([A-Za-z]+)'/gu)].map(match => match[1]);

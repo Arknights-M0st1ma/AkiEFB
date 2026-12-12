@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createVatsimTraffic, parseVatsimPilots } from '../src/vatsim-traffic.mjs';
 import {
+  createTrafficPoller,
   createTrafficTracker,
   formatTrafficAltitude,
   formatTrafficLabel,
   isTrafficOnGround,
+  trafficHeading,
 } from '../public/vatsim-client.js';
 
 const sampleFeed = {
@@ -87,6 +90,16 @@ test('parseVatsimPilots normalizes aircraft types, coordinates, and flight plan 
   assert.equal(pilots[1].aircraft, 'B789');
 });
 
+test('aircraft codes fall back to the full flight plan, independent of equipment or wake category', () => {
+  const type = flight_plan => parseVatsimPilots({ pilots: [{ ...sampleFeed.pilots[0], flight_plan }] }).pilots[0].aircraft;
+  assert.equal(type({ aircraft_short: 'INVALID', aircraft_faa: '', aircraft: 'B77W/H-SDE2E3' }), 'B77W');
+  assert.equal(type({ aircraft_faa: 'h/b789/l' }), 'B789');
+  assert.equal(type({ aircraft_short: 'A21N', aircraft_faa: 'A320/L' }), 'A21N');
+  assert.equal(type(null), '');
+  assert.equal(trafficHeading(359.8), '000°');
+  assert.equal(trafficHeading(110.234), '110°');
+});
+
 test('createVatsimTraffic caches 15s, filters by bbox & antimeridian, and filters self by CID or callsign fallback', async () => {
   let fetches = 0;
   let clock = 1_000_000;
@@ -137,22 +150,24 @@ test('formatTrafficAltitude and formatTrafficLabel switch cleanly between Compac
 
   const pilot = parseVatsimPilots(sampleFeed).pilots[0];
   const compact = formatTrafficLabel(pilot, false);
-  assert.deepEqual(compact, { primary: 'AFL1700', details: ['FL350'] });
-
-  // Airport Map (surface) compact mode displays Callsign only (no altitude line).
-  const surfaceCompact = formatTrafficLabel(pilot, false, { surface: true });
-  assert.deepEqual(surfaceCompact, { primary: 'AFL1700', details: [] });
+  assert.deepEqual(compact, { primary: 'AFL1700', aircraft: 'B77W', altitude: 'FL350', details: [] });
+  const surfaceCompact = formatTrafficLabel({ ...pilot, groundspeed: 12, altitude: 80 });
+  assert.deepEqual(surfaceCompact, { ...compact, altitude: null });
 
   const detailed = formatTrafficLabel(pilot, true);
   assert.equal(detailed.primary, 'AFL1700');
-  assert.deepEqual(detailed.details, ['FL350 · B77W · 468kt · 082°', 'UUEE → UHWW · SQ 2410']);
-
-  // Detailed mode still reveals full telemetry on Airport Map when explicitly toggled.
-  const surfaceDetailed = formatTrafficLabel(pilot, true, { surface: true });
-  assert.deepEqual(surfaceDetailed, detailed);
+  assert.equal(detailed.aircraft, 'B77W');
+  assert.equal(detailed.altitude, compact.altitude);
+  assert.deepEqual(detailed.details, ['UUEE → UHWW', 'SQ 2410', '468kt · 082°']);
 });
 
 test('isTrafficOnGround detects parked/taxiing aircraft (including high-elevation airports) while preserving airborne traffic', () => {
+  const pilots = [true, false].map(on_ground => ({ ...sampleFeed.pilots[0], on_ground, groundspeed: 100, altitude: 20 }));
+  const [roll, liftoff] = parseVatsimPilots({ pilots }).pilots;
+  assert.equal(isTrafficOnGround(roll), true);
+  assert.equal(isTrafficOnGround(liftoff), false);
+  assert.equal(isTrafficOnGround({ groundspeed: 15, altitude: 1200 }, { groundElevationFt: 23 }), false);
+  assert.equal(isTrafficOnGround({ groundspeed: 44, altitude: 580 }), true);
   assert.equal(isTrafficOnGround({ groundspeed: 0, altitude: 85 }), true);
   assert.equal(isTrafficOnGround({ groundspeed: 18, altitude: 5434 }), true);
   assert.equal(isTrafficOnGround({ groundspeed: 38, altitude: 630 }), true);
@@ -166,7 +181,8 @@ test('createTrafficTracker smoothly dead-reckons moving aircraft and eases acros
   const tracker = createTrafficTracker({ blendMs: 1000, maxExtrapolateSec: 18 });
   const base = { cid: 1, callsign: 'AFL1700', lat: 55.0, lon: 37.0, altitude: 35000, groundspeed: 480, heading: 90 };
   tracker.ingest([base], 10_000);
-  assert.equal(tracker.hasMotion(), true);
+  assert.equal(tracker.hasMotion(10_000), true);
+  assert.equal(tracker.hasMotion(28_000), false);
 
   // After 10 seconds flying East at 480 kt, aircraft moves ~1.33 NM East (positive lon delta, ~same lat).
   const mid = tracker.sample(20_000)[0];
@@ -177,4 +193,99 @@ test('createTrafficTracker smoothly dead-reckons moving aircraft and eases acros
   tracker.ingest([{ ...base, lon: mid.lon + 0.01 }], 20_000);
   const blended = tracker.sample(20_500)[0];
   assert.ok(blended.lon > mid.lon && blended.lon < mid.lon + 0.015);
+});
+
+const feed = parseVatsimPilots(sampleFeed);
+function trafficHarness(t) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: feed.updatedAt });
+  const updates = [];
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json(feed));
+  const poller = createTrafficPoller({
+    getBounds: () => ({ west: -180, south: -85, east: 180, north: 85 }),
+    onUpdate: (tracker, meta) => updates.push({ at: Date.now(), moving: tracker.hasMotion(), size: tracker.size, ...meta }),
+  });
+  t.after(() => poller.stop());
+  poller.setActive(true);
+  return {
+    poller, updates, request,
+    async tick(ms) { t.mock.timers.tick(ms); await nextTurn(); },
+  };
+}
+
+test('stale traffic freezes, expires on the original deadline and recovers on a new 15s poll', async t => {
+  const { poller, request, updates, tick } = trafficHarness(t);
+  await nextTurn();
+  assert.equal(updates.at(-1).moving, true);
+  request.mock.mockImplementation(async () => Response.json({ ...feed, updatedAt: Date.now(), stale: true }));
+  await tick(15_000);
+  const frozen = poller.tracker.sample();
+  assert.equal(poller.meta.stale, true);
+  assert.equal(updates.at(-1).moving, false);
+  assert.equal(poller.meta.updatedAt, feed.updatedAt);
+  await tick(15_000);
+  assert.deepEqual(poller.tracker.sample(), frozen);
+  request.mock.mockImplementation(async () => Response.json(feed));
+  await tick(15_000);
+  assert.deepEqual(poller.tracker.sample(), frozen, 'duplicate feed does not restart motion');
+  await tick(44_999);
+  assert.equal(poller.tracker.size, 4);
+  await tick(1);
+  assert.equal(updates.at(-1).size, 0);
+  assert.equal(poller.meta.count, 0);
+  request.mock.mockImplementation(async () => Response.json({ ...feed, updatedAt: Date.now() }));
+  await tick(15_000);
+  assert.equal(updates.at(-1).moving, true);
+  assert.equal(poller.tracker.size, 4);
+  assert.equal(poller.meta.error, null);
+  assert.equal(request.mock.callCount(), 8);
+});
+
+test('a stalled traffic fetch still stops map animation at 18s and clears targets at 90s', async t => {
+  const { request, updates, tick } = trafficHarness(t);
+  await nextTurn();
+  await tick(15_000); // Same snapshot from a viewport or server cache.
+  request.mock.mockImplementation(() => new Promise(() => {}));
+  await tick(3_000);
+  assert.equal(updates.at(-1).at, feed.updatedAt + 18_000);
+  assert.equal(updates.at(-1).moving, false);
+  assert.equal(updates.at(-1).size, 4);
+  await tick(72_000);
+  assert.equal(updates.at(-1).at, feed.updatedAt + 90_000);
+  assert.equal(updates.at(-1).size, 0);
+});
+
+test('traffic failures clear the map, stale replies cannot repopulate it, and stop cancels pending work', async t => {
+  const { poller, request, updates, tick } = trafficHarness(t);
+  await nextTurn();
+  request.mock.mockImplementation(async () => new Response(null, { status: 503 }));
+  await tick(15_000);
+  assert.equal(poller.meta.error, 'HTTP 503');
+  assert.equal(updates.at(-1).size, 0);
+  assert.equal(updates.at(-1).moving, false);
+  request.mock.mockImplementation(async () => Response.json({ ...feed, stale: true }));
+  await tick(15_000);
+  assert.equal(poller.tracker.size, 0);
+  request.mock.mockImplementation(async () => Response.json({ ...feed, updatedAt: Date.now() }));
+  await tick(15_000);
+  assert.equal(poller.tracker.size, 4);
+  request.mock.mockImplementation(async () => { throw new Error('offline'); });
+  await poller.refreshNow();
+  assert.equal(poller.meta.error, 'offline');
+  assert.equal(poller.tracker.size, 0);
+
+  const pending = Promise.withResolvers();
+  request.mock.mockImplementationOnce(() => pending.promise);
+  const older = poller.refreshNow();
+  request.mock.mockImplementation(async () => Response.json({ ...feed, updatedAt: Date.now() }));
+  await poller.refreshNow();
+  pending.resolve(Response.json({ ...feed, pilots: [] }));
+  await older;
+  assert.equal(poller.tracker.size, 4, 'superseded replies must not overwrite the new view');
+  poller.scheduleViewportRefresh();
+  poller.setActive(false);
+  const count = request.mock.callCount(), notifications = updates.length;
+  await tick(120_000);
+  assert.equal(request.mock.callCount(), count);
+  assert.equal(updates.length, notifications);
+  assert.equal(poller.tracker.size, 0);
 });

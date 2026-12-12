@@ -62,10 +62,10 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
   - Default-ON zero-config hybrid **Weather Radar Echo Layer** (RainViewer primary + automatic Open-Meteo GFS precipitation fallback).
   - Route-scoped **ICAO SIGWX** vector overlays (SIGMETs, CB, CAT, jet streams, and tropopause) from SimBrief OFP and AWC feeds.
 - **Live VATSIM Traffic, Enroute `CTR` Sectors & Runway Safety**:
-  - Compact live **VATSIM V3** traffic markers with smooth dead-reckoning, automatic ground-traffic hiding enroute, and **VATSIM CID** self-filtering.
+  - Toggle **Layers → VATSIM Traffic**. Enroute labels show the callsign only. Tap an arrow or label for details. Airport Map also shows ground traffic, aircraft type and airborne altitude, with optional **Detail** labels. Your **VATSIM CID** filters out your own aircraft.
   - Toggleable **VATSIM Enroute `CTR`** sector boundaries (default OFF in **Layers**) paired with an independent 5-minute airborne English entry alert (`Entering XXX_CTR Airspace`) styled with a pale-blue card, ATC tower watermark, and one-click **`Tune COM1 STBY`** tuning for both MSFS 2024 and X-Plane 12.
   - Ground taxi **`APPROACHING RWY XX`** runway incursion prevention alert banner when taxiing toward a runway holding position/boundary.
-- **16 Bundled Offline Airport Layouts**: High-resolution OpenStreetMap ground layouts with aprons, named taxiways, terminals, and stands (`EDDM`, `EFHK`, `EGLL`, `KJFK`, `KSEA`, `LFPG`, `RJAA`, `RJBB`, `RJCC`, `RJFF`, `RJOO`, `RJTT`, `ROAH`, `UUEE`, `VHHH`, `ZSPD`) merged with user Little Navmap runways and direct BAY linking.
+- **[Airport Map](docs/ground-map.md)** includes 16 offline layouts. At other airports Bridge loads available OpenStreetMap detail on demand through OpenFreeMap, caches it locally and preserves Little Navmap runways, stands and BAY linking.
 
 ### Interactive Normal Checklists & OOOI Verification
 - **Fleet Checklists**: Strictly manual, compact centered checklists (`560px` single-line Challenge / Response cards with full-width Below-the-Line dividers and bold green `Checklist Complete` banners) covering **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), **Boeing B777** (10 phases / 45 items), and **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** (9 phases / 61 items).

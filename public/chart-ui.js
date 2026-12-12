@@ -1,5 +1,6 @@
 import { aircraftSymbols, createChartMap, procedureLimits } from '/chart-map.js';
 import { createChartRadar } from '/chart-radar.js';
+import { readChartPreferences, saveChartLayers, saveChartTheme } from '/chart-preferences.js';
 import {
   CHART_PRESETS,
   aircraftRunwayProfile,
@@ -7,7 +8,6 @@ import {
   formatAirspaceLimits,
   formatAirwayMea,
   formatCoord,
-  matchChartPreset,
   suaCategory,
 } from '/chart-symbology.js';
 import { procedureName } from '/clearance-procedures.js';
@@ -19,6 +19,7 @@ import {
   VATSIM_PREFS_EVENT,
   createTrafficPoller,
   formatTrafficAltitude,
+  trafficHeading,
   getTrafficPrefs,
   isTrafficOnGround,
   setTrafficPrefs,
@@ -66,9 +67,8 @@ const sigwxToggle = $('chart-sigwx-toggle');
 const radarToggle = $('chart-radar-toggle');
 const vatsimCtrToggle = $('chart-vatsim-ctr-toggle');
 const radarCredit = $('chart-radar-credit');
-const trafficPill = $('chart-traffic-pill');
+const trafficModes = [...layerPanel.querySelectorAll('[data-traffic-mode]')];
 const trafficCountBadge = $('chart-traffic-count');
-const trafficDetailPill = $('chart-traffic-detail-pill');
 const settingsPresetSelect = $('settings-chart-preset');
 const settingsRwyFilter = $('settings-runway-filter');
 const settingsRwyMode = $('settings-runway-mode');
@@ -84,12 +84,8 @@ const settingsMapTrafficDetail = $('settings-map-traffic-detail');
 const settingsResetMap = $('settings-reset-map');
 const settingsSysState = $('settings-sys-state');
 const defaultMapState = createDefaultMapState();
-let activePreset = defaultMapState.preset, latestAirac = null;
-try {
-  const savedPreset = localStorage.getItem('akiefb-chart-preset');
-  if (Object.hasOwn(CHART_PRESETS, savedPreset)) activePreset = savedPreset;
-} catch { /* Keep default High Enroute preset. */ }
-let enabled = new Set(CHART_PRESETS[activePreset].layers);
+const preferences = readChartPreferences(checkboxes.map(input => input.value));
+let activePreset = preferences.preset, enabled = preferences.enabled, latestAirac = null;
 let showSigwx = defaultMapState.sigwx;
 try {
   const savedSigwx = localStorage.getItem('akiefb-chart-sigwx');
@@ -104,13 +100,14 @@ try {
 } catch { /* Default Radar on. */ }
 for (const input of checkboxes) input.checked = enabled.has(input.value);
 function syncLayerCount() {
-  if (layerCount) layerCount.textContent = String(enabled.size + (showSigwx ? 1 : 0) + (showRadar ? 1 : 0) + (getCtrPrefs().enabled ? 1 : 0));
+  if (layerCount) layerCount.textContent = String(enabled.size +
+    [showSigwx, showRadar, getCtrPrefs().enabled, getTrafficPrefs().enabled].filter(Boolean).length);
 }
 syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let editedRoute = null, routeRequest = null;
 let terminals = {};
-let data = {}, lastQuery, timer, controller;
+let data = {}, lastLoaded, timer, controller;
 const radar = createChartRadar({
   box: $('chart-map'),
   canvas: $('chart-radar'),
@@ -130,8 +127,9 @@ const map = createChartMap({
   onFollow: following => followToggle.setAttribute('aria-pressed', String(following)),
   onInspect: showInspectCard,
 });
+setChartTheme(preferences.theme, false);
 map.setPreset(activePreset);
-panel.dataset.vfr = String(CHART_PRESETS[activePreset].vfrLand);
+panel.dataset.vfr = String(activePreset === 'vfr');
 for (const btn of presetButtons) btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
 
 function symbolIcon(name) {
@@ -227,9 +225,9 @@ function syncTrack(summary) {
     return;
   }
   if (summary.seq === trackSeq + 1 && summary.last) {
+    map.appendTrackPoint(summary, trackCount);
     trackSeq = summary.seq;
     trackCount = summary.count;
-    map.appendTrackPoint(summary.last, Boolean(summary.break));
   }
 }
 
@@ -368,6 +366,7 @@ if (settingsResetMap) {
   settingsResetMap.onclick = () => {
     const defaults = createDefaultMapState();
     applyPreset(defaults.preset);
+    setChartTheme(defaults.theme);
     setTrackVisible(defaults.track);
     setRingsVisible(defaults.rings);
     setSigwxVisible(defaults.sigwx);
@@ -453,12 +452,12 @@ const trafficPoller = createTrafficPoller({
 });
 
 function renderTrafficFrame(tracker = trafficPoller.tracker) {
-  const { enabled: trafficOn, detailed } = getTrafficPrefs();
+  const { enabled: trafficOn } = getTrafficPrefs();
   const pilots = trafficOn ? tracker.sample(Date.now()) : [];
-  map.setTraffic(pilots, detailed);
+  map.setTraffic(pilots);
   if (trafficCountBadge) {
     const airborneCount = trafficOn ? pilots.filter(p => !isTrafficOnGround(p)).length : 0;
-    trafficCountBadge.textContent = String(airborneCount);
+    if (trafficCountBadge.textContent !== String(airborneCount)) trafficCountBadge.textContent = String(airborneCount);
     trafficCountBadge.hidden = !trafficOn;
   }
 }
@@ -482,12 +481,9 @@ function syncTrafficAnim() {
 
 function syncTrafficControls() {
   const { enabled: trafficOn, detailed } = getTrafficPrefs();
-  if (trafficPill) trafficPill.setAttribute('aria-pressed', String(trafficOn));
-  if (trafficDetailPill) {
-    trafficDetailPill.setAttribute('aria-pressed', String(detailed));
-    trafficDetailPill.textContent = detailed ? 'Detailed' : 'Compact';
-    trafficDetailPill.disabled = !trafficOn;
-  }
+  const mode = trafficOn ? 'on' : 'off';
+  for (const button of trafficModes) button.setAttribute('aria-pressed', String(button.dataset.trafficMode === mode));
+  syncLayerCount();
   if (settingsMapTraffic) settingsMapTraffic.checked = trafficOn;
   if (settingsMapTrafficDetail) {
     settingsMapTrafficDetail.checked = detailed;
@@ -498,8 +494,10 @@ function syncTrafficControls() {
   syncTrafficAnim();
 }
 
-if (trafficPill) trafficPill.onclick = () => setTrafficPrefs({ enabled: !getTrafficPrefs().enabled });
-if (trafficDetailPill) trafficDetailPill.onclick = () => setTrafficPrefs({ detailed: !getTrafficPrefs().detailed });
+for (const button of trafficModes) {
+  const mode = button.dataset.trafficMode;
+  button.onclick = () => setTrafficPrefs({ enabled: mode === 'on' });
+}
 if (settingsMapTraffic) settingsMapTraffic.onchange = () => setTrafficPrefs({ enabled: settingsMapTraffic.checked });
 if (settingsMapTrafficDetail) settingsMapTrafficDetail.onchange = () => setTrafficPrefs({ detailed: settingsMapTrafficDetail.checked });
 document.addEventListener(VATSIM_PREFS_EVENT, syncTrafficControls);
@@ -579,7 +577,7 @@ function showInspectCard(feature) {
     const altText = formatTrafficAltitude(meta.altitude);
     const filed = meta.filedAltitude ? ` (Filed ${/^\d+$/u.test(meta.filedAltitude) && Number(meta.filedAltitude) >= 18000 ? 'FL' + Math.round(Number(meta.filedAltitude) / 100) : meta.filedAltitude})` : '';
     rows.push(['Altitude', `${altText}${filed}`]);
-    rows.push(['Speed / Hdg', `${meta.groundspeed ?? 0} kt · ${String(meta.heading ?? 0).padStart(3, '0')}°`]);
+    rows.push(['Speed / Hdg', `${meta.groundspeed ?? 0} kt · ${trafficHeading(meta.heading) || '—'}`]);
     if (meta.transponder) rows.push(['Squawk', meta.transponder]);
     if (meta.cid) rows.push(['Pilot', meta.name ? `${meta.name} (${meta.cid})` : `CID ${meta.cid}`]);
     if (meta.route) rows.push(['Route', meta.route.length > 96 ? meta.route.slice(0, 96) + '…' : meta.route]);
@@ -743,10 +741,25 @@ function showInspectCard(feature) {
 }
 if (inspectClose) inspectClose.onclick = () => closeInspectCard(true);
 
+const credits = panel.querySelector('.chart-credit');
+function fitLayerPanel() {
+  const available = credits.getBoundingClientRect().top - layerPanel.getBoundingClientRect().top - 8;
+  layerPanel.style.setProperty('--layer-space', `${Math.max(0, Math.floor(available))}px`);
+}
+const layerResize = new ResizeObserver(fitLayerPanel);
 function openLayers(open) {
   layerPanel.hidden = !open;
   layerToggle.setAttribute('aria-expanded', String(open));
-  if (!open) resetClearTrackConfirm();
+  if (open) {
+    if (!inspectCard.hidden) closeInspectCard();
+    fitLayerPanel();
+    layerResize.observe(panel);
+    layerResize.observe(credits);
+    layerResize.observe(layerToggle);
+  } else {
+    layerResize.disconnect();
+    resetClearTrackConfirm();
+  }
 }
 function openRoute(open) {
   routeOpen = open;
@@ -941,7 +954,7 @@ function renderRoute() {
   const alternates = (plan?.alternates ?? [])
     .filter(a => a?.icao)
     .map(a => ({ icao: a.icao, lat: a.latitude, lon: a.longitude }));
-  map.setRoute(located, shapes, alternates);
+  map.setRoute(located, shapes, alternates, baseRoute.filter(point => point.airport));
   $('chart-empty').hidden = located.length > 0 || dep.length > 0 || arr.length > 0;
   $('chart-route-title').textContent = flight?.origin && flight.destination
     ? `${flight.origin} → ${flight.destination}` : 'Flight plan';
@@ -1027,13 +1040,16 @@ function scheduleLayers(bounds) {
   controller?.abort();
   if (!enabled.size) {
     state.textContent = '';
-    lastQuery = undefined;
+    lastLoaded = undefined;
     data = {};
     return;
   }
   const layers = [...enabled];
   const query = new URLSearchParams({ ...bounds, layers: layers.join(',') }).toString();
-  if (query === lastQuery) return;
+  if (query === lastLoaded?.query) {
+    state.textContent = lastLoaded.status;
+    return;
+  }
   timer = setTimeout(() => loadLayers(bounds, layers, query), 170);
 }
 
@@ -1059,9 +1075,9 @@ async function loadLayers(bounds, layers, query) {
     if (request.signal.aborted) return;
     if (result.status !== 'ready') {
       state.textContent = 'Install Little Navmap navdata to show layers';
+      lastLoaded = undefined;
       data = {};
     } else {
-      lastQuery = query;
       data = result.layers;
       if (result.airac) latestAirac = result.airac;
       if (degraded) {
@@ -1069,6 +1085,7 @@ async function loadLayers(bounds, layers, query) {
       } else {
         state.textContent = result.incomplete.length ? `AIRAC ${result.airac} · Zoom in for full detail` : `AIRAC ${result.airac}`;
       }
+      lastLoaded = { query, status: state.textContent };
     }
     map.setLayers(data, enabled);
   } catch (error) {
@@ -1135,10 +1152,10 @@ export function suspendChart() {
 
 layerToggle.onclick = () => openLayers(layerPanel.hidden);
 routeToggle.onclick = () => openRoute(!routeOpen);
-$('chart-theme').onclick = event => {
-  const button = event.currentTarget;
-  const night = panel.dataset.theme !== 'night';
-  panel.dataset.theme = night ? 'night' : 'day';
+function setChartTheme(theme, persist = true) {
+  const button = $('chart-theme');
+  const night = theme === 'night';
+  panel.dataset.theme = theme;
   const label = button.querySelector('.chart-theme-label');
   if (label) label.textContent = night ? 'Day' : 'Night';
   else button.textContent = night ? 'Day' : 'Night';
@@ -1147,9 +1164,11 @@ $('chart-theme').onclick = event => {
   moon?.toggleAttribute('hidden', night);
   sun?.toggleAttribute('hidden', !night);
   button.setAttribute('aria-pressed', String(night));
+  if (persist) saveChartTheme(theme);
   map.draw();
   radar.redraw();
-};
+}
+$('chart-theme').onclick = () => setChartTheme(panel.dataset.theme === 'night' ? 'day' : 'night');
 $('chart-zoom-in').onclick = () => map.zoom(1);
 $('chart-zoom-out').onclick = () => map.zoom(-1);
 $('chart-fit').onclick = () => {
@@ -1170,17 +1189,15 @@ $('chart-route-points').onclick = event => {
 };
 function applyPreset(id) {
   if (!Object.hasOwn(CHART_PRESETS, id)) return;
-  activePreset = id;
   const preset = CHART_PRESETS[id];
   const set = new Set(preset.layers);
   for (const checkbox of checkboxes) checkbox.checked = set.has(checkbox.value);
-  try { localStorage.setItem('akiefb-chart-preset', id); } catch { /* Session-only. */ }
   updateLayers();
 }
 function updateLayers() {
   enabled = new Set(checkboxes.filter(input => input.checked).map(input => input.value));
   syncLayerCount();
-  activePreset = matchChartPreset(enabled);
+  activePreset = saveChartLayers(enabled);
   const vfr = activePreset === 'vfr';
   panel.dataset.vfr = String(vfr);
   if (settingsPresetSelect) settingsPresetSelect.value = activePreset;
