@@ -261,7 +261,8 @@ function renderIcingAdvisory(p,snapshot,fresh) {
 // ---------------------------------------------------------------- Approaching Runway Alert
 const RUNWAY_ALERT_DISMISS_MS = 5000;
 const runwayTracker = new RunwayIncursionTracker();
-const runwayGroundCache = new Map(); // icao -> payload | null
+const RUNWAY_GROUND_RETRY_MS = 5000;
+const runwayGroundCache = new Map(); // icao -> { data } or { retryAfter }
 const runwayGroundInflight = new Set();
 let runwayAlertTimer = null;
 let runwayAlertBound = false;
@@ -290,20 +291,23 @@ function nearestFlightAirportIcao(plan, lat, lon) {
 
 function ensureGroundDataForRunwayAlert(icao) {
   if (!icao) return null;
-  if (runwayGroundCache.has(icao)) return runwayGroundCache.get(icao);
+  const cached = runwayGroundCache.get(icao);
+  if (cached?.data) return cached.data;
+  if (cached?.retryAfter > Date.now()) return null;
   if (runwayGroundInflight.has(icao) || typeof fetch !== 'function') return null;
   runwayGroundInflight.add(icao);
-  fetch(`/api/ground-map?icao=${encodeURIComponent(icao)}`, { cache: 'no-store' })
+  const retryLater = () => runwayGroundCache.set(icao, { retryAfter: Date.now() + RUNWAY_GROUND_RETRY_MS });
+  fetch(`/api/ground-map?icao=${encodeURIComponent(icao)}&runways=1`, { cache: 'no-store' })
     .then(r => (r.ok ? r.json() : null))
     .then(data => {
       if (data?.status === 'ready') {
-        runwayGroundCache.set(icao, data);
+        runwayGroundCache.set(icao, { data });
         runwayTracker.setGroundData(data);
       } else {
-        runwayGroundCache.set(icao, null);
+        retryLater();
       }
     })
-    .catch(() => { /* Retry on next taxi sample if fetch failed. */ })
+    .catch(retryLater)
     .finally(() => { runwayGroundInflight.delete(icao); });
   return null;
 }
@@ -374,12 +378,12 @@ let ctrPopupTimer = null;
 let ctrPopupBound = false;
 let ctrLiveUnsubscribe = null;
 let ctrAlertFlightKey = null;
-let activeCtrPopupSector = null;
+let activeCtrPopup = null;
 
 export function hideCtrEntryPopup() {
   clearTimeout(ctrPopupTimer);
   ctrPopupTimer = null;
-  activeCtrPopupSector = null;
+  activeCtrPopup = null;
   if (typeof document === 'undefined') return;
   const popup = $('ctr-entry-popup');
   if (popup) popup.hidden = true;
@@ -407,32 +411,42 @@ export function showCtrEntryPopup(prediction, durationMs = CTR_POPUP_DISMISS_MS)
     ctrPopupBound = true;
     closeBtn?.addEventListener('click', hideCtrEntryPopup);
     tuneBtn.addEventListener('click', async () => {
-      const sector = activeCtrPopupSector;
+      const current = activeCtrPopup;
+      const sector = current?.sector;
       if (!sector?.frequency || tuneBtn.disabled) return;
+      clearTimeout(ctrPopupTimer);
+      ctrPopupTimer = null;
+      for (const animation of $('ctr-entry-bar')?.getAnimations?.() ?? []) animation.pause();
       tuneBtn.disabled = true;
       delete tuneBtn.dataset.state;
       if (status) { status.hidden = true; status.textContent = ''; }
       tuneBtn.textContent = `Tuning ${sector.frequency}…`;
+      let failure;
       try {
         await tuneCom1Standby(sector.frequency);
+      } catch (error) {
+        failure = error?.message || 'Unable to tune COM1';
+      }
+      if (activeCtrPopup !== current) return;
+      tuneBtn.disabled = false;
+      if (!failure) {
         tuneBtn.dataset.state = 'tuned';
         tuneBtn.textContent = `Tuned ${sector.frequency} ✓`;
         scheduleCtrPopupDismiss(3500);
-      } catch (error) {
+      } else {
         tuneBtn.dataset.state = 'error';
         tuneBtn.textContent = `Tune COM1 STBY (${sector.frequency})`;
         if (status) {
-          status.textContent = error.message || 'Unable to tune COM1';
+          status.textContent = failure;
           status.hidden = false;
         }
-      } finally {
-        tuneBtn.disabled = false;
+        scheduleCtrPopupDismiss(current.durationMs);
       }
     });
   }
 
   const sector = prediction.sector;
-  activeCtrPopupSector = sector;
+  activeCtrPopup = { sector, durationMs };
   title.textContent = formatCtrEntryTitle(sector);
   if (meta) {
     const etaLabel = Number.isFinite(prediction.etaMinutes) ? `~${prediction.etaMinutes} min` : '≤ 5 min';

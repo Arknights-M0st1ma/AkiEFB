@@ -291,8 +291,8 @@ export async function tuneCom1Standby(frequency, fetcher = fetch) {
     body: JSON.stringify({ frequency }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || `COM1 tune failed (HTTP ${response.status})`);
+  if (!response.ok || data?.ok !== true) {
+    throw new Error(data?.error || (response.ok ? 'COM1 tuning was not confirmed' : `COM1 tune failed (HTTP ${response.status})`));
   }
   return data;
 }
