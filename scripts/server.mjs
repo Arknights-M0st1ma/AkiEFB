@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile, rename, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -41,6 +41,9 @@ import { restorePlanUnits } from '../public/plan-units.js';
 import { enrichNavlog } from '../src/navlog-metadata.mjs';
 import { buildSessionSnapshot, createFlightSessionStore, recoverySummary } from '../src/flight-session.mjs';
 import { createAppDataStore, downsampleTrackSegments, compactPlannedRoute } from '../src/appdata-store.mjs';
+import { bodyBytes, createLocalBackup } from '../src/local-backup.mjs';
+import { createCloudBackup } from '../src/cloud-backup.mjs';
+import { CloudError } from '../src/cloud-transport.mjs';
 
 // Use configured proxy variables when available; preserve certificate validation.
 http.setGlobalProxyFromEnv?.();
@@ -276,6 +279,7 @@ function saveConclusion(report) {
     await writeFile(temp, JSON.stringify(saved));
     await rename(temp, conclusionFile);
     if (activeFlight?.id === saved.id) await sessionStore.clear();
+    cloud.changed('ops');
   }).catch(error => {
     if (ops?.report === report) retryConclusionAt = Date.now() + 5000;
     console.warn('Flight conclusion could not be saved:', error.message);
@@ -291,6 +295,7 @@ function deleteConclusion(id) {
     const recorder = ops?.report?.id === id ? ops : null;
     if (recorder && activeFlight?.id === id) await sessionStore.clear();
     const result = await appData.deleteOpsReport(id);
+    if (result.deleted) cloud.changed('ops');
     recorder?.deleteReport();
     if (recorder === ops) retryConclusionAt = 0;
     return result;
@@ -347,8 +352,8 @@ const bridgeSettings = () => ({
   vatsimCid: storedVatsimCid(),
 });
 let settingsSave=Promise.resolve();
-function saveSettings(change, apply) {
-  settingsSave=settingsSave.catch(()=>{}).then(async()=>{
+function withSettingsLock(operation) {
+  const task = settingsSave.then(async()=>{
     if (settingsLoadFailed) {
       try {
         settings = { ...(await readSettingsDisk()), ...settings };
@@ -357,14 +362,83 @@ function saveSettings(change, apply) {
         if (e.code === 'ENOENT') settingsLoadFailed = false;
       }
     }
+    return operation();
+  });
+  settingsSave = task.then(() => {}, () => {});
+  return task;
+}
+function saveSettings(change, apply) {
+  return withSettingsLock(async () => {
     const next={...settings,...change};
     // The temp file has to sit next to the target: a rename across devices fails with EXDEV.
     await mkdir(new URL('.',settingsFile),{recursive:true});
     const temp=new URL(`settings.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2,6)}.tmp`,settingsFile);
     await writeFile(temp,JSON.stringify(next));await rename(temp,settingsFile);
     settings=next;apply();
+    if ('timeSource' in change) cloud.changed('clock');
+    if ('cabinVolume' in change || 'cabinMusicVolume' in change) cloud.changed('audio');
+    if ('simbriefPilotId' in change || 'vatsimCid' in change || 'crew' in change) cloud.changed('pilot');
   });
-  return settingsSave;
+}
+const localBackup = createLocalBackup({
+  store: appData, settingsFile, reply: flightReply,
+  changed: (...groups) => cloud.changed(...groups),
+  runExclusive(operation) {
+    // Queue a single transaction behind any in-flight save, edit or removal.
+    const result = conclusionSave.catch(() => {}).then(() => withSettingsLock(() => {
+      if (settingsLoadFailed) throw new Error('Repair the local settings file before using backup.');
+      return operation();
+    }));
+    conclusionSave = result.then(() => {}, () => {});
+    return result;
+  },
+  readState: () => ({
+    settings, clock: { timeSource: simulator.timeSource },
+    audio: { cabinVolume: cabin.volume, cabinMusicVolume: cabin.musicVolume },
+    clockLocked: Boolean(pendingRecovery || (activeFlight && !ops?.report && !ops?.deleted)),
+    excludeIds: [activeFlight?.id, pendingRecovery?.activeFlight?.id, lastConclusion?.id].filter(Boolean),
+  }),
+  applySettings(next, { clock, audio }) {
+    settings = next;
+    if (audio) {
+      cabin.setVolume(audio.cabinVolume);
+      cabin.setMusicVolume(audio.cabinMusicVolume);
+    }
+    if (clock && simulator.timeSource !== clock.timeSource) simulator.setTimeSource(clock.timeSource);
+  },
+});
+const cloudAddressFile = new URL('./cloud-url.txt', settingsFile);
+const configuredCloud = process.env.AKIEFB_CLOUD_URL ?? await readFile(cloudAddressFile, 'utf8')
+  .then(value => value.trim()).catch(error => error.code === 'ENOENT' ? pkg.akiEfbCloudUrl : 'invalid');
+const launcherPrefs = new URL('./bridge-prefs.txt', settingsFile);
+const launcherChanged = () => cloud.changed('bridge');
+const cloud = createCloudBackup({
+  dir: appData.dir, endpoint: configuredCloud, snapshot: localBackup.snapshot,
+  onScheduleChange(watchLauncher) {
+    unwatchFile(launcherPrefs, launcherChanged);
+    if (watchLauncher) watchFile(launcherPrefs, { interval: 10_000, persistent: false }, launcherChanged);
+  },
+});
+
+async function handleCloud(req, res, action) {
+  if (req.method !== 'POST' || !isLocalAccessRequest(req) || req.headers.origin !== 'http://' + req.headers.host
+      || req.headers['x-akiefb-backup'] !== '1' || req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    return flightReply(res, 403, { error: 'Use the local EFB on the Bridge PC.' });
+  }
+  try {
+    const limit = ['upload', 'configure', 'preferences'].includes(action) ? 1024 * 1024 : 2048;
+    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await bodyBytes(req, limit)));
+    const result = await cloud.dispatch(action, input);
+    if (Buffer.isBuffer(result)) {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' }).end(result);
+    } else flightReply(res, 200, result);
+  } catch (error) {
+    req.resume();
+    // JSON parsing errors can quote part of a recovery key.
+    if (error instanceof CloudError) flightReply(res, error.status, { error: error.message });
+    else flightReply(res, 400, { error: 'Invalid cloud request. Check the selected settings.' });
+  }
 }
 function selectSimulator(name) {
   const next=simulators[name];
@@ -422,6 +496,14 @@ const server = createServer(async (req, res) => {
   res.setHeader('X-AkiEFB-Boot-Id', bootId);
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith('/api/backup/')) {
+      await localBackup.handle(req, res, url.pathname.slice('/api/backup/'.length));
+      return;
+    }
+    if (url.pathname.startsWith('/api/cloud/')) {
+      await handleCloud(req, res, url.pathname.slice('/api/cloud/'.length));
+      return;
+    }
     if (url.pathname === '/api/status' && req.method === 'GET') {
       flightReply(res, 200, { ok: true, version: appVersion, bootId, bridgeId });
       return;

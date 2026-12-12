@@ -1,9 +1,7 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '#ofp-open', label: 'OFP', text: 'Tap OFP to read your original SimBrief flight plan, even after editing the route.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'DEP', text: 'Pick a runway in DEP to see its SIDs. Look for the OFP tag on your planned SID.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'ARR', text: 'In ARR, pick a runway and approach, then a STAR and transition.' },
-  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP', text: 'On the ENROUTE map, open Layers to turn VATSIM traffic on or off.' },
+  { selector: '#settings', label: 'Backup', tab: 'backup',
+    text: 'Open Settings → Backup to save or restore preferences. On the Bridge PC, include OPS history or set up Cloud backups.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -116,10 +114,11 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     start();
   };
   target.onclick = () => {
-    const { control } = steps[index];
+    const { control, tab } = steps[index];
     close(true);
     control.focus({ preventScroll: true });
-    control.click();
+    if (tab) document.dispatchEvent(new CustomEvent('akiefb:open-settings-tab', { detail: { tab } }));
+    else control.click();
   };
   next.onclick = () => index + 1 < steps.length ? show(index + 1) : close(true);
   back.onclick = () => show(index - 1);

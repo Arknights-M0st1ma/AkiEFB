@@ -16,6 +16,7 @@ import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.
 import { createTakeoffDetector } from '/chart-flight.js';
 import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
 import { bindUpdateTour } from '/update-tour.js';
+import { bindBackupUI } from '/backup-ui.js';
 import { simulatorLabel } from '/data-source.js';
 import { setOtpPlan, refreshOtp } from '/otp-ui.js';
 import { opsTouchdown, refreshOps } from '/ops-ui.js';
@@ -265,6 +266,7 @@ const flightSetup = bindFlightSetup({
 });
 void flightSetup.startup.finally(finishLoading);
 $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
+bindBackupUI();
 // Categorized Settings sub-pages and live status hydration.
 {
   const tabs = [...document.querySelectorAll('[data-settings-tab]')];
@@ -276,6 +278,8 @@ $('settings').onclick = $('brand').onclick = flightSetup.openSettings;
       tab.tabIndex = active ? 0 : -1;
     }
     for (const pane of panes) pane.hidden = pane.id !== `settings-pane-${name}`;
+    document.querySelector('.settings-content').scrollTop = 0;
+    if (name === 'backup') $('settings-tab-backup').scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   for (const tab of tabs) {
     tab.onclick = () => selectSettingsTab(tab.dataset.settingsTab);

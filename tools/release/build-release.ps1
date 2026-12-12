@@ -67,7 +67,8 @@ Copy-Item -LiteralPath $xz -Destination (Join-Path $stage 'runtime\xz\xz.exe') -
 
 # Private navigation, manuals, voice packs and internal records are not release assets.
 $restricted = Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object {
-    $_.Name -match '(?i)\.(sqlite3?|db|tar\.xz|pdf|mp3|wav|zip)$' -or
+    $_.Name -match '(?i)\.(sqlite3?|db|tar\.xz|pdf|mp3|wav|zip|akiefb|akc)$' -or
+    $_.Name -in @('cloud-account.bin', 'cloud-url.txt', 'efb-profiles.json') -or
     $_.FullName.Substring($stage.Length) -match '(?i)[\\/](\.local|navdata|artifacts)[\\/]'
 }
 if ($restricted) { throw ("Restricted files in release staging: " + ($restricted.Name -join ', ')) }

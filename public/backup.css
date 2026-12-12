@@ -1,0 +1,71 @@
+#settings-pane-backup, .backup-stack { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+#settings-pane-backup[hidden],
+#settings-pane-backup [hidden] { display: none; }
+#backup-title, #cloud-title { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+#backup-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  background: var(--bg);
+}
+#backup-tabs button { min-height: 34px; border-radius: 7px; color: var(--muted); font-size: 14px; font-weight: 600; }
+#backup-tabs button[aria-pressed="true"] {
+  background: var(--brand-raised, var(--line));
+  color: var(--brand-accent, var(--green));
+}
+.backup-categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+#settings-dialog .backup-categories label {
+  min-height: 42px;
+  border: 1px solid transparent;
+  gap: 6px;
+}
+#settings-dialog .backup-categories label:has(:checked) {
+  border-color: color-mix(in srgb, var(--brand-accent, var(--green)) 38%, var(--line));
+}
+.backup-categories label:has(:disabled) { opacity: .6; cursor: default; }
+#settings-pane-backup .settings-help, #backup-status, #cloud-status { line-height: 1.45; }
+#backup-status, #cloud-status, #cloud-leave p { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+#backup-status:empty, #cloud-status:empty { display: none; }
+#backup-status[data-error="true"], #cloud-status[data-error="true"] { color: var(--brand-danger, var(--yellow)); }
+.backup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#settings-pane-backup .backup-actions button, #backup-cloud > .backup-stack > button, #cloud-back {
+  margin: 0;
+  width: auto;
+  min-height: 42px;
+  padding: 10px 16px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#settings-pane-backup .primary { flex: 1; }
+#settings-pane-backup button:disabled { opacity: .6; }
+#cloud-mode-row { grid-template-columns: 1fr minmax(126px, 48%); align-items: center; }
+#backup-cloud .settings-field :is(input,textarea) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--brand-raised, var(--bg));
+  color: var(--text);
+  font: 14px/1.4 'EFB Mono', monospace;
+}
+#cloud-generated { resize: none; }
+#backup-cloud .settings-section-head button { flex: none; }
+#backup-cloud .backup-actions button { min-width: max-content; }
+@media (max-width: 650px) {
+  /* The horizontal settings tabs take an extra row in narrow windows. */
+  #settings-dialog:has(#settings-pane-backup:not([hidden])),
+  #settings-dialog:has(#settings-pane-backup:not([hidden])) .settings-shell { max-height: min(700px, 88dvh); }
+}
+@media (max-width: 480px) {
+  #settings-dialog .backup-categories label { font-size: 12px; padding-inline: 8px; }
+  #backup-cloud .backup-actions button { font-size: 13px; padding-inline: 9px; }
+}

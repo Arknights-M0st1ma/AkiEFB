@@ -16,6 +16,22 @@ once the complete download is verified. For local manuals, place PDFs named
 manual folder in `.local/manuals-path.txt`. Restart the launcher after changing
 the folder. Personal bookmarks are saved in the browser.
 
+## Back up or move your data
+
+On the Bridge PC, open the EFB using **localhost**. In **Settings → Backup**, select what to keep and choose **Export backup**. Store the unencrypted `.akiefb` file privately on a separate drive. Sign-in credentials, navigation databases, manuals and voice packs stay out of backups.
+
+On an iPad, export the browser's preferences and manual bookmarks separately. To include display preferences in future PC exports, enable **Include this display in PC backups** on a trusted home network.
+
+On the new device, choose **Open backup…**, review the categories and select **Restore selected**. Flights and bookmarks merge. Selected preferences replace the local values. Reload the EFB after restoring, and restart Bridge if you restored launcher settings or pilot identifiers.
+
+### Optional cloud backup
+
+If your operator has configured a cloud service, use **Settings → Backup → Cloud** on the Bridge PC. Check the displayed host. Save your recovery key offline before entering your invitation code. Keep the key private. Losing it can make your backups unrecoverable.
+
+New connections start in **Manual** mode. Select **Back up now**, or save **Automatic** and your preferred categories. Changes to eligible tablet display copies are included when enabled. **Off** stops cloud transfers. **Disconnect** forgets the account on this PC and preserves existing cloud copies.
+
+When moving computers, connect using your recovery key, open **Versions** and preview a backup before restoring it. Enable automatic backup only after checking the restored data.
+
 - [Updates and repair](docs/updates.md)
 - [Cabin announcements](docs/aircraft-cabin.md)
 - [ARR arrival briefing](docs/arrival.md)

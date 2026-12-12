@@ -81,6 +81,25 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 - **Automatic Flight Archiving**: Records and archives every completed **OPS Conclusion** report (planned vs. actual OOOI, fuel burn, landing metrics, efficiency gauges, and downsampled flight track) in OS AppData so flight logs survive restarts and app updates.
 - **Browsable Flight History & Offline Track Preview**: Browse, inspect, and delete archived flights directly on the **OPS** page with lightweight offline SVG flight-track preview maps.
 
+### Local backup and restore
+
+On the Windows PC running Bridge, open the EFB at its **localhost** address and go to **Settings → Backup**. Choose the categories you want and select **Export backup**. The downloaded `.akiefb` file is **unencrypted**. Keep it private and store a copy on a separate drive. No cloud account is required.
+
+- The default selection covers archived OPS flights, display and map preferences, weather and traffic layers, reminders, arrival wind, record time and cabin volumes. Select launcher preferences, manual bookmarks or pilot IDs and crew names separately. Credentials, active flight state, original OFPs, navdata, voice packs and manuals stay out of the file.
+- On a tablet, export the current browser's preferences directly. To include its display preferences in future PC exports, enable **Include this display in PC backups** on a trusted local network. The PC retains the latest display settings for up to 12 browsers. Bookmarks require a separate export from that browser. Turning the option off removes that display from future exports.
+- Choose **Open backup…** to preview a file. Choose a display profile if available, review the categories and select **Restore selected**. Settings replace the selected preferences. Bookmarks merge, and OPS skips existing, active or recoverable flights. A previously deleted flight can return if you explicitly import its history from an older file. Changes to record time are blocked during an active or recoverable flight.
+- Reload the EFB after restoring. Restart the launcher if you restored launcher preferences or account identifiers. Each browser can restore its own display settings from the same file. Only the PC can import OPS and host settings.
+
+### Optional encrypted cloud backups
+
+Cloud requires an operator-provided HTTPS destination. This checkout ships without one. The [operator guide](cloud/README.md) covers the standalone storage service, invitations and revocation. No Microsoft or GitHub account is involved.
+
+1. On the Bridge PC, open **Settings → Backup → Cloud**. Generate a recovery key and keep a separate offline copy before activating with your one-time invitation. Anyone holding the key can access your backups. The operator cannot recover a lost key.
+2. The first connection starts in **Manual** mode. Choose **Back up now** or select **Automatic**, review the categories and save. The Bridge waits for local writes to finish, compresses the selected data and encrypts each snapshot on the PC. **Off** stops cloud transfers. Local export still works.
+3. On a new PC, connect with the recovery key and open **Versions** before enabling automatic backup. Preview a version and select the items to restore. Review any conflicts on another PC before reconnecting. **Disconnect** forgets this PC's credentials and leaves existing server copies in place.
+
+Automatic backup runs while Bridge is running. Browser preference updates require that browser to be open and connected. Enabling tablet display copies also includes the matching categories in PC cloud backups. The default server retains five versions. Keep an independent local export for long-term retention.
+
 ### Multi-Airline Themes & Automated Cabin PA
 - **18 WCAG AA Airline Themes (Day & Night + Original)**: Dynamic airline branding with custom marks and Bridge launcher icons for `JAL`, `ANA`, `SKY`, `CES`, `CCA`, `HKE`, `CSN`, `APJ`, `ADO`, `FIN`, `AFR`, `BAW`, `KLM`, `DLH`, `DAL`, `AFL`, `UAL`, and `DKH`, alongside the stock Original cockpit theme (`CPA` and unconfigured carriers).
 - **Automated & Manual Cabin PA (Native Bridge Audio)**: Supports 11 airline cabin announcement packs (`JAL Domestic`, `JAL Domestic Haneda Departure`, `JAL International`, `ANA Domestic`, `ANA International`, `HK Express`, `China Eastern`, `Cathay Pacific`, `Cathay Pacific Regional`, `Lufthansa`, and `Finnair`) played natively in-process inside `AkiEFBBridge.exe` (WPF `MediaPlayer`, zero external PowerShell processes) with automated flight-phase cues, manual `doors_closed` trigger, Previous / Now Playing / Up Next queue preview, Finnair randomized 2-of-4 music pool, and balanced boarding music playback.
