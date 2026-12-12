@@ -120,8 +120,9 @@ function referencePoint(layout) {
 
 const NAVIGRAPH_STATES = { 'not-configured': 'not-configured', 'signed-out': 'signed-out', 'no-access': 'no-access' };
 
-export function createGroundMap({ navigraph, readLayout, readBase = readGroundNavdata, now = Date.now, ttlMs = 6 * 3600_000, cacheSize = 6 }) {
+export function createGroundMap({ navigraph, readLayout, readDetail, readBase = readGroundNavdata, now = Date.now, ttlMs = 6 * 3600_000, cacheSize = 6 }) {
   const layouts = new Map();
+  const bundled = new Map();
   const inflight = new Map();
   navigraph?.onChange?.(() => layouts.clear());
 
@@ -143,14 +144,35 @@ export function createGroundMap({ navigraph, readLayout, readBase = readGroundNa
     return request;
   }
 
-  async function get(icao) {
+  // The shipped JSON files do not change during a service session. Keep only a few
+  // parsed layouts and never cache the user's runway/stand data across AIRAC swaps.
+  async function projectLayout(icao) {
+    if (!readLayout) return null;
+    const value = bundled.has(icao) ? bundled.get(icao) : await readLayout(icao);
+    bundled.delete(icao);
+    bundled.set(icao, value);
+    if (bundled.size > cacheSize) bundled.delete(bundled.keys().next().value);
+    return value;
+  }
+
+  async function get(icao, { runwaysOnly = false, detail = false } = {}) {
     let base;
     try {
       base = readBase(icao);
     } catch (error) {
       base = { status: 'error', airac: null, airport: null, runways: [], stands: [], error: error.message };
     }
-    const local = await readLayout?.(icao);
+    const local = await projectLayout(icao);
+    if (runwaysOnly) {
+      const holding = local?.layout?.taxiwayholdingposition;
+      return { icao, status: base.status, airport: base.airport, runways: base.runways ?? [],
+        layout: holding ? { taxiwayholdingposition: holding } : null };
+    }
+    if (detail) {
+      const layout = !local?.layout && base.airport && readDetail
+        ? await readDetail({ icao, airport: base.airport, runways: base.runways }) : null;
+      return { icao, airac: base.airac ?? null, layout };
+    }
     let layout = local?.layout ?? null;
     let navigraphState = { state: 'unavailable', message: null };
     if (!navigraph) {
@@ -179,10 +201,11 @@ export function createGroundMap({ navigraph, readLayout, readBase = readGroundNa
       standSource: stands.length ? layoutSource : 'littlenavmap',
       layout,
       layoutSource,
+      detailAvailable: Boolean(readDetail && !layout && base.airport),
       navigraph: navigraphState,
       navdataError: base.error ?? null,
     };
   }
 
-  return { get, clear: () => layouts.clear() };
+  return { get, clear() { layouts.clear(); bundled.clear(); } };
 }

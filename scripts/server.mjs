@@ -24,6 +24,7 @@ import { parseComFrequency } from '../src/radio-tune.mjs';
 import { weatherFetch } from '../src/weather-fetch.mjs';
 import { createNavigraph, navigraphCredentials } from '../src/navigraph.mjs';
 import { createGroundMap, readProjectLayout } from '../src/ground-map.mjs';
+import { createAirportDetail } from '../src/airport-detail.mjs';
 import { normalizeCrew, savedCrew } from '../src/crew.mjs';
 import { serveManuals } from '../src/manuals.mjs';
 import { createGitHubAccess, isLocalAccessRequest } from '../src/github-access.mjs';
@@ -368,7 +369,12 @@ const navigraph = createNavigraph({
   directory: new URL('../.local/', import.meta.url),
   credentials: navigraphCredentials({ file: new URL('../.local/navigraph-client.json', import.meta.url) }),
 });
-const groundMap = createGroundMap({ readLayout: readProjectLayout });
+const groundMap = createGroundMap({
+  readLayout: readProjectLayout,
+  readDetail: process.env.AKIEFB_AIRPORT_DETAIL === '0' ? null : createAirportDetail({
+    directory: fileURLToPath(new URL('../.local/airport-layouts/', import.meta.url)),
+  }),
+});
 const vatsimTraffic = createVatsimTraffic();
 const vatsimCtr = createVatsimCtr({
   getSnapshot: () => vatsimTraffic.getSnapshot(),
@@ -922,12 +928,10 @@ const server = createServer(async (req, res) => {
       if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) {
         res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Invalid airport ICAO' })); return;
       }
-      const body = Buffer.from(JSON.stringify(await groundMap.get(icao)));
-      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
-      if (/\bgzip\b/u.test(req.headers['accept-encoding'] ?? '') && body.length > 1024) {
-        res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }); res.end(await gzipAsync(body)); return;
-      }
-      res.writeHead(200, headers); res.end(body); return;
+      await mapReply(req, res, await groundMap.get(icao, {
+        runwaysOnly: url.searchParams.get('runways') === '1',
+        detail: url.searchParams.get('detail') === '1',
+      })); return;
     }
     if (url.pathname === '/api/radar/meta') {
       try {
