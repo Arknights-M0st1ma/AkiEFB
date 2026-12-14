@@ -155,3 +155,37 @@ test('late airport detail keeps zoom, stand, touchdown and follow for the same a
   assert.notEqual(getView().lat, 50.002);
   assert.ok(!draws.text.some(([text]) => text === 'TD'));
 });
+
+test('OSM layouts draw supplemental apron geometry for uncovered AIRAC stands and prioritize stand numbers over apron labels', () => {
+  const { map, draws, dataset } = groundPage();
+  const data = {
+    icao: 'EDDM',
+    airport: { lat: 48.3555, lon: 11.7805 },
+    layoutSource: 'osm',
+    stands: [
+      { name: '101A', lat: 48.35729, lon: 11.78282 },
+      { name: '103', lat: 48.35580, lon: 11.78118 },
+      { name: '104', lat: 48.35571, lon: 11.78001 },
+      { name: '105', lat: 48.35562, lon: 11.77884 },
+    ],
+    layout: {
+      // Only a small apron around 101A with label "Ramp1" directly on top of 101A; stands 103-105 are outside it.
+      apronelement: [{
+        p: { idapron: 'Ramp1' },
+        a: [11.78282, 48.35729],
+        g: { type: 'Polygon', coordinates: [[[11.782, 48.3568], [11.7834, 48.3568], [11.7834, 48.3578], [11.782, 48.3578], [11.782, 48.3568]]] },
+      }],
+    },
+  };
+  map.setData(data);
+  for (const tone of [undefined, 'day', 'night']) {
+    dataset.themeTone = tone;
+    draws.text = [];
+    draws.paths = 0;
+    map.redraw();
+    assert.equal(draws.paths, 1, 'supplemental apron pads merge cleanly into the single apron draw group');
+    const labels = new Set(draws.text.map(([text]) => text));
+    assert.ok(labels.has('101A'), 'stand 101A must not be hidden by overlapping apron label Ramp1');
+    assert.ok(labels.has('103') && labels.has('104') && labels.has('105'), 'new pier stands 103-105 must render');
+  }
+});
