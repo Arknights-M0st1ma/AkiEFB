@@ -55,10 +55,14 @@ export class LiveFlight {
     this.events={out:null,off:null,on:null,in:null};
     this.autoEvents={out:null,off:null,on:null,in:null};
     this.previous=null;this.latest=null;this.outDetector=new OutDetector();this.onCandidate=null;this.armed=false;this.warning=null;
+    this.airborneSec=0;this.sawSustainedFlight=false;this.awaitingAirborneAfterGap=false;
   }
   gap() {
-    this.previous=null;this.outDetector.clearRoll();this.onCandidate=null;
-    if(this.latest)this.warning='Events during the connection gap cannot be recovered';
+    this.previous=null;this.outDetector.clearRoll();this.onCandidate=null;this.airborneSec=0;
+    if(this.latest) {
+      this.warning='Events during the connection gap cannot be recovered';
+      if(!this.autoEvents.on && !this.events.on) this.awaitingAirborneAfterGap=true;
+    }
   }
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
@@ -99,6 +103,7 @@ export class LiveFlight {
       massKg: finite(existing?.massKg) ? existing.massKg : (finite(this.latest?.totalMassKg) ? this.latest.totalMassKg : null),
       source: 'manual',
     };
+    if (leg !== 'in') this.armed = true;
     return this.events[leg];
   }
   resetEvent(leg, { toAuto = true } = {}) {
@@ -128,6 +133,7 @@ export class LiveFlight {
         in: this.autoEvents.in ? { ...this.autoEvents.in } : null,
       },
       armed: this.armed,
+      sawSustainedFlight: this.sawSustainedFlight,
       warning: this.warning,
       unix: this.unix ?? null,
       simulatorUnix: this.simulatorUnix ?? null,
@@ -161,7 +167,10 @@ export class LiveFlight {
       on: validEvent(saved.autoEvents?.on) ?? (this.events.on?.source !== 'manual' ? (this.events.on ? { ...this.events.on } : null) : null),
       in: validEvent(saved.autoEvents?.in) ?? (this.events.in?.source !== 'manual' ? (this.events.in ? { ...this.events.in } : null) : null),
     };
-    this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.events.on);
+    this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.autoEvents.off || this.events.on || saved.sawSustainedFlight);
+    this.sawSustainedFlight = Boolean(saved.sawSustainedFlight || this.events.off || this.autoEvents.off || this.events.on || this.autoEvents.on);
+    this.airborneSec = 0;
+    this.awaitingAirborneAfterGap = Boolean(!this.events.on && !this.autoEvents.on && this.sawSustainedFlight);
     this.warning = typeof saved.warning === 'string' ? saved.warning : null;
     this.unix = finite(saved.unix) ? saved.unix : null;
     this.simulatorUnix = finite(saved.simulatorUnix) ? saved.simulatorUnix : null;
@@ -179,38 +188,73 @@ export class LiveFlight {
   }
   update(s) {
     this.latest=s;
-    this.simulatorUnix=this.clock.read(s);
+    const readSimUnix=this.clock.read(s);
+    let clockReset=false;
+    if(readSimUnix==null && finite(s.zuluTimeSec) && s.zuluTimeSec>=0 && s.zuluTimeSec<86400 && finite(this.clock.anchor)) {
+      // Simulator time jumped backwards (e.g. MSFS time slider adjusted or flight restarted).
+      // Re-anchor so subsequent samples stay usable instead of blocking OOOI for the rest of the flight.
+      clockReset=true;
+      this.clock=new FlightClock(this.clock.anchor);
+      this.simulatorUnix=this.clock.read(s);
+    } else {
+      this.simulatorUnix=readSimUnix;
+    }
     this.realUnix=(s.receivedAtMs ?? Date.now())/1000;
     this.unix=this.timeSource==='real'?this.realUnix:this.simulatorUnix;
-    if(this.unix==null){this.gap();this.warning='Simulator UTC changed or is unavailable. Start a new record.';return;}
+    if(this.unix==null || (clockReset && this.timeSource==='simulator')) {
+      this.gap();
+      this.warning='Simulator UTC changed or is unavailable. Start a new record.';
+      return;
+    }
     if(s.paused || s.replay) {
       this.previous={...s};
       this.outDetector.clearRoll();
+      this.airborneSec=0;
       if(s.replay || !s.onGround)this.onCandidate=null;
       return;
     }
     const prev=this.previous;this.previous={...s};
     const f=this.plan.flight;
     const originDistance=[f.originLatitude,f.originLongitude].every(finite)?distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude):null;
-    if((!prev || prev.paused || prev.replay) && s.onGround && originDistance!=null && originDistance<10 && !this.events.off)this.armed=true;
+    if(!s.onGround) {
+      this.awaitingAirborneAfterGap=false;
+      if(prev && !prev.onGround && !prev.paused && !prev.replay) {
+        const dt=s.simTimeSec-prev.simTimeSec;
+        if(dt>0 && dt<=30) this.airborneSec+=dt;
+      } else {
+        this.airborneSec=0;
+      }
+      if(this.airborneSec>=5) {
+        this.sawSustainedFlight=true;
+        this.armed=true;
+      }
+    } else {
+      this.airborneSec=0;
+      const nearOrigin=originDistance==null || originDistance<10;
+      if(nearOrigin && !this.events.off && !this.autoEvents.off && !this.sawSustainedFlight) this.armed=true;
+    }
     if(!this.armed)return;
-    if(!this.autoEvents.out && !this.autoEvents.off && !this.events.off) {
+    if(!this.autoEvents.out && !this.autoEvents.off && !this.events.off && !this.sawSustainedFlight) {
       const outEvent=this.outDetector.update(s,sample=>this.event(sample,'inferred'));
       if(outEvent) this.recordAutoEvent('out', outEvent);
     }
-    if(!this.autoEvents.off && prev?.onGround && !prev.paused && !prev.replay && !s.onGround) {
+    if(!this.autoEvents.off && !this.sawSustainedFlight && prev?.onGround && !prev.paused && !prev.replay && !s.onGround) {
       this.recordAutoEvent('off', this.event(s));
     }
-    if(!(this.events.off || this.autoEvents.off) || this.autoEvents.in)return;
+    const flightUnderway=Boolean(this.events.off || this.autoEvents.off || this.sawSustainedFlight || this.events.on || this.autoEvents.on);
+    if(!flightUnderway || this.autoEvents.in)return;
     if(!s.onGround) {
       this.autoEvents.on=null;this.autoEvents.in=null;this.onCandidate=null;
       if(this.events.on?.source!=='manual') this.events.on=null;
       if(this.events.in?.source!=='manual') this.events.in=null;
       return;
     }
-    if(!this.autoEvents.on) {
+    if(!this.autoEvents.on && !this.awaitingAirborneAfterGap) {
       if(!this.onCandidate)this.onCandidate={event:this.event(s),seconds:0};
-      else if(prev?.onGround && !prev.paused && !prev.replay)this.onCandidate.seconds+=s.simTimeSec-prev.simTimeSec;
+      else if(prev?.onGround && !prev.paused && !prev.replay) {
+        const dt=s.simTimeSec-prev.simTimeSec;
+        if(dt>0) this.onCandidate.seconds+=dt;
+      }
       if(this.onCandidate.seconds>=3)this.recordAutoEvent('on', this.onCandidate.event);
     }
     const distance=this.distance(s);

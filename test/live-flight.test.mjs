@@ -224,3 +224,56 @@ test('flightPhase maps OFP and live OOOI state for the DASH Flight Status card',
   assert.equal(flightPhase(p,{events:{}},{onGround:false,paused:true},true),'Paused');
   assert.equal(flightPhase(p,{events:{}},{onGround:false,replay:true},true),'Replay');
 });
+
+test('sustained airborne flight still records ON and IN when OFF was missed (e.g. mid-flight OFP load)',()=>{
+  const l=new LiveFlight(plan());
+  // Pilot confirms OFP while already airborne in cruise; OFF must not be fabricated.
+  for(let t=1500;t<=1506;t++) {
+    l.update(sample(t,{onGround:false,longitude:5,groundSpeedMps:220,engineN1:[85,85]}));
+  }
+  assert.equal(l.events.out,null);
+  assert.equal(l.events.off,null);
+  // Short bounce at destination does not lock ON prematurely; settled rollout confirms ON.
+  l.update(sample(2000,{onGround:true,longitude:10,groundSpeedMps:70,engineN1:[40,40]}));
+  l.update(sample(2001,{onGround:false,longitude:10,groundSpeedMps:68,engineN1:[40,40]}));
+  assert.equal(l.events.on,null);
+  l.update(sample(2002,{onGround:true,longitude:10,groundSpeedMps:65,engineN1:[35,35]}));
+  l.update(sample(2005,{onGround:true,longitude:10,groundSpeedMps:40,engineN1:[25,25]}));
+  assert.equal(l.events.on.unix,2002);
+  // Gate engine shutdown inside destination records IN.
+  l.update(sample(2100,{onGround:true,longitude:10,groundSpeedMps:0,engineN1:[0,0]}));
+  assert.equal(l.events.in.unix,2100);
+});
+
+test('manual ON after a connection gap preserves manual provenance and still detects auto IN at gate shutdown',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000,{parkingBrake:1,beaconLightsOn:true}));
+  l.update(sample(1100,{onGround:false,engineN1:[90,90]}));
+  l.gap();
+  // Reappears already on ground at destination: auto ON is not invented.
+  l.update(sample(2000,{onGround:true,longitude:10,engineN1:[22,22]}));
+  l.update(sample(2004,{onGround:true,longitude:10,engineN1:[22,22]}));
+  assert.equal(l.events.on,null);
+  // Pilot enters ON manually; later engine shutdown at destination still records auto IN.
+  l.setManualEvent('on',{unix:1980});
+  assert.equal(l.events.on.source,'manual');
+  l.update(sample(2100,{onGround:true,longitude:10,engineN1:[0,0]}));
+  assert.equal(l.events.on.source,'manual');
+  assert.equal(l.events.on.unix,1980);
+  assert.equal(l.events.in.unix,2100);
+  assert.equal(l.events.in.source,'inferred');
+});
+
+test('spawning at the wrong airport or a brief ground taxi glitch never triggers false OOOI events',()=>{
+  const l=new LiveFlight(plan());
+  // Parked cold & dark at destination (600 nm from origin): must never arm or trigger IN/ON.
+  l.update(sample(1000,{onGround:true,longitude:10,engineN1:[0,0]}));
+  l.update(sample(1005,{onGround:true,longitude:10,engineN1:[0,0]}));
+  assert.deepEqual(l.events,{out:null,off:null,on:null,in:null});
+
+  // Brief 1-second onGround flicker while taxiing far from origin does not count as sustained flight.
+  l.update(sample(1006,{onGround:false,longitude:10,groundSpeedMps:5}));
+  l.update(sample(1007,{onGround:true,longitude:10,groundSpeedMps:5}));
+  l.update(sample(1011,{onGround:true,longitude:10,groundSpeedMps:0,engineN1:[0,0]}));
+  assert.deepEqual(l.events,{out:null,off:null,on:null,in:null});
+});
