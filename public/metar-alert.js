@@ -19,7 +19,7 @@ export function metarClock(report) {
   return date.toISOString().slice(0, 10) === today ? time : `${date.toISOString().slice(5, 10)} ${time}`;
 }
 
-export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (...args) => fetch(...args) }) {
+export function startMetarAlerts({ flight, onDeparture, refreshMs = REFRESH_MS, fetcher = (...args) => fetch(...args) }) {
   const dialog = $('metar-dialog');
   const watch = new MetarWatch();
   const navdataTaCache = new Map();
@@ -125,6 +125,8 @@ export function startMetarAlerts({ flight, refreshMs = REFRESH_MS, fetcher = (..
         watchDeparture ? readMetar(path.origin) : Promise.resolve(null),
         watchArrival ? readMetar(path.destination) : Promise.resolve(null),
       ]);
+      if (flight() !== plan) return;
+      if (watchDeparture) onDeparture?.(path.origin, departure);
       const departureHit = watch.observe({
         role: 'departure',
         icao: path.origin,

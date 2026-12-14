@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="/flight-brief.css">
   <link rel="stylesheet" href="/notam.css">
   <link rel="stylesheet" href="/update-tour.css">
+  <link rel="stylesheet" href="/deice.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -47,6 +48,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6 4.9 18M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M4.5 9.5 7 12l-2.5 2.5M19.5 9.5 17 12l2.5 2.5"/></svg>
       <span id="icing-pill-text"></span>
     </button>
+    <button id="hot-pill" type="button" hidden></button>
   </div>
   <div class="header-actions"><button id="refresh" class="icon-button" aria-label="SimBrief flight setup" title="Import a flight plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 12a7.5 7.5 0 1 1-2-6"/></svg></button>
   <span id="data-state" class="connection" role="status" title="SimBrief">○</span>
@@ -257,6 +259,7 @@
       <p id="dep-airport-name">—</p>
       <div class="dep-airport-meta"><span id="dep-zone">—</span><span>Curfew <b>—</b></span></div>
       <button id="dep-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
+      <button id="dep-deice" class="dep-airport-map" type="button" disabled>De-icing</button>
     </section>
     <form class="panel dep-clearance" id="dep-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Clearance</h2><small id="dep-save-state" class="dep-source" role="status">Manual entry</small></div>
@@ -1224,6 +1227,7 @@
         <span>Mute popups for this flight</span>
       </label>
       <div class="icing-modal-actions">
+        <button type="button" id="icing-deice" hidden>De-icing</button>
         <button type="button" class="icing-ack-btn" id="icing-ack">Acknowledge</button>
       </div>
     </div>
@@ -1237,6 +1241,99 @@
   <form id="efficiency-start-form"><div class="reference-fields"><label>Taxi reference · min<input id="taxi-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label><label>ASMA reference · min<input id="asma-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label></div><label>Unimpeded reference source<input id="reference-source" placeholder="Airport / runway / sample source" maxlength="180"></label><button class="primary" id="efficiency-start">Start new record</button></form>
   <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
 </dialog>
+<dialog id="deice-dialog" aria-labelledby="deice-title">
+  <div class="deice-body">
+    <header>
+      <h2 id="deice-title">Ground de-icing</h2>
+      <small>SIM ONLY</small>
+      <small id="deice-preview-badge" class="deice-preview-badge" hidden>PREFLIGHT PREVIEW</small>
+      <button type="button" class="icon-button" id="deice-close" aria-label="Close de-icing">×</button>
+    </header>
+    <div class="deice-station">
+      <b id="deice-station"></b>
+      <span id="deice-oat"></span>
+      <button type="button" id="deice-refresh">Refresh METAR</button>
+    </div>
+    <details id="deice-report">
+      <summary id="deice-summary"></summary>
+      <p id="deice-metar"></p>
+    </details>
+    <label id="deice-weather-field">Weather at aircraft
+      <select id="deice-weather">
+        <option value="review" disabled hidden>Recheck weather…</option>
+        <option value="">Auto · METAR + simulator</option>
+        <option value="none">No ongoing icing</option>
+        <option value="frost">Active frost</option>
+        <option value="fog">Freezing fog</option>
+        <option value="snowVeryLight">Very light snow</option>
+        <option value="snowLight">Light snow</option>
+        <option value="snowModerate">Moderate snow</option>
+        <option value="snowHeavy">Heavy snow</option>
+        <option value="fzdz">Freezing drizzle</option>
+        <option value="fzraLight">Light freezing rain</option>
+        <option value="unsupported">Other / mixed precipitation</option>
+      </select>
+    </label>
+    <div id="deice-plan">
+      <div class="deice-grid">
+        <label>Wing surface
+          <select id="deice-wing">
+            <option value="">Inspect wing…</option>
+            <option value="clean">Clean</option>
+            <option value="frost">Frost</option>
+            <option value="snow">Snow / slush</option>
+            <option value="ice">Ice</option>
+          </select>
+        </label>
+        <label>Time to takeoff · min
+          <input id="deice-minutes" type="number" min="0" step="1" inputmode="numeric" placeholder="Taxi + queue">
+        </label>
+      </div>
+      <div id="deice-config">
+        <label>Type IV product
+          <select id="deice-product"><option value="">Select available fluid…</option></select>
+        </label>
+        <label class="deice-check"><input id="deice-confirm" type="checkbox">
+          <span>High-speed aircraft approved for this fluid, flaps and slats retracted, no cold-soaked wing.</span>
+        </label>
+      </div>
+      <div class="deice-card" id="deice-decision" role="status">
+        <strong id="deice-result"></strong>
+        <p id="deice-detail"></p>
+        <p class="deice-warn" id="deice-warning" hidden></p>
+      </div>
+      <div id="deice-application" hidden>
+        <div class="deice-row"><b>Actual mix · fluid / water</b><span>HOT · min</span></div>
+        <div id="deice-options"></div>
+        <div class="deice-grid">
+          <label><span id="deice-clock">Final spray start · UTC</span>
+            <input id="deice-start" type="time" step="60">
+          </label>
+          <button type="button" class="deice-primary" id="deice-record" disabled>Record &amp; start HOT</button>
+        </div>
+        <p id="deice-time-error" class="deice-warn" hidden></p>
+      </div>
+      <button type="button" id="deice-back" hidden>Back to active treatment</button>
+    </div>
+    <div id="deice-active" hidden>
+      <div class="deice-card" role="status">
+        <strong id="deice-countdown"></strong>
+        <p id="deice-status"></p>
+        <p class="deice-warn" id="deice-shortened" hidden></p>
+      </div>
+      <div id="deice-applied"></div>
+      <div class="deice-row"><span id="deice-applied-wx"></span><span id="deice-elapsed"></span></div>
+      <div class="deice-row"><span id="deice-sprayed"></span><b id="deice-window"></b></div>
+      <div class="deice-actions">
+        <button type="button" id="deice-replace">New treatment</button>
+        <button type="button" id="deice-clear">Clear record</button>
+      </div>
+    </div>
+    <p class="deice-warn" id="deice-storage" hidden>Record only in memory. Keep this page open.</p>
+    <footer id="deice-footnote"></footer>
+  </div>
+</dialog>
+
 <dialog id="update-tour" aria-labelledby="tour-heading" aria-describedby="tour-copy">
   <button type="button" id="tour-target"></button>
   <div class="tour-card">

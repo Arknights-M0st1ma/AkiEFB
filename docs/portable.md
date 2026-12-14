@@ -16,6 +16,21 @@ once the complete download is verified. For local manuals, place PDFs named
 manual folder in `.local/manuals-path.txt`. Restart the launcher after changing
 the folder. Personal bookmarks are saved in the browser.
 
+## Ground de-icing
+
+For flight simulation only. Open **DEP → De-icing** or select **De-icing** in the ground icing alert before takeoff. A wet runway alone does not establish wing contamination.
+
+1. Check the wing surface. Auto combines the departure METAR with simulator conditions (or offers a preflight preview from the departure METAR before simulator telemetry connects). Snow intensity uses prevailing visibility, OAT and estimated daylight. Select the observed simulator weather manually for custom weather, twilight, missing reports or conflicting data. Choose **Active frost** only for frost that is forming now.
+2. Enter minutes until takeoff, including any queue. The initial value is the OFP taxi time. For removal, the advisor indicates heated Type I and leaves dilution to the specific product chart. It does not calculate a Type I holdover time.
+3. For ongoing icing, choose **FAA Generic Type IV** or a supported named Type IV product and confirm aircraft eligibility and wing configuration. The simulator suggests the least concentrated listed mix whose lower time limit exceeds the expected wait plus time already elapsed. Ratios are fluid / water by volume. The suggestion does not select what the ground crew actually used.
+4. Select the actual mix, enter **the start of the final spray** in the selected flight clock's UTC and tap **Record & start HOT** (live ground telemetry within 10 NM of the departure airport is required to record and track an active HOT timer). Open the header timer to review the record, start a new treatment, or clear an erroneous record. Worse conditions can shorten or invalidate the estimate. Improvements never add time. Check for contamination regardless of the timer. No indication authorizes takeoff.
+
+The active record is local to this browser and flight. A manual weather observation needs confirmation after reload or a significant weather change. The timer clears at recorded departure. AkiEFB does not operate ground equipment or read fluid use from GSX.
+
+Coverage includes conservative **FAA Generic Type IV**, **Clariant Safewing MP IV LAUNCH**, and **Chongqing Joba Chemical FW-IV** on eligible high-speed aircraft with retracted flaps and slats and no cold-soaked wing. There is no extrapolation for missing combinations, heavy snow or mixed precipitation. The application stops offering estimates on 1 August 2027 UTC pending seasonal review.
+
+Sources include [FAA Winter 2026–27 HOT Guidelines, Tables 1, 20, 32, 33, 57, 61 and 64](https://www.faa.gov/other_visit/aviation_industry/airline_operators/airline_safety/deicing/FAA-2026-27_Holdover_Tables.pdf), the [FAA General Information Document](https://www.faa.gov/other_visit/aviation_industry/airline_operators/airline_safety/deicing/26-27_FAA_General_Information_Document.pdf) and [Transport Canada TP 14052](https://tc.canada.ca/en/aviation/publications/guidelines-aircraft-ground-icing-operations-tp-14052).
+
 - [Updates and repair](docs/updates.md)
 - [Cabin announcements](docs/aircraft-cabin.md)
 - [ARR arrival briefing](docs/arrival.md)
