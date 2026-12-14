@@ -170,8 +170,8 @@ function state(type,message) {
 }
 function brand() {
   const airline = plan?.flight.airline.icao;
-  showAirlineSymbol('brand', airline);
   setAirlineTheme(airline);
+  showAirlineSymbol('brand', airline);
 }
 function noteKey() {return plan ? `akiefb-note-${pilotId}-${plan.flight.airline.callsign}-${plan.planned.times.offBlockUnix}` : null;}
 // FMC & ATS Plan grid (DASH card and detail page). Runways and procedures follow the DEP and ARR clearances once entered.

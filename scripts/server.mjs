@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createPlanStore } from '../src/plan-store.mjs';
-import { fetchSimBrief } from '../src/simbrief.mjs';
+import { fetchSimBrief, normalizePlanAirline } from '../src/simbrief.mjs';
 import { createOfpOriginals } from '../src/ofp-original.mjs';
 import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
@@ -783,7 +783,7 @@ const server = createServer(async (req, res) => {
             simulator = simulators[saved.simulator];
             simulator.connect(...xplaneTarget);
           }
-          const restoredPlan = enrichNavlog(restorePlanUnits(saved.activeFlight.plan));
+          const restoredPlan = normalizePlanAirline(enrichNavlog(restorePlanUnits(saved.activeFlight.plan)));
           activeFlight = {
             id: saved.activeFlight.id,
             pilotId: saved.activeFlight.pilotId,
@@ -850,7 +850,7 @@ const server = createServer(async (req, res) => {
           if (typeof key !== 'string' || !key.trim()) throw new Error('Select a saved OFP first.');
           const saved = await appData.getSavedOfp(key.trim());
           if (!saved) throw new Error('That saved OFP is no longer available.');
-          const restoredPlan = enrichNavlog(restorePlanUnits(saved.plan));
+          const restoredPlan = normalizePlanAirline(enrichNavlog(restorePlanUnits(saved.plan)));
           const preview = { id: randomUUID(), pilotId: saved.pilotId || storedPilotId(), plan: restoredPlan };
           flightPreviews.set(preview.id, preview);
           if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);

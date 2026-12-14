@@ -403,10 +403,17 @@ function renderLogo(airline) {
   const tone = document.documentElement.dataset.themeTone ?? 'night';
   const path = airlineLogoPath(airline, tone);
   logo.hidden = !path;
-  if (!path) return;
+  if (!path) { logo.removeAttribute('src'); return; }
   logo.alt = airline;
   logo.dataset.airline = airline;
-  if (logo.getAttribute('src') !== path) logo.src = path;
+  if (logo.getAttribute('src') === path) {
+    if (logo.complete && logo.naturalWidth === 0) {
+      logo.removeAttribute('src');
+      logo.src = path;
+    }
+    return;
+  }
+  logo.src = path;
 }
 
 function renderFlight() {

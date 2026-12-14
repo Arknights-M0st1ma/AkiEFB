@@ -1,6 +1,6 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { readFlightReply } from '/flight-reply.js';
-import { airlineLogoPath } from '/airline-logos.js';
+import { airlineLogoPath, applyAirlineSymbol } from '/airline-logos.js';
 import { openOriginalOfp } from '/ofp-reader.js';
 
 const $ = id => document.getElementById(id);
@@ -21,14 +21,7 @@ function formatRecentStamp(item) {
 }
 
 export function showAirlineSymbol(prefix, icao) {
-  const logo = $(prefix + '-logo'), fallback = $(prefix + '-fallback');
-  const src = airlineLogoPath(icao, document.documentElement.dataset.themeTone);
-  if (logo.getAttribute('src') === src) return;
-  logo.hidden = true;
-  fallback.removeAttribute('hidden');
-  if (!src) { logo.removeAttribute('src'); return; }
-  logo.onload = () => { logo.hidden = false; fallback.setAttribute('hidden', ''); };
-  logo.src = src;
+  applyAirlineSymbol($(prefix + '-logo'), $(prefix + '-fallback'), icao, document.documentElement.dataset.themeTone);
 }
 
 function previewTime(side, unix) {
