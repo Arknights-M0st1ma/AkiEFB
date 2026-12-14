@@ -864,11 +864,21 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .gm-map-tools{position:absolute;right:var(--gm-inset);bottom:var(--gm-inset);display:grid;gap:4px}
 .gm-map-tools button{display:grid;place-items:center;width:40px;min-height:40px;padding:0;font-size:21px}
 .gm-map-tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.gm-traffic-legend{position:absolute;right:calc(var(--gm-inset) + 48px);bottom:var(--gm-inset);height:26px;display:inline-flex;align-items:center;gap:10px;padding:0 9px;border-radius:6px;border:1px solid var(--gm-border,var(--line));background:color-mix(in srgb,var(--gm-panel,var(--panel)) 88%,transparent);backdrop-filter:blur(6px);color:var(--text,#f0f5fb);font:600 11px/1 'EFB Mono',monospace;letter-spacing:.3px;pointer-events:none;user-select:none;--gm-traffic-dep:#38d9ff;--gm-traffic-arr:#ffb347;--gm-traffic-other:#9fb0c2}
+.gm-traffic-legend[hidden]{display:none}
+.gm-legend-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.gm-legend-item svg{width:11px;height:11px;flex:none;stroke:rgba(0,0,0,.45);stroke-width:1.1;stroke-linejoin:round}
+.gm-legend-item[data-role=departure] svg{fill:var(--gm-traffic-dep)}
+.gm-legend-item[data-role=arrival] svg{fill:var(--gm-traffic-arr)}
+.gm-legend-item[data-role=other] svg{fill:var(--gm-traffic-other)}
+@media (max-width:760px){.gm-traffic-legend{right:var(--gm-inset);bottom:calc(var(--gm-inset) + 180px);height:auto;flex-direction:column;align-items:flex-start;gap:5px;padding:6px 8px}}
 .gm-empty{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:#b5b5b5;pointer-events:none}
 .gm-inspect{position:absolute;left:var(--gm-inset);bottom:calc(var(--gm-inset) + 64px);width:min(300px,calc(100% - 76px));background:var(--gm-panel);border:1px solid var(--gm-border);border-radius:8px;color:var(--text,#f0f5fb);overflow:hidden;box-shadow:0 8px 24px #08101c60;pointer-events:auto}
 .gm-inspect[hidden]{display:none}
 .gm-inspect-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--gm-border)}
-.gm-inspect-badge{flex:none;padding:2px 6px;border-radius:4px;font:700 11px 'EFB Mono',monospace;background:rgba(247,184,75,.18);color:#f7b84b;border:1px solid rgba(247,184,75,.45)}
+.gm-inspect-badge{flex:none;padding:2px 6px;border-radius:4px;font:700 11px 'EFB Mono',monospace;background:rgba(159,176,194,.18);color:#d4dee8;border:1px solid rgba(159,176,194,.45)}
+.gm-inspect-badge[data-role=departure]{background:rgba(56,217,255,.16);color:#7be6ff;border-color:rgba(56,217,255,.48)}
+.gm-inspect-badge[data-role=arrival]{background:rgba(255,179,71,.18);color:#ffc978;border-color:rgba(255,179,71,.48)}
 .gm-inspect-titles{min-width:0;flex:1;display:grid;gap:1px}
 .gm-inspect-titles strong{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gm-inspect-titles small{font-size:11.5px;color:var(--muted,#aeb8c4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

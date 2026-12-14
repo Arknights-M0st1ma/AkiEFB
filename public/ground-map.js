@@ -475,7 +475,8 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
     obstacles.push({ x0: 0, y0: 0, x1: Math.min(width, 380), y1: 105 },
       { x0: 0, y0: height - 68, x1: width, y1: height },
       { x0: width - 66, y0: height - 196, x1: width, y1: height });
-    const options = { project, width, height, zoom: view.zoom, own, surface: true, groundElevationFt: data.airport.elevationFt,
+    const options = { project, width, height, zoom: view.zoom, own, surface: true,
+      airportIcao: data.icao ?? data.airport?.icao, groundElevationFt: data.airport.elevationFt,
       detailed: trafficDetailed, selected: inspectedTrafficKey, obstacles };
     trafficHits = trafficTargets(trafficList, options);
     paintTraffic(context, trafficHits, options, colors);
