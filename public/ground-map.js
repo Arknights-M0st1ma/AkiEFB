@@ -4,7 +4,7 @@ import { appendTrackDelta } from '/chart-flight.js';
 import { paletteFor } from '/map-palette.js';
 import { paintTraffic, trafficKey, trafficTagAt, trafficTargets } from '/traffic-display.js';
 import {
-  REF_ZOOM, alongLine, createFrame, findStand, fitView, metersPerPixel, placeLabels, ringCenter, runwayOutline, standIdent, taxiwayName,
+  REF_ZOOM, alongLine, createFrame, findStand, fitView, metersPerPixel, placeLabels, ringCenter, runwayOutline, standIdent, supplementStandAprons, taxiwayName,
 } from '/ground-model.js';
 
 const FONT = '"EFB Sans", Arial, sans-serif';
@@ -102,6 +102,16 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       fillLayer('runwayshoulder', 'shoulder', { fill: 'shoulder' });
       fillLayer('taxiwayshoulder', 'shoulder', { fill: 'shoulder' });
       fillLayer('apronelement', 'apron', { fill: 'apron', stroke: 'apronEdge', width: 1 });
+      if (data.layoutSource === 'osm' && !layout.parkingstandarea && data.stands?.length) {
+        const apronPath = group('apron', { fill: 'apron', stroke: 'apronEdge', width: 1 });
+        for (const ring of supplementStandAprons(frame, layout, data.stands)) {
+          ring.forEach(([x, y], index) => {
+            grow(x, y);
+            index ? apronPath.lineTo(x, y) : apronPath.moveTo(x, y);
+          });
+          apronPath.closePath();
+        }
+      }
       fillLayer('serviceroad', 'serviceroad', { fill: 'serviceRoad' });
       fillLayer('constructionarea', 'construction', { fill: 'construction' });
       fillLayer('deicingarea', 'deicing', { fill: 'deicing', stroke: 'deicingLine', width: 1 });
@@ -160,7 +170,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       for (const item of layout.apronelement ?? []) {
         if (!item.p?.idapron) continue;
         const center = item.a ? { x: local(item.a)[0], y: local(item.a)[1] } : ringCenter(polygons(item.g)[0]?.[0]?.map(local) ?? []);
-        if (Number.isFinite(center.x)) labels.push({ kind: 'apron', text: item.p.idapron, x: center.x, y: center.y, priority: 3, spacing: 420 });
+        if (Number.isFinite(center.x)) labels.push({ kind: 'apron', text: item.p.idapron, x: center.x, y: center.y, priority: 4.5, spacing: 420 });
       }
       for (const item of layout.deicingarea ?? []) {
         if (!item.p?.ident) continue;
