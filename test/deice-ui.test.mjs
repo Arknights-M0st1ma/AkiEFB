@@ -22,7 +22,11 @@ function fixture(t) {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
   };
-  el('deice-weather').options = [{ value: 'snowModerate', text: 'Moderate snow' }];
+  el('deice-weather').options = [
+    { value: 'snowLight', text: 'Light snow' },
+    { value: 'snowModerate', text: 'Moderate snow' },
+    { value: 'fzraLight', text: 'Light freezing rain' },
+  ];
   for (const [key, value] of Object.entries({
     document: { getElementById: el, createElement: element },
     Option: class { constructor(text, value) { this.value = value; this.text = text; } },
@@ -113,7 +117,8 @@ test('manual observations require review after an intensity change, and unsuppor
   change('weather', 'snowHeavy');
   assert.ok(stored().invalid);
   change('weather', 'snowLight');
-  assert.equal(el('hot-pill').dataset.state, 'review');
+  assert.equal(el('hot-pill').dataset.state, 'invalid');
+  assert.equal(el('hot-pill').textContent, 'HOT · Invalid');
 });
 
 test('after a UTC source change, the pilot can record a new treatment even on an earlier clock', t => {
@@ -124,7 +129,7 @@ test('after a UTC source change, the pilot can record a new treatment even on an
   snapshot.live.timeSource = 'real';
   snapshot.live.clockUnix -= 3 * 3600;
   ui.refresh();
-  assert.equal(el('hot-pill').dataset.state, 'review');
+  assert.equal(el('hot-pill').dataset.state, 'invalid');
   field('replace').onclick();
   field('wing').value = 'clean';
   field('product').value = 'launch';
@@ -149,4 +154,62 @@ test('an airborne replay does not erase the record, but live liftoff clears it e
   ui.refresh();
   assert.equal(stored(), null);
   assert.equal(el('hot-pill').hidden, true);
+});
+
+test('Clear record discards an active treatment and same-minute re-record preserves seconds precision', t => {
+  const { ui, snapshot, prepare, field, stored, el, change } = fixture(t);
+  snapshot.live.clockUnix = now / 1000 + 48; // 12:30:48Z
+  prepare();
+  field('options').children[0].onclick();
+  field('record').onclick();
+  assert.equal(stored().start, now / 1000 + 48);
+  assert.equal(field('elapsed').textContent, '0m 00s elapsed');
+  assert.equal(el('hot-pill').textContent, 'HOT · 50–90 min');
+
+  // Immediate correction within the same UTC minute (12:30:52Z) succeeds and keeps product selected.
+  snapshot.live.clockUnix = now / 1000 + 52;
+  field('replace').onclick();
+  assert.equal(field('product').value, 'launch');
+  change('wing', 'snow');
+  field('confirm').checked = true;
+  field('confirm').onchange();
+  field('options').children[1].onclick();
+  assert.equal(field('record').disabled, false);
+  field('record').onclick();
+  assert.equal(stored().mix, '100/0');
+  assert.equal(stored().start, now / 1000 + 52);
+
+  // Weather worsening surfaces a shortening reason in #deice-shortened.
+  change('weather', 'fzraLight');
+  assert.equal(field('shortened').hidden, false);
+  assert.match(field('shortened').textContent, /Shortened by Light freezing rain/u);
+
+  // Clear record discards the treatment and hides the header HOT pill.
+  field('clear').onclick();
+  assert.equal(stored(), null);
+  assert.equal(el('hot-pill').hidden, true);
+  assert.equal(field('plan').hidden, false);
+});
+
+test('preflight preview assesses departure METAR and mixes before simulator telemetry connects', t => {
+  const { bind, el, field, change } = fixture(t);
+  let saved = null;
+  const offline = bindDeice({
+    currentLive: () => ({ fresh: false, snapshot: null }),
+    read: () => saved,
+    write: (_, v) => { saved = v; return true; },
+  });
+  offline.setPlan(plan);
+  offline.onDeparture('EGLL', report);
+  el('dep-deice').onclick();
+  assert.equal(field('preview-badge').hidden, false);
+  assert.equal(field('weather').disabled, false);
+  assert.equal(field('oat').textContent, 'OAT -5.0°C (METAR)');
+  change('wing', 'snow');
+  change('product', 'generic');
+  field('confirm').checked = true;
+  field('confirm').onchange();
+  assert.equal(field('options').children.length, 2);
+  assert.equal(field('record').disabled, true);
+  assert.match(field('time-error').textContent, /Preflight preview only/u);
 });

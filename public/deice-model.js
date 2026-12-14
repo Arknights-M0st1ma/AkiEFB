@@ -5,6 +5,7 @@ const finite = Number.isFinite;
 const supported = ['frost', 'fog', 'snowVeryLight', 'snowLight', 'snowModerate', 'fzraLight', 'fzdz'];
 const contaminated = ['snow', 'ice', 'frost'];
 const hasProduct = id => FLUIDS.some(fluid => fluid.id === id);
+const CLOCK_JITTER_TOLERANCE_SEC = 5;
 
 // Approximate solar altitude for the simulator scene. Leave twilight for manual assessment.
 export function daylightAt(unix, latitude, longitude) {
@@ -29,7 +30,7 @@ export function groundState(plan, { snapshot, fresh }) {
   const events = match && live.events;
   const ended = Boolean(events?.off || events?.on || events?.in);
   if (ended) return { ended, error: 'Departure already recorded.' };
-  if (!match || !fresh || !sample) return { error: 'Waiting for live departure telemetry.' };
+  if (!match || !fresh || !sample) return { preflight: true, error: 'Waiting for live departure telemetry.' };
   if (sample.replay || sample.paused) return { error: 'Resume the live flight to review conditions.' };
   if (sample.onGround !== true) return { error: 'Available on the ground before departure.', airborne: sample.onGround === false };
   const range = distanceNm(sample, { latitude: plan.flight.originLatitude, longitude: plan.flight.originLongitude });
@@ -71,12 +72,16 @@ export function assessTreatment({ wing, code, product, oatC, confirmed, minutes,
 }
 
 // The last application may have begun just before midnight. Never interpret a future minute as today.
-export function startUnix(hhmm, clock) {
+// When exactNow is true and hhmm matches the current UTC minute, preserve exact clock seconds so
+// recording at HH:MM:50Z does not immediately burn 50 seconds of holdover time.
+export function startUnix(hhmm, clock, { exactNow = false } = {}) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm) || !finite(clock)) return null;
   const [h, m] = hhmm.split(':').map(Number);
   let start = Math.floor(clock / 86400) * 86400 + h * 3600 + m * 60;
   if (start > clock) start -= 86400;
-  return clock - start < 12 * 3600 ? start : null;
+  if (clock - start >= 12 * 3600) return null;
+  if (exactNow && clock - start >= 0 && clock - start < 60) return Math.floor(clock);
+  return start;
 }
 
 export function validRecord(record, key) {
@@ -93,34 +98,53 @@ export function validRecord(record, key) {
 // A change affects the original application. Never switch the product, restart the clock,
 // or regain minutes when the weather improves. An uncovered interval invalidates the estimate.
 export function trackTreatment(record, ground, weather, nowMs) {
-  const hold = (reason, invalid = false) => ({
-    record: invalid && !record.invalid ? { ...record, invalid: reason } : record,
-    state: 'review', label: 'Review', reason,
+  const review = reason => ({ record, state: 'review', label: 'Review', reason });
+  const fail = reason => ({
+    record: record.invalid ? record : { ...record, invalid: reason },
+    state: 'invalid', label: 'Invalid', reason,
   });
-  if (record.invalid) return hold(record.invalid);
-  if (ground.error) return hold(ground.error);
+  if (record.invalid) return fail(record.invalid);
+  if (ground.error) return review(ground.error);
   const { clock, source, sample } = ground;
-  if (source !== record.source || clock < record.checked) return hold('Flight clock changed. Check the treatment record.', true);
-  if (ground.simulator !== record.simulator || (ground.warning && ground.warning !== record.warning))
-    return hold('Flight telemetry changed. Check the treatment record.', true);
-  if (!seasonCurrent(nowMs)) return hold('HOT data needs review.', true);
-  record = { ...record, coldest: Math.min(record.coldest, sample.oatC), checked: clock };
-  if (!mixInRange(record.product, record.mix, sample.oatC))
-    return hold('Temperature outside the recorded mix limits. No standard HOT.', true);
-  const elapsed = (clock - record.start) / 60;
+  if (source !== record.source) return fail('Flight clock changed. Check the treatment record.');
+  if (ground.simulator !== record.simulator) return fail('Flight telemetry changed. Check the treatment record.');
+  if (!seasonCurrent(nowMs)) return fail('HOT data needs review.');
+
+  // Tolerate minor simulator/NTP clock jitter (<= 5s) without rewinding checked or invalidating.
+  let effectiveClock = clock;
+  if (clock < record.checked) {
+    if (record.checked - clock <= CLOCK_JITTER_TOLERANCE_SEC) effectiveClock = record.checked;
+    else return fail('Flight clock changed. Check the treatment record.');
+  }
+
+  // Transient LiveFlight telemetry gap warnings trigger temporary review rather than permanent invalidation.
+  if (ground.warning && ground.warning !== record.warning) {
+    return review('Telemetry gap detected. Confirm aircraft and weather conditions.');
+  }
+
+  const nextColdest = Math.min(record.coldest, sample.oatC);
+  record = { ...record, coldest: nextColdest, checked: effectiveClock };
+  // Warming slightly above 0°C during taxi stays within the top "−3°C and above" band without adding time.
+  if (!mixInRange(record.product, record.mix, sample.oatC, { allowAboveZero: true }))
+    return fail('Temperature outside the recorded mix limits. No standard HOT.');
+  const elapsed = (effectiveClock - record.start) / 60;
   // A missing weather report cannot postpone an already reached upper limit.
-  if (weather.code === 'unknown' && elapsed < record.high) return hold('Confirm current weather at the aircraft.');
+  if (weather.code === 'unknown' && elapsed < record.high) return review('Confirm current weather at the aircraft.');
   const code = weather.code === 'none' && record.code === 'frost' ? 'frost' : weather.code;
   const oatC = code === 'frost' ? record.coldest : sample.oatC;
   let low = record.low, high = record.high;
+  let shortenedBy = record.shortenedBy ?? null;
   if (code !== 'none' && elapsed < high) {
     const match = fluidOptions({ product: record.product, code,
-      oatC, coldSoaked: false, nowMs }).find(item => item.mix === record.mix);
-    if (!match) return hold('Conditions outside the recorded mix limits. No standard HOT.', true);
-    low = Math.min(low, match.low);
-    high = Math.min(high, match.high);
+      oatC, coldSoaked: false, nowMs, allowAboveZero: true }).find(item => item.mix === record.mix);
+    if (!match) return fail('Conditions outside the recorded mix limits. No standard HOT.');
+    if (match.low < low || match.high < high) {
+      low = Math.min(low, match.low);
+      high = Math.min(high, match.high);
+      shortenedBy = { code, oatC: Math.round(oatC * 10) / 10, minOatC: Math.round(record.coldest * 10) / 10 };
+    }
   }
-  const next = { ...record, low, high };
+  const next = shortenedBy ? { ...record, low, high, shortenedBy } : { ...record, low, high };
   const remaining = limit => Math.max(0, Math.floor(limit - elapsed));
   const label = (low === high ? remaining(high) : remaining(low) + '–' + remaining(high)) + ' min';
   if (elapsed >= high) return { record: next, elapsed, state: 'expired', label: 'Expired', reason: 'Upper HOT limit reached. Reassess the aircraft.' };

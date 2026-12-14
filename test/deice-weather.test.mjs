@@ -124,3 +124,15 @@ test('only explicit supported manual choices override unavailable or custom weat
   assert.equal(assess('9999', { override: 'snowHeavy' }).needsReview, true);
   assert.equal(assessWeather({ override: 'bogus' }).code, 'unknown');
 });
+
+test('preflight mode assesses departure METAR temperature and snow intensity without simulator telemetry', () => {
+  const pre = assess('2000 -SN', { sample: null, preflight: true });
+  assert.equal(pre.code, 'snowLight');
+  assert.equal(pre.metarTempC, -6);
+  const noTemp = assessWeather({
+    station: 'EGLL', daylight: true, nowMs: base.nowMs, preflight: true,
+    metar: { text: 'EGLL 131220Z 06004KT 2000 -SN OVC004 Q1002' },
+  });
+  assert.equal(noTemp.code, 'unknown');
+  assert.equal(noTemp.metarTempC, null);
+});

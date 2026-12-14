@@ -1,7 +1,7 @@
 import { navlogKey } from './navlog-model.js';
 import { FLUIDS, SEASON } from './deice-fluids.js';
 import { assessWeather, weatherSignature } from './deice-weather.js';
-import { assessTreatment, groundState, startUnix, trackTreatment, validRecord } from './deice-model.js';
+import { assessTreatment, daylightAt, groundState, startUnix, trackTreatment, validRecord } from './deice-model.js';
 
 const STORAGE = 'akiefb-deice-v1';
 const utc = unix => new Date(unix * 1000).toISOString().slice(11, 16);
@@ -10,11 +10,13 @@ const range = (low, high) => low === high ? String(low) : low + '–' + high;
 const $ = id => document.getElementById('deice-' + id);
 function show(id, value) {
   const el = $(id);
-  if (el.textContent !== value) el.textContent = value;
+  if (el && el.textContent !== value) el.textContent = value;
 }
 function message(id, value) {
-  $(id).hidden = !value;
-  show(id, value || '');
+  const el = $(id);
+  if (!el) return;
+  el.hidden = !value;
+  if (el.textContent !== (value || '')) el.textContent = value || '';
 }
 
 export function bindDeice({ read, write, currentLive }) {
@@ -37,13 +39,18 @@ export function bindDeice({ read, write, currentLive }) {
     $('storage').hidden = write(STORAGE, next);
   }
 
-  function resetForm() {
+  function resetForm({ keepWeather = false, keepProduct = false } = {}) {
+    const savedWeather = keepWeather ? $('weather').value : '';
+    const savedProduct = keepProduct ? $('product').value : '';
     for (const field of ['wing', 'weather', 'product', 'start']) $(field).value = '';
+    $('weather').value = savedWeather;
+    $('product').value = savedProduct;
     $('confirm').checked = false;
     const taxi = plan?.planned?.times?.taxiSeconds;
     $('minutes').value = Number.isFinite(taxi) ? Math.ceil(taxi / 60) : '';
     timeEdited = false;
-    choice = manualSignature = null;
+    choice = null;
+    if (!keepWeather) manualSignature = null;
   }
 
   function onDeparture(station, report) {
@@ -94,16 +101,22 @@ export function bindDeice({ read, write, currentLive }) {
   }
 
   function renderPlan(ground, weather, nowMs) {
-    const { sample, clock, source } = ground;
+    const preflight = Boolean(ground.preflight && !record);
+    const oatC = preflight ? weather.metarTempC : ground.sample?.oatC;
+    const { clock, source } = ground;
     const wing = $('wing').value, product = $('product').value;
     if (!ground.error && !timeEdited && document.activeElement !== $('start')) $('start').value = utc(clock);
-    const start = startUnix($('start').value, clock);
+    const start = preflight || ground.error
+      ? null
+      : startUnix($('start').value, clock, { exactNow: !timeEdited });
     const minutes = $('minutes').valueAsNumber;
-    const elapsed = start == null ? NaN : (clock - start) / 60;
-    const result = ground.error ? { title: 'Check flight status', detail: ground.error, caution: true, options: [] }
-      : assessTreatment({ wing, code: weather.code, product, oatC: sample.oatC,
+    const elapsed = preflight ? 0 : (start == null ? NaN : (clock - start) / 60);
+    const blocked = Boolean(ground.error && !preflight);
+    const result = blocked
+      ? { title: 'Check flight status', detail: ground.error, caution: true, options: [] }
+      : assessTreatment({ wing, code: weather.code, product, oatC,
         confirmed: $('confirm').checked, minutes, elapsed, nowMs });
-    $('config').hidden = Boolean(ground.error || !wing || weather.needsReview || weather.code === 'none' || sample.oatC > 0);
+    $('config').hidden = Boolean(blocked || !wing || weather.needsReview || weather.code === 'none' || !Number.isFinite(oatC) || oatC > 0);
     $('decision').dataset.state = result.caution ? 'review' : 'active';
     show('result', result.title);
     show('detail', result.detail);
@@ -114,22 +127,31 @@ export function bindDeice({ read, write, currentLive }) {
     $('back').hidden = !record;
     drawOptions(result);
     if (!result.options.length) return null;
+    if (preflight) {
+      show('clock', 'Final spray start · UTC');
+      $('start').disabled = true;
+      message('time-error', 'Preflight preview only. Connect live simulator telemetry at the gate to start HOT.');
+      $('record').disabled = true;
+      return null;
+    }
+    $('start').disabled = false;
     show('clock', 'Final spray start · ' + (source === 'real' ? 'PC' : 'SIM') + ' UTC');
     const error = start == null ? 'Enter a past or current UTC time within 12 hours.'
-      : record && record.source === source && record.checked <= clock && start <= record.start
-        ? 'Enter a later start for the new treatment.' : '';
+      : record && record.source === source && record.checked <= clock && Math.floor(start / 60) < Math.floor(record.start / 60)
+        ? 'Enter the same or a later start for the new treatment.' : '';
     message('time-error', error);
     $('record').disabled = !actual || Boolean(error);
     if ($('record').disabled) return null;
     return { key, season: SEASON, product, ...actual, start, source, simulator: ground.simulator,
       warning: ground.warning, checked: clock, savedAt: nowMs,
-      wing, oatC: sample.oatC, coldest: sample.oatC, code: weather.code, manual: weather.manual };
+      wing, oatC: ground.sample.oatC, coldest: ground.sample.oatC, code: weather.code, manual: weather.manual };
   }
 
   function renderActive(ground, weather, nowMs) {
     const status = trackTreatment(record, ground, weather, nowMs);
     const next = status.record;
     if (next.low !== record.low || next.high !== record.high || next.invalid !== record.invalid ||
+        next.shortenedBy !== record.shortenedBy ||
         Math.floor(next.checked / 60) !== savedMinute || next.coldest < record.coldest) save(next);
     else record = next;
     pill.dataset.state = status.state;
@@ -140,6 +162,10 @@ export function bindDeice({ read, write, currentLive }) {
     $('countdown').parentElement.dataset.state = status.state;
     show('countdown', label);
     show('status', status.reason);
+    const short = record.shortenedBy;
+    message('shortened', short
+      ? 'Shortened by ' + name(short.code) + ' · min ' + temp(short.minOatC ?? short.oatC)
+      : '');
     const fluid = FLUIDS.find(item => item.id === record.product);
     show('applied', fluid.name + ' · ' + record.mix);
     show('applied-wx', name(record.code) + (record.manual ? ' (manual)' : '') + ' · ' + temp(record.oatC));
@@ -161,26 +187,34 @@ export function bindDeice({ read, write, currentLive }) {
     pill.hidden = !record || Boolean(departed);
     if (!plan || departed || (!dialog.open && !record)) return null;
     const nowMs = Date.now();
-    const input = { sample: ground.sample, station: plan.flight.origin, source: ground.simulator, daylight: ground.daylight, metar, nowMs };
+    const preflight = Boolean(ground.preflight && !record);
+    const daylight = preflight
+      ? daylightAt(nowMs / 1000, plan.flight.originLatitude, plan.flight.originLongitude)
+      : ground.daylight;
+    const input = { sample: ground.sample, station: plan.flight.origin, source: ground.simulator, daylight, metar, nowMs, preflight };
     const automatic = assessWeather(input);
     // Never silently carry a manual observation into a new report or a different simulator weather state.
-    const signature = weatherSignature(automatic, ground.sample, ground.daylight);
-    if (!ground.error && $('weather').value && manualSignature && signature !== manualSignature) {
+    const signature = weatherSignature(automatic, ground.sample, daylight);
+    if ((!ground.error || preflight) && $('weather').value && manualSignature && signature !== manualSignature) {
       $('weather').value = 'review';
       choice = null;
     }
-    if (!ground.error) manualSignature = $('weather').value ? signature : null;
+    if (!ground.error || preflight) manualSignature = $('weather').value ? signature : null;
     const override = $('weather').value;
-    const weather = override === 'review' ? { code: 'unknown', needsReview: true }
+    const weather = override === 'review' ? { code: 'unknown', needsReview: true, metarTempC: automatic.metarTempC }
       : override ? assessWeather({ ...input, override }) : automatic;
     if (record) renderActive(ground, weather, nowMs);
     if (!dialog.open) return null;
     const selecting = !record || editing;
-    $('weather').disabled = Boolean(ground.error);
+    const previewBadge = $('preview-badge');
+    if (previewBadge) previewBadge.hidden = !preflight;
+    $('weather').disabled = Boolean(ground.error && !preflight);
     $('active').hidden = selecting;
     $('plan').hidden = !selecting;
     show('station', [plan.flight.origin, plan.flight.aircraft].filter(Boolean).join(' · '));
-    show('oat', 'OAT ' + (ground.sample ? temp(ground.sample.oatC) : '—'));
+    const displayOat = ground.sample ? temp(ground.sample.oatC)
+      : (preflight && Number.isFinite(automatic.metarTempC) ? temp(automatic.metarTempC) + ' (METAR)' : '—');
+    show('oat', 'OAT ' + displayOat);
     const visibility = automatic.visibilityM == null ? '' : ' · ' + Math.round(automatic.visibilityM) + ' m';
     show('summary', (automatic.raw ? name(automatic.code) + visibility : 'METAR unavailable') + ' · ' + automatic.reason);
     show('metar', automatic.raw || 'Confirm simulated conditions manually.');
@@ -211,11 +245,18 @@ export function bindDeice({ read, write, currentLive }) {
   };
   $('replace').onclick = () => {
     editing = true;
-    const observation = $('weather').value;
-    resetForm();
-    $('weather').value = observation;
+    resetForm({ keepWeather: true, keepProduct: true });
     refresh();
   };
+  const clearButton = $('clear');
+  if (clearButton) {
+    clearButton.onclick = () => {
+      save(null);
+      editing = false;
+      resetForm({ keepWeather: true });
+      refresh();
+    };
+  }
   $('back').onclick = () => { editing = false; refresh(); };
 
   function setPlan(next) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FLUIDS, SEASON, fluidOptions, seasonCurrent } from '../public/deice-fluids.js';
+import { FLUIDS, SEASON, fluidOptions, mixInRange, seasonCurrent } from '../public/deice-fluids.js';
 
 const winter = Date.UTC(2026, 11, 13);
 const base = { nowMs: winter, product: 'launch', code: 'snowModerate', oatC: -5, coldSoaked: false };
@@ -91,4 +91,34 @@ test('active frost has fixed times, the product qualification still applies, no 
   assert.deepEqual(frost(-21), [360]);
   assert.deepEqual(frost(-25), [240]);
   assert.deepEqual(frost(-25.01), []);
+});
+
+test('FAA Generic Type IV (Table 20) provides conservative worldwide coverage and cold cutoffs', () => {
+  assert.equal(FLUIDS[0].id, 'generic');
+  assert.deepEqual(options({ product: 'generic', oatC: -3, code: 'snowLight' }), [
+    { mix: '50/50', low: 25, high: 60 },
+    { mix: '75/25', low: 75, high: 125 },
+    { mix: '100/0', low: 55, high: 110 },
+  ]);
+  assert.deepEqual(options({ product: 'generic', oatC: -5, code: 'snowModerate' }), [
+    { mix: '75/25', low: 30, high: 65 },
+    { mix: '100/0', low: 25, high: 45 },
+  ]);
+  assert.deepEqual(options({ product: 'generic', oatC: -25, code: 'snowModerate' }), [
+    { mix: '100/0', low: 1, high: 3 },
+  ]);
+  assert.deepEqual(options({ product: 'generic', oatC: -25.01, code: 'snowModerate' }), []);
+  assert.deepEqual(options({ product: 'generic', oatC: -10, code: 'fzraLight' }), [
+    { mix: '75/25', low: 15, high: 25 },
+    { mix: '100/0', low: 15, high: 25 },
+  ]);
+  assert.deepEqual(options({ product: 'generic', oatC: -10.01, code: 'fzraLight' }), []);
+});
+
+test('active-tracking allowAboveZero clamps mild warming above 0°C without relaxing initial planning', () => {
+  assert.equal(mixInRange('launch', '75/25', 0.2), false);
+  assert.equal(mixInRange('launch', '75/25', 0.2, { allowAboveZero: true }), true);
+  assert.equal(mixInRange('launch', '75/25', -15, { allowAboveZero: true }), false);
+  assert.deepEqual(options({ oatC: 0.2 }), []);
+  assert.deepEqual(options({ oatC: 0.2, allowAboveZero: true }), options({ oatC: 0 }));
 });

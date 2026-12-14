@@ -68,7 +68,7 @@ const manualCodes = new Set([
 const weatherGroup = /^[+-]?(?:VC)?(?:MI|PR|BC|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS){1,3}$|^(?:VC)?(?:TS|SH)$/u;
 
 /** Assess only the departure observation. Never infer wing condition from pavement or visibility. */
-export function assessWeather({ sample, metar, station, nowMs = Date.now(), daylight, override, source } = {}) {
+export function assessWeather({ sample, metar, station, nowMs = Date.now(), daylight, override, source, preflight = false } = {}) {
   const data = metar?.data;
   const raw = String(metar?.text ?? data?.rawOb ?? '').trim().toUpperCase().replace(/\s+/gu, ' ').replace(/=$/u, '');
   const [main, remarks] = raw.split(' RMK ');
@@ -79,13 +79,16 @@ export function assessWeather({ sample, metar, station, nowMs = Date.now(), dayl
   const visibilityM = prevailingVisibility(current, remarks, data);
   const phenomena = current.split(' ').filter(token => weatherGroup.test(token));
   const reported = phenomena.join(' ');
+  const tempToken = body.match(/ (M?\d\d)\//u)?.[1];
+  const reportedC = Number.isFinite(data?.temp) ? data.temp : Number(tempToken?.replace('M', '-'));
+  const metarTempC = Number.isFinite(reportedC) ? reportedC : null;
   const manual = manualCodes.has(override);
   const result = (code, reason) => ({
-    code, reason, observedAt, raw, visibilityM, reported, manual,
+    code, reason, observedAt, raw, visibilityM, reported, manual, metarTempC,
     needsReview: ['unknown', 'unsupported', 'snowHeavy'].includes(code),
   });
   const review = reason => result('unknown', reason);
-  if (manual) return result(override, 'Manually confirmed simulator weather.');
+  if (manual) return result(override, preflight ? 'Manual preflight preview weather.' : 'Manually confirmed simulator weather.');
   if (!header || !station || header[1] !== station || (data?.icaoId && data.icaoId !== station))
     return review('Confirm weather at the departure airport.');
   // App freshness limits allow a typical hourly report and a small clock offset.
@@ -95,11 +98,9 @@ export function assessWeather({ sample, metar, station, nowMs = Date.now(), dayl
   if (/(?:^| )(?:NIL|CNL|\/{2,})(?: |$)/u.test(body) || visibilityM == null || (reported && body.includes(' CAVOK')))
     return review('Incomplete METAR. Check prevailing visibility.');
 
-  const oatC = sample?.oatC;
-  if (!Number.isFinite(oatC)) return review('Check simulator OAT.');
-  const temp = body.match(/ (M?\d\d)\//u)?.[1];
-  const reportedC = Number.isFinite(data?.temp) ? data.temp : Number(temp?.replace('M', '-'));
-  if (Number.isFinite(reportedC) && Math.abs(reportedC - oatC) > 2)
+  const oatC = preflight ? metarTempC : sample?.oatC;
+  if (!Number.isFinite(oatC)) return review(preflight ? 'Departure METAR temperature unavailable.' : 'Check simulator OAT.');
+  if (!preflight && metarTempC != null && Math.abs(metarTempC - oatC) > 2)
     return review('Simulator and METAR temperatures differ.');
 
   // GS can mean snow pellets or small hail, and a sub-zero BR can conceal

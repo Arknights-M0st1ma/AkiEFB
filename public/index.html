@@ -1246,6 +1246,7 @@
     <header>
       <h2 id="deice-title">Ground de-icing</h2>
       <small>SIM ONLY</small>
+      <small id="deice-preview-badge" class="deice-preview-badge" hidden>PREFLIGHT PREVIEW</small>
       <button type="button" class="icon-button" id="deice-close" aria-label="Close de-icing">×</button>
     </header>
     <div class="deice-station">
@@ -1318,11 +1319,15 @@
       <div class="deice-card" role="status">
         <strong id="deice-countdown"></strong>
         <p id="deice-status"></p>
+        <p class="deice-warn" id="deice-shortened" hidden></p>
       </div>
       <div id="deice-applied"></div>
       <div class="deice-row"><span id="deice-applied-wx"></span><span id="deice-elapsed"></span></div>
       <div class="deice-row"><span id="deice-sprayed"></span><b id="deice-window"></b></div>
-      <button type="button" id="deice-replace">New treatment</button>
+      <div class="deice-actions">
+        <button type="button" id="deice-replace">New treatment</button>
+        <button type="button" id="deice-clear">Clear record</button>
+      </div>
     </div>
     <p class="deice-warn" id="deice-storage" hidden>Record only in memory. Keep this page open.</p>
     <footer id="deice-footnote"></footer>

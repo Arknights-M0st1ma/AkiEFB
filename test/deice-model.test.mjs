@@ -74,10 +74,12 @@ test('no candidate without the required inputs, aircraft checks, product or tabl
     assert.deepEqual(assess(changes).options, []);
 });
 
-test('the start is the final spray start, including across midnight, rejecting future or invalid minutes', () => {
+test('the start is the final spray start, including across midnight, with exact seconds for current minute', () => {
   const midnight = Date.UTC(2026, 11, 14, 0, 3) / 1000;
   assert.equal(startUnix('23:58', midnight), midnight - 300);
   assert.equal(startUnix('00:03', midnight + 45), midnight);
+  assert.equal(startUnix('00:03', midnight + 45, { exactNow: true }), midnight + 45);
+  assert.equal(startUnix('00:02', midnight + 45, { exactNow: true }), midnight - 60);
   for (const value of ['', '00:04', '24:00', '12:03', '00:60', 'garbage']) assert.equal(startUnix(value, midnight), null);
 });
 
@@ -104,19 +106,51 @@ test('HOT thresholds use the selected flight clock, no grace period or extension
   assert.equal(track(12, {}, 'snowLight', worse.record).label, '13–33 min');
 });
 
-test('pauses and uncertainty withhold HOT, clock changes or lost coverage invalidate the original treatment', () => {
+test('pauses and uncertainty withhold HOT; minor clock jitter and gap warnings do not permanently invalidate', () => {
   assert.equal(track(5, { error: 'Paused' }).state, 'review');
   assert.equal(track(5, {}, 'unknown').state, 'review');
-  for (const changes of [{ source: 'real' }, { simulator: 'msfs2024' }, { clock: start - 1 }, { warning: 'gap' }])
-    assert.ok(track(5, changes).record.invalid);
+
+  // Minor backward clock jitter (<= 5s) does not rewind checked or invalidate the record.
+  const progressed = track(2).record;
+  const jitter = trackTreatment(progressed, { ...ground, clock: progressed.checked - 4 }, { code: 'snowModerate' }, nowMs);
+  assert.equal(jitter.state, 'active');
+  assert.equal(jitter.record.invalid, undefined);
+  assert.equal(jitter.record.checked, progressed.checked);
+
+  // Larger backward clock jump (> 5s), source change, or simulator change permanently invalidates.
+  for (const changes of [{ source: 'real' }, { simulator: 'msfs2024' }, { clock: start - 6 }]) {
+    const res = track(5, changes);
+    assert.equal(res.state, 'invalid');
+    assert.equal(res.label, 'Invalid');
+    assert.ok(res.record.invalid);
+  }
+
+  // Transient telemetry gap warning triggers temporary review without setting invalid.
+  const gapRes = track(5, { warning: 'gap' });
+  assert.equal(gapRes.state, 'review');
+  assert.equal(gapRes.label, 'Review');
+  assert.equal(gapRes.record.invalid, undefined);
+
+  // Mild warming slightly above 0°C during taxi preserves active HOT without adding time.
+  const nearFreeze = { ...record, oatC: -0.3, coldest: -0.3, code: 'snowLight', low: 105, high: 180 };
+  const warmed = track(5, { sample: { oatC: 0.2 } }, 'snowLight', nearFreeze);
+  assert.equal(warmed.state, 'active');
+  assert.equal(warmed.record.invalid, undefined);
+  assert.equal(warmed.record.low, 105);
+  assert.equal(warmed.record.high, 180);
+
   for (const code of ['snowHeavy', 'unsupported']) {
     const invalid = track(10, {}, code).record;
-    assert.equal(track(20, {}, 'snowLight', invalid).state, 'review');
+    assert.equal(track(20, {}, 'snowLight', invalid).state, 'invalid');
+    assert.equal(track(20, {}, 'snowLight', invalid).label, 'Invalid');
   }
   assert.ok(track(3, { sample: { oatC: -20 } }, 'none').record.invalid);
   const cold = track(4, { sample: { oatC: -12 } }, 'unknown').record;
   assert.equal(cold.coldest, -12);
-  assert.equal(track(5, {}, 'frost', cold).record.high, 60);
+  const frostDrop = track(5, {}, 'frost', cold);
+  assert.equal(frostDrop.record.high, 60);
+  assert.equal(frostDrop.record.shortenedBy?.code, 'frost');
+  assert.equal(frostDrop.record.shortenedBy?.minOatC, -12);
   const frost = { ...record, code: 'frost', low: 300, high: 300 };
   assert.equal(track(5, { sample: { oatC: -12 } }, 'none', frost).record.high, 60);
 });
