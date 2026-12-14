@@ -325,7 +325,9 @@ try {
     console.warn('Settings could not be loaded:', e.message);
   }
 }
+const defaultSimulator = process.env.AKIEFB_DEFAULT_SIMULATOR;
 if(Object.hasOwn(simulators,settings.simulator))simulator=simulators[settings.simulator];
+else if(Object.hasOwn(simulators,defaultSimulator))simulator=simulators[defaultSimulator];
 if(['simulator','real'].includes(settings.timeSource))simulator.setTimeSource(settings.timeSource);
 if(validCabinVolume(settings.cabinVolume))cabin.setVolume(settings.cabinVolume);
 if(validCabinVolume(settings.cabinMusicVolume))cabin.setMusicVolume(settings.cabinMusicVolume);
