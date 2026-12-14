@@ -2,6 +2,17 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.15.1] - 2026-12-14
+
+### Added
+- **Auto-Start with MSFS 2020 & 2024**: Added an **MSFS AUTO-START** card in `AkiEFBBridge` Settings supporting MSFS 2024 and MSFS 2020 (MS Store & Steam) via safe, idempotent `exe.xml` management (with `.akiefb.bak` backups, third-party add-on preservation, and malformed-XML protection) plus silent tray-minimized launch (`--autostart --minimized`) without stealing simulator focus.
+- **AIRPORT MAP Departure/Arrival Traffic Colors & Legend**: Color-coded `DEP` (cyan/sky blue), `ARR` (amber), and `OTHER` (slate gray) VATSIM aircraft chevrons, callsign tags, and inspect badges, paired with a compact bottom-right traffic legend across Original, Airline Day, and Airline Night modes.
+- **AIRPORT MAP Auto-Apron Supplement & `EDDM` T1 Pier Layout**: Automatically generates buffered apron polygons beneath uncovered AIRAC stands worldwide when OSM lags behind navdata, updates Munich (`EDDM`) Terminal 1 Pier stands `99–108` and connecting taxilanes, and prioritizes stand labels over apron names.
+
+### Fixed
+- **OOOI Telemetry Gap & Clock-Jump Resilience**: Kept `LiveFlight` armed across mid-flight MSFS/X-Plane telemetry gaps so downstream `ON` and `IN` events are reliably captured, re-anchored `FlightClock` cleanly on backward simulator time adjustments, and enabled downstream `ON`/`IN` detection after sustained airborne flight or manual upstream entries.
+- **Airline IATA Logo Resolution (#20)**: Resolved IATA carrier prefixes such as `CX584` to their ICAO airline theme/logo (`CPA`) and retried failed logo loads cleanly.
+
 ## [0.15.0] - 2026-12-12
 
 ### Added

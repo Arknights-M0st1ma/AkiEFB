@@ -1,9 +1,6 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '#ofp-open', label: 'OFP', text: 'Tap OFP to read your original SimBrief flight plan, even after editing the route.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'DEP', text: 'Pick a runway in DEP to see its SIDs. Look for the OFP tag on your planned SID.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'ARR', text: 'In ARR, pick a runway and approach, then a STAR and transition.' },
-  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP', text: 'On the ENROUTE map, open Layers to turn VATSIM traffic on or off.' },
+  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP', text: 'On AIRPORT MAP, departures and arrivals are now color-coded with a legend in the bottom-right corner.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
