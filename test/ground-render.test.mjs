@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import * as ground from '../public/ground-model.js';
-import { paletteFor } from '../public/map-palette.js';
+import { DARK, LIGHT, paletteFor } from '../public/map-palette.js';
+import { classifyAirportTraffic, paintTraffic, trafficColorsFor, trafficTargets } from '../public/traffic-display.js';
 
 function groundPage() {
   const size = { width: 1024, height: 672 };
@@ -188,4 +189,85 @@ test('OSM layouts draw supplemental apron geometry for uncovered AIRAC stands an
     assert.ok(labels.has('101A'), 'stand 101A must not be hidden by overlapping apron label Ramp1');
     assert.ok(labels.has('103') && labels.has('104') && labels.has('105'), 'new pier stands 103-105 must render');
   }
+});
+
+test('AIRPORT MAP classifies departure, arrival and other traffic and resolves distinct palette colors across themes', () => {
+  assert.equal(classifyAirportTraffic({ departure: 'eddm', arrival: 'kjfk', groundspeed: 12 }, 'EDDM'), 'departure');
+  assert.equal(classifyAirportTraffic({ departure: 'vhhh', arrival: 'EDDM', groundspeed: 140, altitude: 2200 }, 'EDDM'), 'arrival');
+  assert.equal(classifyAirportTraffic({ departure: 'EGLL', arrival: 'LOWW', groundspeed: 450, altitude: 36000 }, 'EDDM'), 'other');
+  assert.equal(classifyAirportTraffic({ departure: '', arrival: '', groundspeed: 0 }, 'EDDM'), 'other');
+  assert.equal(classifyAirportTraffic({ departure: 'EDDM', arrival: 'EDDM', groundspeed: 5, altitude: 1490 }, 'EDDM', { groundElevationFt: 1487 }), 'departure');
+  assert.equal(classifyAirportTraffic({ departure: 'EDDM', arrival: 'EDDM', groundspeed: 130, altitude: 3200, verticalSpeedFpm: -700 }, 'EDDM', { groundElevationFt: 1487 }), 'arrival');
+  assert.equal(classifyAirportTraffic({ departure: 'EDDM', arrival: 'KJFK' }, ''), 'other');
+
+  for (const tone of [undefined, 'day', 'night']) {
+    const palette = paletteFor(tone);
+    const dep = trafficColorsFor('departure', palette);
+    const arr = trafficColorsFor('arrival', palette);
+    const other = trafficColorsFor('other', palette);
+    const enroute = trafficColorsFor(null, palette);
+    assert.equal(enroute.body, palette.trafficBody);
+    assert.equal(new Set([dep.body, arr.body, other.body]).size, 3, `tone ${tone ?? 'original'} must have 3 distinct traffic colors`);
+    assert.equal(new Set([dep.edge, arr.edge, other.edge]).size, 3, `tone ${tone ?? 'original'} must have 3 distinct label border colors`);
+    assert.notEqual(dep.body, palette.aircraftBody, 'departure traffic must stay distinct from ownship');
+  }
+
+  // Verify paintTraffic applies per-role chevron fill and callsign text colors on AIRPORT MAP.
+  const pilots = [
+    { cid: 1, callsign: 'DLH410', aircraft: 'A359', departure: 'EDDM', arrival: 'KJFK', lat: 48.355, lon: 11.78, heading: 80, groundspeed: 15, altitude: 1490 },
+    { cid: 2, callsign: 'CPA300', aircraft: 'B77W', departure: 'VHHH', arrival: 'EDDM', lat: 48.356, lon: 11.79, heading: 260, groundspeed: 120, altitude: 1800 },
+    { cid: 3, callsign: 'N123AB', aircraft: 'C172', departure: '', arrival: '', lat: 48.354, lon: 11.77, heading: 180, groundspeed: 10, altitude: 1490 },
+  ];
+  const prevPath2D = globalThis.Path2D;
+  globalThis.Path2D = class { constructor(d) { this.d = d; } };
+  try {
+    for (const tone of [undefined, 'day', 'night']) {
+      const palette = paletteFor(tone);
+      const fills = [];
+      const texts = new Map();
+      const ctx = new Proxy({
+        fill(p) { if (p?.d) fills.push(this.fillStyle); },
+        fillText(text) { if (!texts.has(text)) texts.set(text, this.fillStyle); },
+        measureText: t => ({ width: t.length * 6 }),
+      }, { get: (o, k) => o[k] ?? (() => {}) });
+      const opts = {
+        project: (lon, lat) => [200 + (lon - 11.77) * 20000, 200 + (48.36 - lat) * 20000],
+        width: 900, height: 600, zoom: 16, surface: true, airportIcao: 'EDDM', groundElevationFt: 1487,
+      };
+      const targets = trafficTargets(pilots, opts);
+      assert.deepEqual(
+        Object.fromEntries(targets.map(t => [t.pilot.callsign, t.role])),
+        { DLH410: 'departure', CPA300: 'arrival', N123AB: 'other' },
+      );
+      paintTraffic(ctx, targets, opts, palette);
+      assert.ok(fills.includes(palette.trafficDepBody), 'departure chevron painted with DEP color');
+      assert.ok(fills.includes(palette.trafficArrBody), 'arrival chevron painted with ARR color');
+      assert.ok(fills.includes(palette.trafficOtherBody), 'other chevron painted with OTHER color');
+      assert.equal(texts.get('DLH410'), palette.labelTrafficDep);
+      assert.equal(texts.get('CPA300'), palette.labelTrafficArr);
+      assert.equal(texts.get('N123AB'), palette.labelTrafficOther);
+    }
+  } finally {
+    if (prevPath2D === undefined) delete globalThis.Path2D;
+    else globalThis.Path2D = prevPath2D;
+  }
+});
+
+test('AIRPORT MAP bottom-right traffic legend is scoped to #ground-view and matches theme tokens', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const styleCss = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const themeCss = readFileSync(new URL('../public/airline-theme.css', import.meta.url), 'utf8');
+  const groundSection = html.match(/<section id="ground-view"[\s\S]*?<\/section>/u)?.[0] ?? '';
+  assert.match(groundSection, /id="gm-traffic-legend"[^>]*hidden/u, 'legend must live inside #ground-view so ENROUTE hides it');
+  assert.match(groundSection, /data-role="departure"[\s\S]*?DEP/u);
+  assert.match(groundSection, /data-role="arrival"[\s\S]*?ARR/u);
+  assert.match(groundSection, /data-role="other"[\s\S]*?OTHER/u);
+  assert.match(styleCss, /\.gm-traffic-legend\{[^}]*--gm-traffic-dep:#38d9ff[^}]*--gm-traffic-arr:#ffb347[^}]*--gm-traffic-other:#9fb0c2/u);
+  assert.equal(DARK.trafficDepBody, '#38d9ff');
+  assert.equal(DARK.trafficArrBody, '#ffb347');
+  assert.equal(DARK.trafficOtherBody, '#9fb0c2');
+  assert.match(themeCss, /\[data-airline-theme\]\[data-theme-tone="day"\]\s+\.gm-traffic-legend\s*\{[^}]*--gm-traffic-dep:\s*#0284c7[^}]*--gm-traffic-arr:\s*#d97706[^}]*--gm-traffic-other:\s*#64748b/u);
+  assert.equal(LIGHT.trafficDepBody, '#0284c7');
+  assert.equal(LIGHT.trafficArrBody, '#d97706');
+  assert.equal(LIGHT.trafficOtherBody, '#64748b');
 });

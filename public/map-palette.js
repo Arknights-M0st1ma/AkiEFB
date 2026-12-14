@@ -25,6 +25,12 @@ export const DARK = {
   track: '#4be3c8', trackCasing: 'rgba(12,20,28,.75)',
   trafficBody: '#ffab73', trafficOutline: '#211920',
   labelTraffic: '#ffcfaa', labelTrafficFill: 'rgba(42,31,32,.94)', labelTrafficEdge: '#976148',
+  trafficDepBody: '#38d9ff', trafficDepOutline: '#072230',
+  labelTrafficDep: '#bceeff', labelTrafficDepFill: 'rgba(13,40,56,.94)', labelTrafficDepEdge: '#2da8cc',
+  trafficArrBody: '#ffb347', trafficArrOutline: '#2a1806',
+  labelTrafficArr: '#ffdfad', labelTrafficArrFill: 'rgba(48,31,15,.94)', labelTrafficArrEdge: '#c98432',
+  trafficOtherBody: '#9fb0c2', trafficOtherOutline: '#161e27',
+  labelTrafficOther: '#d4dee8', labelTrafficOtherFill: 'rgba(28,37,47,.92)', labelTrafficOtherEdge: '#66788a',
 };
 
 // Daylight chart with a muted field and cooler pavement.
@@ -54,6 +60,12 @@ export const LIGHT = {
   track: '#008272', trackCasing: 'rgba(255,255,255,.85)',
   trafficBody: '#ff8843', trafficOutline: '#612e1b',
   labelTraffic: '#7b310e', labelTrafficFill: 'rgba(255,248,241,.96)', labelTrafficEdge: '#cf8c64',
+  trafficDepBody: '#0284c7', trafficDepOutline: '#082f49',
+  labelTrafficDep: '#075985', labelTrafficDepFill: 'rgba(240,249,255,.96)', labelTrafficDepEdge: '#38bdf8',
+  trafficArrBody: '#d97706', trafficArrOutline: '#451a03',
+  labelTrafficArr: '#92400e', labelTrafficArrFill: 'rgba(255,251,235,.96)', labelTrafficArrEdge: '#f59e0b',
+  trafficOtherBody: '#64748b', trafficOtherOutline: '#1e293b',
+  labelTrafficOther: '#334155', labelTrafficOtherFill: 'rgba(248,250,252,.96)', labelTrafficOtherEdge: '#94a3b8',
 };
 
 export const PALETTES = { dark: DARK, light: LIGHT };

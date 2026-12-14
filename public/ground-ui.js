@@ -3,6 +3,7 @@ import { departureClearance } from '/departure-ui.js';
 import { arrivalClearance } from '/arrival-ui.js';
 import { createGroundMap } from '/ground-map.js';
 import { standIdent, taxiwayName } from '/ground-model.js';
+import { classifyAirportTraffic } from '/traffic-display.js';
 import {
   VATSIM_PREFS_EVENT,
   createTrafficPoller,
@@ -35,10 +36,12 @@ const gmTrackToggle = $('gm-track');
 const gmTrafficToggle = $('gm-traffic');
 const gmTrafficDetailToggle = $('gm-traffic-detail');
 const gmInspect = $('gm-inspect');
+const gmInspectBadge = gmInspect?.querySelector('.gm-inspect-badge');
 const gmInspectTitle = $('gm-inspect-title');
 const gmInspectSub = $('gm-inspect-sub');
 const gmInspectRows = $('gm-inspect-rows');
 const gmInspectClose = $('gm-inspect-close');
+const gmTrafficLegend = $('gm-traffic-legend');
 const gmInfo = $('gm-info');
 
 function dismissMapInfo(event) {
@@ -60,6 +63,11 @@ gmInfo.ontoggle = () => {
 function showTrafficInspect(pilot) {
   if (!gmInspect) return;
   if (!pilot) { gmInspect.hidden = true; return; }
+  if (gmInspectBadge) {
+    const role = classifyAirportTraffic(pilot, data?.icao ?? data?.airport?.icao, { groundElevationFt: data?.airport?.elevationFt });
+    gmInspectBadge.dataset.role = role;
+    gmInspectBadge.textContent = role === 'departure' ? 'DEP' : role === 'arrival' ? 'ARR' : 'VATSIM';
+  }
   gmInspectTitle.textContent = pilot.callsign;
   const depArr = pilot.departure || pilot.arrival ? `${pilot.departure || '—'} → ${pilot.arrival || '—'}` : '';
   gmInspectSub.textContent = [pilot.aircraft, depArr].filter(Boolean).join(' · ') || 'VATSIM Pilot';
@@ -138,6 +146,7 @@ function syncGroundTrafficControls() {
     gmTrafficDetailToggle.setAttribute('aria-pressed', String(detailed));
     gmTrafficDetailToggle.disabled = !enabled;
   }
+  if (gmTrafficLegend) gmTrafficLegend.hidden = !(enabled && data?.status === 'ready');
   if (!enabled) showTrafficInspect(null);
   gmTrafficPoller.setActive(visible() && Boolean(data?.airport) && enabled);
   renderGroundTraffic();
@@ -269,6 +278,7 @@ function renderState() {
   const ready = data?.status === 'ready';
   empty.hidden = ready;
   gmInfo.hidden = !ready && !loading;
+  if (gmTrafficLegend) gmTrafficLegend.hidden = !(ready && getTrafficPrefs().enabled);
   $('gm-sources').hidden = !ready;
   if (loading) {
     $('gm-attribution').textContent = `Loading ${airport}…`;
