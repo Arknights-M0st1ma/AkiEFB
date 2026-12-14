@@ -195,8 +195,17 @@ namespace AkiEFB.Bridge
         static readonly string[] TabNames = { "Status", "Voice packs", "Manuals", "Settings", "About" };
         static readonly string ReleaseUrl = "https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest";
 
+        readonly bool _autoStart;
+        bool _startHidden;
+        bool _servicesStarted;
+        List<MsfsInstallation> _msfsInstalls = new List<MsfsInstallation>();
+        readonly float[] _msfsToggle = new float[4];
+        string _msfsMessage = "";
+        bool _msfsMessageOk;
+        const int MsfsToggleBase = 26;
+        const int MsfsSyncBase = 30;
         // Animation state: per-control hover easing plus window transitions.
-        readonly float[] _hot = new float[27];
+        readonly float[] _hot = new float[34];
         System.Windows.Forms.Timer _animTimer;
         int _animMode;
         DateTime _animStart;
@@ -204,8 +213,12 @@ namespace AkiEFB.Bridge
         bool _fadedOut;
         bool _allowClose;
 
-        public BridgeForm()
+        public BridgeForm() : this(null) { }
+
+        public BridgeForm(BridgeLaunchOptions launch)
         {
+            _autoStart = launch != null && launch.AutoStart;
+            _startHidden = launch != null && launch.Minimized;
             _port = ResolvePort();
             _root = FindRoot();
             _nodeExe = ResolveNode();
@@ -228,14 +241,25 @@ namespace AkiEFB.Bridge
             DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.None;
             KeyPreview = true;
-            ShowInTaskbar = true;
+            ShowInTaskbar = !_startHidden;
 
             LoadFonts();
             BuildCabinPanel();
             BuildManualsPanel();
             BuildTrayIcon();
+            if (_startHidden)
+            {
+                _inTray = true;
+                _fadedOut = true;
+                if (_tray != null)
+                {
+                    _tray.Text = "AkiEFB Bridge — Running in background";
+                    _tray.Visible = true;
+                }
+            }
             StartShowSignalListener();
             ApplyScale();
+            RefreshMsfsAutoStart(true);
 
             try
             {
@@ -274,21 +298,37 @@ namespace AkiEFB.Bridge
             FormClosed += delegate { caret.Dispose(); };
             caret.Start();
 
-            Shown += async delegate
+            Shown += delegate { StartBridgeServices(); };
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (_startHidden && value)
             {
-                StartStartupUpdateCheck();
-                new Thread(NavdataLoop) { IsBackground = true }.Start();
-                RefreshConnections(true);
-                // Keep the first frame and input responsive even if a previous service stalls.
-                bool running = await Task.Run(() => Probe());
-                if (_exit || IsDisposed) return;
-                _starting = false;
-                if (running) _external = true;
-                else StartEngine();
-                new Thread(SseLoop) { IsBackground = true }.Start();
-                Invalidate();
-                SyncStartupUpdatePrompt();
-            };
+                if (!IsHandleCreated) CreateHandle();
+                base.SetVisibleCore(false);
+                StartBridgeServices();
+                return;
+            }
+            base.SetVisibleCore(value);
+        }
+
+        async void StartBridgeServices()
+        {
+            if (_servicesStarted || _exit || IsDisposed) return;
+            _servicesStarted = true;
+            StartStartupUpdateCheck();
+            new Thread(NavdataLoop) { IsBackground = true }.Start();
+            RefreshConnections(true);
+            // Keep the first frame and input responsive even if a previous service stalls.
+            bool running = await Task.Run(() => Probe());
+            if (_exit || IsDisposed) return;
+            _starting = false;
+            if (running) _external = true;
+            else StartEngine();
+            new Thread(SseLoop) { IsBackground = true }.Start();
+            Invalidate();
+            SyncStartupUpdatePrompt();
         }
 
         void StartStartupUpdateCheck()
@@ -1468,9 +1508,13 @@ namespace AkiEFB.Bridge
             {
                 Task refreshManuals = RefreshManuals();
             }
-            else if (index == 3 && !_accountsLoaded && !_accountsLoading)
+            else if (index == 3)
             {
-                Task loadAccounts = LoadAccounts();
+                if (!_accountsLoaded && !_accountsLoading)
+                {
+                    Task loadAccounts = LoadAccounts();
+                }
+                RefreshMsfsAutoStart(false);
             }
             // A package can be dropped in by hand while the launcher is open.
             if (index != 1 && index != 2 && !_navdataBusy && (DateTime.UtcNow - _navdataChecked).TotalSeconds > 20)
@@ -1557,6 +1601,10 @@ namespace AkiEFB.Bridge
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardInput = true;
+                if (_autoStart)
+                {
+                    psi.EnvironmentVariables["AKIEFB_DEFAULT_SIMULATOR"] = "msfs2024";
+                }
                 if (captureOutput)
                 {
                     psi.RedirectStandardOutput = true;
@@ -1909,7 +1957,8 @@ namespace AkiEFB.Bridge
                 }
                 return;
             }
-            if (_updateDialogOpen || _recoveryDialog != null || pending.Id == _promptedRecoveryId) return;
+            if (_updateDialogOpen || _recoveryDialog != null || pending.Id == _promptedRecoveryId
+                || !Visible || !Enabled || _inTray || WindowState == FormWindowState.Minimized) return;
             _promptedRecoveryId = pending.Id;
             var dialog = new FlightRecoveryForm(_base, pending, _night, delegate(string msg)
             {
@@ -2278,6 +2327,11 @@ namespace AkiEFB.Bridge
             // Switch and dropdown transitions run on the same easing clock.
             busy |= EaseValue(ref _toggle, _night ? 1f : 0f, 0.28f);
             busy |= EaseValue(ref _trayToggle, _minimizeToTray ? 1f : 0f, 0.28f);
+            for (int i = 0; i < _msfsInstalls.Count && i < _msfsToggle.Length; i++)
+            {
+                float targetVal = _msfsInstalls[i].State == MsfsEntryState.Enabled ? 1f : 0f;
+                busy |= EaseValue(ref _msfsToggle[i], targetVal, 0.28f);
+            }
             busy |= EaseValue(ref _drop, _dropOpen ? 1f : 0f, 0.34f);
             busy |= EaseValue(ref _scroll, _scrollTarget, 0.3f);
             if (_animMode != 0)
@@ -2374,6 +2428,7 @@ namespace AkiEFB.Bridge
         void RestoreFromTray()
         {
             if (IsDisposed) return;
+            _startHidden = false;
             if (!_inTray && Visible)
             {
                 Activate();
@@ -2382,7 +2437,11 @@ namespace AkiEFB.Bridge
                 return;
             }
             _inTray = false;
-            if (_tray != null) _tray.Visible = false;
+            if (_tray != null)
+            {
+                _tray.Text = "AkiEFB Bridge";
+                _tray.Visible = false;
+            }
             ShowInTaskbar = true;
             _fadedOut = false;
             _animMode = 0;
@@ -2887,6 +2946,78 @@ namespace AkiEFB.Bridge
             TextClipped(g, "Scan to open on your tablet", _fMsg, Cmuted, card.X + 72, card.Y + 60, plate.X - card.X - 80);
         }
 
+        void RefreshMsfsAutoStart(bool startup)
+        {
+            string exePath = Application.ExecutablePath;
+            if (startup)
+            {
+                try { MsfsAutoStart.AutoHealMissingPaths(exePath); } catch { }
+            }
+            try
+            {
+                _msfsInstalls = MsfsAutoStart.Detect(exePath);
+            }
+            catch
+            {
+                _msfsInstalls = new List<MsfsInstallation>();
+            }
+            for (int i = 0; i < _msfsToggle.Length; i++)
+            {
+                float val = (i < _msfsInstalls.Count && _msfsInstalls[i].State == MsfsEntryState.Enabled) ? 1f : 0f;
+                if (startup) _msfsToggle[i] = val;
+            }
+        }
+
+        void ToggleMsfsAutoStart(int index)
+        {
+            if (index < 0 || index >= _msfsInstalls.Count) return;
+            MsfsInstallation install = _msfsInstalls[index];
+            string exePath = Application.ExecutablePath;
+            try
+            {
+                if (install.State == MsfsEntryState.Enabled)
+                {
+                    MsfsAutoStart.Disable(install, exePath);
+                    _msfsMessageOk = true;
+                    _msfsMessage = install.DisplayName + " auto-start disabled";
+                }
+                else
+                {
+                    MsfsAutoStart.Enable(install, exePath);
+                    _msfsMessageOk = true;
+                    _msfsMessage = MsfsAutoStart.IsMsfsRunning()
+                        ? "Saved · Takes effect next time MSFS starts"
+                        : "Enabled · Starts minimized to tray with MSFS";
+                }
+            }
+            catch (Exception ex)
+            {
+                _msfsMessageOk = false;
+                _msfsMessage = ex.Message;
+            }
+            StartAnim();
+            Invalidate();
+        }
+
+        void SyncMsfsAutoStartPath(int index)
+        {
+            if (index < 0 || index >= _msfsInstalls.Count) return;
+            MsfsInstallation install = _msfsInstalls[index];
+            try
+            {
+                MsfsAutoStart.Enable(install, Application.ExecutablePath);
+                _msfsMessageOk = true;
+                _msfsMessage = "Updated path for " + install.DisplayName;
+            }
+            catch (Exception ex)
+            {
+                _msfsMessageOk = false;
+                _msfsMessage = ex.Message;
+            }
+            StartAnim();
+            Invalidate();
+        }
+
         // ---------------------------------------------------------------- settings page
 
         struct SettingsLayout
@@ -2897,6 +3028,7 @@ namespace AkiEFB.Bridge
             public Rectangle Browse;
             public Rectangle Look;
             public Rectangle Window;
+            public Rectangle Msfs;
             public Rectangle Link;
             public int Height;
         }
@@ -2910,9 +3042,25 @@ namespace AkiEFB.Bridge
             l.Browse = new Rectangle(l.Navdata.X + 20, l.Navdata.Y + 82, 128, 32);
             l.Look = new Rectangle(Pad, l.Navdata.Bottom + 12, W - Pad * 2, 84);
             l.Window = new Rectangle(Pad, l.Look.Bottom + 12, W - Pad * 2, 84);
-            l.Link = new Rectangle(Pad, l.Window.Bottom + 12, W - Pad * 2, 96);
+            int msfsHeight = _msfsInstalls.Count == 0
+                ? 74
+                : 38 + _msfsInstalls.Count * 48 + (_msfsMessage.Length > 0 ? 28 : 10);
+            l.Msfs = new Rectangle(Pad, l.Window.Bottom + 12, W - Pad * 2, msfsHeight);
+            l.Link = new Rectangle(Pad, l.Msfs.Bottom + 12, W - Pad * 2, 96);
             l.Height = l.Link.Bottom + 42;
             return l;
+        }
+
+        Rectangle MsfsRowRect(int index)
+        {
+            Rectangle card = SettingsRects().Msfs;
+            return new Rectangle(card.X + 20, card.Y + 36 + index * 48, card.Width - 40, 44);
+        }
+
+        Rectangle MsfsSyncButtonRect(int index)
+        {
+            Rectangle row = MsfsRowRect(index);
+            return new Rectangle(row.Right - 52 - 8 - 84, row.Y + 8, 84, 26);
         }
 
         Rectangle AccountField(int index)
@@ -3053,6 +3201,46 @@ namespace AkiEFB.Bridge
             DrawText(g, "WINDOW", _fLabel, Cmuted, winCard.X + 20, winCard.Y + 14);
             DrawText(g, "Minimize to tray on close", _fBtn, Ctext, winCard.X + 20, winCard.Y + 44);
             DrawToggle(g, winCard.X + winCard.Width - 20 - 52, winCard.Y + 38, _hot[19], _trayToggle);
+
+            // MSFS auto-start card
+            Rectangle msfsCard = l.Msfs;
+            Fill(g, msfsCard, Ccard, Cline, CardRadius);
+            DrawText(g, "MSFS AUTO-START", _fLabel, Cmuted, msfsCard.X + 20, msfsCard.Y + 14);
+            if (_msfsInstalls.Count == 0)
+            {
+                TextClipped(g, "No MSFS 2020 or 2024 installation detected", _fMsg, Cmuted, msfsCard.X + 20, msfsCard.Y + 42, msfsCard.Width - 40);
+            }
+            else
+            {
+                for (int i = 0; i < _msfsInstalls.Count && i < 4; i++)
+                {
+                    MsfsInstallation install = _msfsInstalls[i];
+                    Rectangle row = MsfsRowRect(i);
+                    bool stale = install.State == MsfsEntryState.StalePath;
+                    bool malformed = install.State == MsfsEntryState.Malformed;
+                    int textWidth = row.Width - 62 - (stale ? 94 : 0);
+                    TextClipped(g, install.DisplayName, _fBtn, Ctext, row.X, row.Y + 4, textWidth);
+                    string sub = malformed
+                        ? "Invalid exe.xml — inspect file before enabling"
+                        : stale
+                            ? "Registered at another folder"
+                            : install.State == MsfsEntryState.Enabled
+                                ? "Starts minimized to tray"
+                                : "Off";
+                    Color subColor = malformed ? Cred : stale ? Camber : Cmuted;
+                    TextClipped(g, sub, _fMsg, subColor, row.X, row.Y + 24, textWidth);
+                    if (stale)
+                    {
+                        Button(g, MsfsSyncButtonRect(i), "Update path", true, _hot[MsfsSyncBase + i], false);
+                    }
+                    DrawToggle(g, row.Right - 52, row.Y + 8, _hot[MsfsToggleBase + i], _msfsToggle[i]);
+                }
+                if (_msfsMessage.Length > 0)
+                {
+                    TextClipped(g, _msfsMessage, _fMsg, _msfsMessageOk ? Cgreen : Cred,
+                        msfsCard.X + 20, msfsCard.Bottom - 26, msfsCard.Width - 40);
+                }
+            }
 
             // Releases card: a filled accent button so the link stands out.
             Rectangle linkCard = l.Link;
@@ -3960,6 +4148,13 @@ namespace AkiEFB.Bridge
                 if (TestButton().Contains(p)) return 12;
                 if (NightRow().Contains(p)) return 10;
                 if (TrayRow().Contains(p)) return 19;
+                for (int i = 0; i < _msfsInstalls.Count && i < 4; i++)
+                {
+                    if (_msfsInstalls[i].State == MsfsEntryState.StalePath && MsfsSyncButtonRect(i).Contains(p))
+                        return MsfsSyncBase + i;
+                    if (MsfsRowRect(i).Contains(p))
+                        return MsfsToggleBase + i;
+                }
                 if (LinkRow().Contains(p)) return 11;
                 return 0;
             }
@@ -4111,6 +4306,18 @@ namespace AkiEFB.Bridge
                 case 19:
                     ToggleMinimizeToTray();
                     break;
+                case 26:
+                case 27:
+                case 28:
+                case 29:
+                    ToggleMsfsAutoStart(target - MsfsToggleBase);
+                    break;
+                case 30:
+                case 31:
+                case 32:
+                case 33:
+                    SyncMsfsAutoStartPath(target - MsfsSyncBase);
+                    break;
             }
         }
 
@@ -4259,19 +4466,29 @@ namespace AkiEFB.Bridge
                 UpdateInstaller.Worker(args[1], Int32.Parse(args[2]), Int32.Parse(args[3]));
                 return;
             }
+            BridgeLaunchOptions launch = BridgeLaunchOptions.Parse(args);
             bool createdNew;
             using (Mutex mutex = new Mutex(true, "AkiEFBBridge.SingleInstance", out createdNew))
             {
                 if (!createdNew)
                 {
+                    // Silent auto-start from MSFS must never steal focus from the simulator.
+                    if (launch.AutoStart || launch.Minimized) return;
                     ShowExistingInstance();
                     return;
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 string root = BridgeForm.FindRoot();
-                if (!UserAgreement.EnsureAccepted(root, BridgeForm.ReadNightPreference(root))) return;
-                using (var bridge = new BridgeForm()) Application.Run(bridge);
+                if (launch.AutoStart || launch.Minimized)
+                {
+                    if (!UserAgreement.IsAccepted(root)) return;
+                }
+                else
+                {
+                    if (!UserAgreement.EnsureAccepted(root, BridgeForm.ReadNightPreference(root))) return;
+                }
+                using (var bridge = new BridgeForm(launch)) Application.Run(bridge);
             }
         }
     }
