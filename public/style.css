@@ -333,6 +333,8 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 #dep-atis-reports small{font-size:13px;color:#acc9c8}
 #dep-atis-reports pre,.dep-weather pre,.dep-atc-plan pre{font:14px/1.5 'EFB Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .dep-weather h3{margin:10px 0 4px;color:#acc9c8;font-size:inherit}
+.dep-weather h3:has(.report-qnh:not(:empty)){display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}
+.report-qnh:not(:empty){margin-left:auto;padding:3px 7px;background:var(--bg);border:1px solid var(--line);border-radius:5px;color:var(--text);font-size:14px;font-variant-numeric:tabular-nums}
 .dep-weather pre{margin:0 0 10px}
 @media(max-width:900px){
   .dep-brief{grid-template-columns:minmax(0,1fr)}
