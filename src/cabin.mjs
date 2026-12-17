@@ -604,6 +604,11 @@ export class Cabin {
       this.simulator = state.simulator;
     }
     const sample = cabinSample(state);
+    // Keep boarding intact while OOOI rejects a transient airborne sensor frame.
+    if (sample && state.live?.detection?.state === 'liftoff') {
+      this.startSample = null;
+      return;
+    }
     if (!this.flight) {
       if (this.canStart(state, sample)) this.startFlight(true);
       return;

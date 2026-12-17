@@ -110,6 +110,21 @@ test('MU and ANA rotate installed arrival tracks, skip absent cues and restore t
   }
 });
 
+test('one unconfirmed liftoff cannot close boarding or trigger a false landing in AUTO', async t => {
+  const { cabin, plays, snapshot } = await fixture(t, 'china-eastern', ['music_yulanfu', 'landed']);
+  cabin.update(snapshot(0, {}));
+  cabin.command({ action: 'start' });
+  const candidate = snapshot(1, {}, false);
+  candidate.live.detection = { state: 'liftoff' };
+  cabin.update(candidate);
+  for (let t = 2; t < 20; t++) cabin.update(snapshot(t, {}));
+  assert.equal(cabin.state().music, 'boarding');
+  assert.deepEqual(plays.map(p => p.id), ['music_yulanfu']);
+  cabin.update({ ...candidate, latest: snapshot(20, {}, false).latest });
+  cabin.update(snapshot(21, { off: {} }, false));
+  assert.equal(cabin.state().music, null);
+});
+
 test('missing optional arrival music is quiet and does not block landing or gate announcements', async t => {
   const { cabin, plays, snapshot } = await fixture(t, 'china-eastern', ['landed', 'gate_arrival']);
   cabin.update(snapshot(0, {}, false));
