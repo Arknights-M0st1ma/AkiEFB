@@ -176,6 +176,9 @@ test('all recorded pre-takeoff cues use the first ground landing-light transitio
     'cathay-pacific-regional': 'pre_takeoff',
     'lufthansa': 'takeoff_announce',
     'finnair': 'pre_takeoff',
+    'aeroflot': 'pre_takeoff',
+    'china-eastern-classic': 'pre_takeoff',
+    'china-southern': 'pre_takeoff',
   };
   for (const [pack, preset] of Object.entries(cabinRules)) {
     const [cue] = preset.find(([id]) => id === 'takeoff_announce' || id === 'pre_takeoff') ?? [];
@@ -283,6 +286,11 @@ test('OOOI OUT interrupts boarding and runs the departure sequence for every pac
     'ana-international': ['departure_welcome', 'safety_demo', 'turbulence_safety', 'business_class_reminder'],
     'hk-express': ['departure_welcome', 'safety_demo'],
     'china-eastern': ['departure_welcome', 'safety_demo'],
+    'china-eastern-international': ['departure_welcome', 'safety_demo'],
+    'china-eastern-classic': ['departure_welcome', 'safety_demo'],
+    'aeroflot': ['departure_welcome', 'safety_demo'],
+    'air-china': ['departure_welcome', 'safety_demo'],
+    'china-southern': ['departure_welcome', 'safety_demo'],
     'cathay-pacific': ['departure_welcome', 'safety_demo'],
     'cathay-pacific-regional': ['departure_welcome', 'safety_demo'],
     'finnair': ['safety_demo'],
@@ -722,9 +730,9 @@ test('a playback failure does not wedge the announcements chained behind it', as
   assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'departure_welcome']);
 });
 
-test('doors_closed is manual across all eleven cabin packs and still plays on manual trigger', async t => {
+test('doors_closed is manual across all cabin packs and still plays on manual trigger', async t => {
   const packs = Object.keys(cabinRules);
-  assert.equal(packs.length, 11);
+  assert.equal(packs.length, 16);
   for (const pack of packs) {
     const entry = cabinRules[pack].find(([id]) => id === 'doors_closed');
     assert.ok(entry, `${pack} must define doors_closed`);
@@ -1073,6 +1081,22 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'volume' && r.body.masterVolume === 60));
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'duck' && r.body.ducked === true));
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'stop' && r.body.fade === true));
+
+  // Playlists keep music controls but need a real end-of-track signal from Windows.
+  const playlistPlayer = createBridgeAudioPlayer({
+    url: 'http://127.0.0.1:54321', token,
+    fetcher: async (url, init) => {
+      if (url.endsWith('/audio/play')) assert.equal(JSON.parse(init.body).loop, false);
+      return { ok: true, json: async () => ({ ok: true, id: 'p1', state: 'ended' }) };
+    },
+  });
+  let controls = 0;
+  assert.equal(await playlistPlayer('music.mp3', new AbortController().signal, {
+    loop: true, playlist: true,
+    setDuck: fn => { if (typeof fn === 'function') controls++; },
+    setPause: fn => { if (typeof fn === 'function') controls++; },
+  }), 'ended');
+  assert.equal(controls, 2);
 
   // Verify error state rejects cleanly when not aborted.
   const errorPlayer = createBridgeAudioPlayer({

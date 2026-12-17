@@ -595,7 +595,8 @@ namespace AkiEFB
 
             if (action == "stop")
             {
-                if (req.fade && track.Loop)
+                // The host also fades single-play tracks in a rotating playlist.
+                if (req.fade)
                 {
                     lock (track.Sync)
                     {

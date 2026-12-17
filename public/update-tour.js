@@ -3,7 +3,7 @@ const highlights = [
   { selector: '.bottom-nav [data-view="chart"]', label: 'MAP',
     text: 'Pan or zoom while following. Tap the return arrow to re-center. After touchdown, MAP opens your arrival airport. Tap N ↑ there for heading up.' },
   { selector: '#aircraft-open', label: 'Cabin PA',
-    text: 'Your OFP selects an installed voice pack. Change it here for this flight. AUTO starts when the cockpit is ready.' },
+    text: 'Your OFP selects an installed voice pack. Open Cabin PA to switch packs for this flight or turn the music on and off.' },
   { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival weather',
     text: 'At Japanese airports, check DEP or ARR for the inHg equivalent beside each report with a QNH group.' },
   { selector: '.bottom-nav [data-view="ops"]', label: 'OPS',
