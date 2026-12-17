@@ -181,7 +181,8 @@ export class Cabin {
     this.play = play;
     this.random = random;
     this.pack = 'jal-domestic';
-    this.auto = false;
+    this.auto = true;
+    this.efbConnected = false;
     this.volume = defaultCabinVolume;
     this.musicVolume = defaultMusicVolume;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
@@ -225,15 +226,21 @@ export class Cabin {
   command(body) {
     switch (body.action) {
       case 'pack':
-        if (!Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
+        if (typeof body.pack !== 'string' || !Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
+        this.packSelected = true;
+        this.checkPackAt = 0;
         if (body.pack !== this.pack) {
           this.stop();
           this.stopMusic();
           this.pack = body.pack;
-          this.auto = false;
           this.previous = null;
+          const history = this.rules.serialize();
           this.rules = new CabinRules(cabinRules[this.pack], this.random);
-          if (this.flight) this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+          if (this.flight) {
+            this.rules.restore(history);
+            if (this.flight.out || this.flight.airborne) this.rules.skipDeparture();
+            this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+          }
         }
         break;
       case 'start':
@@ -241,8 +248,9 @@ export class Cabin {
         break;
       case 'auto':
         if (typeof body.enabled !== 'boolean') throw new Error('Choose Manual or Auto');
-        if (body.enabled && !this.events().length) throw new Error('Install a cabin pack first');
         this.auto = body.enabled;
+        this.autoStartHeld = false;
+        this.startSample = null;
         this.rules.gap();
         if (!this.auto) this.queue = this.queue.filter(item => !item.auto);
         else if (this.flight) this.update(this.snapshot);
@@ -261,6 +269,7 @@ export class Cabin {
         this.toggleMusic(body.enabled);
         break;
       case 'stop':
+        if (!this.flight && this.flightKey) this.autoStartHeld = true;
         this.stop();
         if (this.music) this.flight.mutedPhase = this.music.phase;
         this.stopMusic();
@@ -310,18 +319,64 @@ export class Cabin {
     return this.current?.pack === id || this.music?.pack === id
       || [...this.fadingMusic].some(music => music.pack === id);
   }
-  startFlight() {
+  setEfbConnected(connected) {
+    this.efbConnected = connected;
+    if (!connected) this.startSample = null;
+  }
+  canStart(state, sample) {
+    // A connected simulator may still be loading or replaying a frozen menu frame.
+    // Require two distinct advancing cockpit samples from the same active flight.
+    const previous = this.startSample;
+    this.startSample = null;
+    if (!this.auto || this.autoStartHeld || !this.efbConnected || !state.flightId || !this.flightKey
+      || state.recovery || state.live.events?.in || this.current || !sample || typeof sample.onGround !== 'boolean'
+      || !Number.isFinite(sample.simTimeSec) || sample.simTimeSec < 0
+      || !Number.isFinite(sample.totalMassKg) || sample.totalMassKg <= 0
+      || !Number.isFinite(sample.groundSpeedMps) || sample.groundSpeedMps < 0
+      || !Number.isFinite(sample.latitude) || !Number.isFinite(sample.longitude)
+      || Math.abs(sample.latitude) > 90 || Math.abs(sample.longitude) > 180
+      || !(sample.latitude || sample.longitude)) return false;
+    this.startSample = sample;
+    if (!previous || sample.simTimeSec <= previous.simTimeSec || sample.receivedAtMs <= previous.receivedAtMs
+      || sample.receivedAtMs - previous.receivedAtMs > 5000) return false;
+    if (Date.now() < this.checkPackAt) return false;
+    if (!this.events().length) {
+      // Check for a first install occasionally, never replace an explicit selection.
+      const fallback = !this.packSelected && Object.keys(cabinPackNames).find(id => this.events(id).length);
+      if (!fallback) {
+        this.checkPackAt = Date.now() + 5000;
+        return false;
+      }
+      this.command({ action: 'pack', pack: fallback });
+    }
+    return true;
+  }
+  startFlight(automatic = false) {
     if (!this.flightKey) throw new Error('Load a flight plan first');
     if (this.flight) return;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
-    // Telemetry may already contain events recorded before the cabin session.
-    this.flight = { eventsAtStart: { ...this.snapshot.live.events } };
+    const events = this.snapshot.live.events ?? {};
+    this.startSample = null;
+    this.autoStartHeld = false;
+    if (automatic) {
+      // A late connection must not replay the gate or pushback sequence.
+      const airborne = Boolean(events.off || events.on || !this.snapshot.latest.onGround);
+      const out = Boolean(events.out || airborne);
+      this.flight = { eventsAtStart: {}, out, airborne };
+      this.rules.airborne = airborne;
+      if (out) this.rules.skipDeparture();
+      for (const id of this.rules.played) this.rules.fired.add(id);
+    } else {
+      this.rules = new CabinRules(cabinRules[this.pack], this.random);
+      this.flight = { eventsAtStart: { ...events } };
+    }
     this.update(this.snapshot);
   }
   resetFlight() {
     this.stop();
     this.stopMusic();
     this.flight = null;
+    this.startSample = null;
+    this.autoStartHeld = false;
     this.previous = null;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
   }
@@ -329,6 +384,7 @@ export class Cabin {
     return {
       pack: this.pack,
       auto: this.auto,
+      autoStartHeld: Boolean(this.autoStartHeld),
       previous: this.previous ?? null,
       flightKey: this.flightKey ?? null,
       simulator: this.simulator ?? null,
@@ -353,6 +409,7 @@ export class Cabin {
     if (!saved || typeof saved !== 'object') return;
     if (typeof saved.pack === 'string' && Object.hasOwn(cabinPackNames, saved.pack)) {
       this.pack = saved.pack;
+      this.packSelected = true;
     }
     this.flightKey = typeof saved.flightKey === 'string' ? saved.flightKey : (snapshot?.live?.flightKey ?? null);
     this.simulator = typeof saved.simulator === 'string' ? saved.simulator : (snapshot?.simulator ?? null);
@@ -375,7 +432,9 @@ export class Cabin {
     } else {
       this.flight = null;
     }
-    this.auto = Boolean(saved.auto) && this.events().length > 0;
+    if (typeof saved.auto === 'boolean') this.auto = saved.auto;
+    this.autoStartHeld = Boolean(saved.autoStartHeld);
+    this.startSample = null;
     this.rules.gap();
     if (snapshot) this.snapshot = snapshot;
   }
@@ -491,10 +550,14 @@ export class Cabin {
       this.flightKey = flightKey;
       this.simulator = state.simulator;
     }
-    if (!this.flight) return;
     const sample = cabinSample(state);
+    if (!this.flight) {
+      if (this.canStart(state, sample)) this.startFlight(true);
+      return;
+    }
     if (sample && sample.simTimeSec < this.flight.lastSimTime) {
       this.resetFlight();
+      this.autoStartHeld = true;
       return;
     }
     const out = state.live?.events?.out;

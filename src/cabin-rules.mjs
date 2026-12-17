@@ -206,6 +206,16 @@ export class CabinRules {
     return null;
   }
   gap() { this.previous = null; this.held.clear(); }
+  skipDeparture() {
+    this.out = true;
+    const expired = new Set();
+    for (const [id, rule] of this.rules) {
+      if (rule.beforeOut || rule === atOut || expired.has(rule.after)) {
+        expired.add(id);
+        this.fired.add(id);
+      }
+    }
+  }
   serialize() {
     return {
       fired: [...this.fired],
