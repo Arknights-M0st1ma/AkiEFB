@@ -15,7 +15,7 @@ async function fixture(t, pack, ids) {
   const plays = [], controls = [];
   const newCabin = () => new Cabin({ root, random: () => 0, play(file, signal, options) {
     return new Promise(resolve => {
-      const entry = { id: basename(file, '.mp3'), resolve, signal };
+      const entry = { id: basename(file, '.mp3'), resolve, signal, playlist: options.playlist };
       plays.push(entry);
       signal.addEventListener('abort', resolve, { once: true });
       options.setPause?.(async paused => {
@@ -84,10 +84,15 @@ test('MU: ON after a missing airborne segment waits for PA, then plays the legac
   assert.equal(plays[4].signal.aborted, true);
 });
 
-test('MU and ANA rotate installed arrival tracks, skip absent cues and restore the selection', async t => {
+test('arrival music rotates installed tracks, skips absent cues and restores the selection', async t => {
   const ana = ['music_deboarding_pokemon', 'music_boarding_another_sky'];
   for (const [pack, expected, extra] of [
     ['china-eastern', ['music_arrival', 'music_arrival_8'], ['music_yulanfu']],
+    ['china-eastern-international', ['music_arrival', 'music_arrival_2'], ['music_yulanfu']],
+    ['china-eastern-classic', ['music_arrival', 'music_arrival_2'], ['music_yulanfu']],
+    ['aeroflot', ['music_arrival', 'music_arrival_2'], ['music_boarding']],
+    ['air-china', ['music_arrival', 'music_arrival_2'], ['music_boarding']],
+    ['china-southern', ['music_arrival', 'music_arrival_2'], ['music_boarding']],
     ['ana-domestic', ana, []], ['ana-international', ana, []],
     ['ana-domestic', ['music_deboarding_pokemon', 'music_arrival'], ['music_boarding_another_sky']],
     ['ana-international', ['music_arrival_3', 'music_arrival_6'], []],
@@ -108,6 +113,66 @@ test('MU and ANA rotate installed arrival tracks, skip absent cues and restore t
     assert.equal(plays[2].id, expected[1]);
     assert.equal(plays.length, 3);
   }
+});
+
+test('each new pack shuffles within a phase, resumes its track and respects PA priority and IN', async t => {
+  for (const pack of ['air-china', 'china-southern', 'aeroflot', 'china-eastern-classic', 'china-eastern-international']) {
+    const first = pack.startsWith('china-eastern') ? 'music_yulanfu' : 'music_boarding';
+    const { cabin, newCabin, plays, snapshot, controls } = await fixture(t, pack,
+      [first, 'music_boarding_3', 'music_boarding_16', 'music_arrival', 'music_arrival_16', 'landed']);
+    const atGate = snapshot(0, {});
+    atGate.latest.groundSpeedMps = 0;
+    cabin.update(atGate);
+    cabin.command({ action: 'start' });
+    for (let i = 0; i < 6; i++) {
+      assert.equal(plays[i].playlist, true, pack);
+      plays[i].resolve('ended');
+      await settle();
+    }
+    assert.deepEqual(plays.map(p => p.id), [first, 'music_boarding_3', 'music_boarding_16',
+      first, 'music_boarding_3', 'music_boarding_16', first], pack);
+    const airborne = snapshot(10, { out: {}, off: {} }, false);
+    cabin.update(airborne);
+    await settle();
+    assert.ok(plays[6].signal.aborted);
+    const on = { on: {} };
+    for (let s = 100; s <= 112; ++s) cabin.update(snapshot(s, on));
+    assert.equal(plays[7].id, 'landed');
+    assert.equal(plays.length, 8);
+    plays[7].resolve('ended');
+    await settle();
+    assert.equal(plays[8].id, 'music_arrival');
+    plays[8].resolve('ended');
+    await settle();
+    assert.equal(plays[9].id, 'music_arrival_16');
+    const restored = newCabin();
+    restored.restore(cabin.serialize());
+    restored.update(snapshot(113, on));
+    assert.equal(plays[10].id, 'music_arrival_16');
+    restored.command({ action: 'play', id: 'landed' });
+    await settle();
+    assert.equal(controls.at(-1), true);
+    plays[11].resolve('ended');
+    await settle();
+    assert.equal(controls.at(-1), false);
+    restored.update(snapshot(114, { ...on, in: {} }));
+    await settle();
+    assert.ok(plays[10].signal.aborted);
+    assert.equal(plays.length, 12);
+    assert.equal(restored.state().musicError, null);
+  }
+});
+
+test('a missing first track still allows boarding and a dedicated arrival never plays during boarding', async t => {
+  const { cabin, plays, snapshot } = await fixture(t, 'air-china', ['music_boarding_6', 'music_arrival_3']);
+  cabin.update(snapshot(0, {}));
+  cabin.command({ action: 'start' });
+  assert.equal(plays[0].id, 'music_boarding_6');
+  assert.equal(plays[0].playlist, false);
+  cabin.command({ action: 'stop' });
+  await settle();
+  cabin.update(snapshot(1, {}));
+  assert.equal(plays.length, 1);
 });
 
 test('one unconfirmed liftoff cannot close boarding or trigger a false landing in AUTO', async t => {

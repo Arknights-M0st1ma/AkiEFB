@@ -59,10 +59,55 @@ test('non-Haneda JAL and unqualified CPA choices are random once per leg and sur
   assert.equal(calls, 4);
 });
 
+test('China Eastern pools both bilingual versions for international and regional routes in either direction', async t => {
+  const variants = ['china-eastern-international', 'china-eastern-classic'];
+  for (const [index, expected] of variants.entries()) {
+    const { cabin, make } = await fixture(t, all, () => index ? .99 : 0);
+    for (const airport of ['VHHH', 'VMMC', 'RCTP', 'RJTT', 'LFPG', 'KLAX', 'ZMCK', 'ZKPY']) {
+      for (const [from, to] of [['ZSPD', airport], [airport, 'zsss']]) {
+        cabin.matchFlight(flight('CES', from, to));
+        assert.equal(cabin.state().pack, expected, from + '–' + to);
+        const recovered = make();
+        recovered.restore(cabin.serialize());
+        assert.equal(recovered.state().pack, expected);
+      }
+    }
+    for (const to of ['ZBAD', 'ZGGG', 'ZHHH', 'ZJSY', 'ZLXY', 'ZPPP', 'ZSNJ', 'ZUTF', 'ZWWW', 'ZYTX', '', 'ZZZZ']) {
+      cabin.matchFlight(flight('CES', 'ZSPD', to));
+      assert.equal(cabin.state().pack, 'china-eastern', to);
+    }
+  }
+});
+
+test('China Eastern uses only installed variants and respects manual overrides', async t => {
+  const { cabin, install } = await fixture(t, ['china-eastern', 'air-china']);
+  cabin.matchFlight(flight('CES', 'ZSPD', 'RCTP'));
+  assert.equal(cabin.state().pack, 'china-eastern');
+  await install('china-eastern-classic');
+  cabin.matchFlight(flight('CES', 'ZSPD', 'VHHH'));
+  assert.equal(cabin.state().pack, 'china-eastern-classic');
+  cabin.command({ action: 'pack', pack: 'china-eastern' });
+  assert.equal(cabin.state().packFromOfp, false);
+  assert.equal(cabin.state().pack, 'china-eastern');
+  const local = await fixture(t, ['china-eastern-international', 'air-china']);
+  local.cabin.matchFlight(flight('CES', 'ZSPD', 'ZBAA'));
+  assert.equal(local.cabin.state().pack, 'china-eastern-international');
+});
+
+test('the new airlines resolve from IATA flight numbers as well as explicit ICAO codes', async t => {
+  const { cabin } = await fixture(t);
+  for (const [number, key] of [['CA1341', 'air-china'], ['CZ385', 'china-southern'], ['SU212', 'aeroflot']]) {
+    const plan = normalizePlanAirline({ flight: { ...flight(null), number } });
+    cabin.matchFlight(plan.flight);
+    assert.equal(cabin.state().pack, key);
+    assert.ok(cabin.state().packFromOfp);
+  }
+});
+
 test('OFP selection respects MAN, manual override, and all single-preset ICAO mappings', async t => {
   const { cabin, make } = await fixture(t);
   cabin.command({ action: 'auto', enabled: false });
-  for (const [carrier, pack] of Object.entries({ CES: 'china-eastern', FIN: 'finnair', HKE: 'hk-express', DLH: 'lufthansa' })) {
+  for (const [carrier, pack] of Object.entries({ AFL: 'aeroflot', CCA: 'air-china', CSN: 'china-southern', FIN: 'finnair', HKE: 'hk-express', DLH: 'lufthansa' })) {
     cabin.matchFlight(flight(carrier, 'VHHH', 'ROAH'));
     assert.equal(cabin.state().pack, pack);
     assert.equal(cabin.state().auto, false);

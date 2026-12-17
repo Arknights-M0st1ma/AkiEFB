@@ -8,10 +8,10 @@ const programBanks = [
     'doors_closed', 'pushback_started', 'seat_upgrade', 'departure_welcome', 'safety_demo',
     'turbulence_safety', 'business_class_reminder', 'pre_takeoff', 'takeoff_announce',
   ]],
-  ['In flight', ['after_takeoff', 'seatbelt_off', 'cruise_cabin', 'turbulence', 'retail_promotion']],
+  ['In flight', ['after_takeoff', 'seatbelt_off', 'cruise_cabin', 'turbulence', 'retail_promotion', 'aeroflot_bonus']],
   ['Arrival', [
     'arrival_briefing', 'arrival_30min', 'arrival_25min', 'arrival_10min', 'cabin_prepare_landing',
-    'landing_seatbelt', 'final_approach', 'landing_imminent', 'landed', 'taxi_hold',
+    'landing_seatbelt', 'final_approach', 'landing_imminent', 'landed', 'taxi_hold', 'taxi_reminder',
     'gate_occupied', 'gate_arrival', 'deboarding',
   ]],
 ];

@@ -45,6 +45,11 @@ const gear = { when: (s, p) => !s.ground && !p?.ground && above(s.gear, p?.gear,
 const landed = ['landed', { when: (s, p, r) => r.airborne && s.ground && s.speed < 40, hold: 10, trigger: 'After landing (< 40 kt)' }];
 const atGate = { when: s => s.ground && s.speed < 1.5 && s.enginesOff, requires: 'landed', trigger: 'At gate · engines off' };
 const arrivalBriefing = { when: s => !s.ground && s.vvi < -1000, hold: 60, trigger: 'Descent > 1,000 fpm (60s)' };
+const easternBoarding = [
+  boardingStarted, cabinCheck,
+  ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true, trigger: '3s after cabin check' }],
+  doorsClosed, departureWelcome, safetyDemo,
+];
 
 export const cabinRules = {
   'jal-domestic': [
@@ -97,11 +102,31 @@ export const cabinRules = {
     ['arrival_briefing', arrivalBriefing], ['final_approach', approach], landed,
   ],
   'china-eastern': [
-    boardingStarted, cabinCheck,
-    ['cabin_conduct', { after: 'cabin_check', delay: 3, beforeOut: true, trigger: '3s after cabin check' }],
-    doorsClosed,
-    departureWelcome, safetyDemo,
-    ['cruise_cabin', cruise], ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
+    ...easternBoarding, ['cruise_cabin', cruise], ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
+  ],
+  'china-eastern-international': [
+    ...easternBoarding, ['cruise_cabin', cruise], ['turbulence', manual],
+    ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
+  ],
+  'china-eastern-classic': [
+    ...easternBoarding, ['pre_takeoff', takeoff], ['cruise_cabin', cruise],
+    ['arrival_briefing', arrivalBriefing], landed, ['gate_arrival', atGate],
+  ],
+  'air-china': [
+    boardingStarted,
+    ['cabin_conduct', { after: 'boarding_started', delay: 120, beforeOut: true, trigger: '2 min after boarding' }],
+    doorsClosed, departureWelcome, safetyDemo, ['cabin_check', manual], ['turbulence', manual], landed,
+  ],
+  'china-southern': [
+    boardingStarted, doorsClosed, departureWelcome, safetyDemo, ['pre_takeoff', takeoff],
+    ['turbulence', manual], ['arrival_briefing', arrivalBriefing], ['final_approach', approach],
+    landed, ['gate_arrival', atGate],
+  ],
+  'aeroflot': [
+    boardingStarted, doorsClosed, departureWelcome, safetyDemo, ['cabin_check', manual],
+    ['pre_takeoff', takeoff], ...airborne, ['turbulence', manual], ['aeroflot_bonus', manual],
+    ['arrival_briefing', arrivalBriefing], prepareLanding, ['final_approach', gear],
+    landed, ['taxi_reminder', manual], ['gate_arrival', atGate],
   ],
   'cathay-pacific': [
     ['refuelling', manual],
