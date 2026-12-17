@@ -1,6 +1,6 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { airlineLogoPath } from '/airline-logos.js';
-import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings } from '/ops-charts.js';
+import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings, landingGrade } from '/ops-charts.js';
 import { renderOpsTrackMap } from '/ops-track.js';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +26,9 @@ function element(tag, text) {
 function fields(target, values) {
   $(target).replaceChildren(...values.map(([label, value]) => {
     const field = element('div');
-    field.append(element('dt', label), element('dd', value));
+    const detail = element('dd');
+    if (value != null) detail.append(value);
+    field.append(element('dt', label), detail);
     return field;
   }));
 }
@@ -206,13 +208,26 @@ function renderTrack(currentReport) {
   section.hidden = !geom;
 }
 
-function landingGrade(rateFpm) {
-  if (!finite(rateFpm)) return '';
-  const abs = Math.abs(rateFpm);
-  if (abs <= 180) return 'good';
-  if (abs <= 300) return 'warn';
-  return 'hard';
+function rateLabel(tag, rate) {
+  const label = element(tag, fpm(rate));
+  label.className = 'ops-hc-rate';
+  const grade = landingGrade(rate);
+  if (grade) label.dataset.grade = grade;
+  return label;
 }
+
+// A long track overview can push Landing below the fold. Play once when the
+// first-contact rate becomes visible, never on history cards or bounce rows.
+const landingEffect = new IntersectionObserver(entries => {
+  for (const { target, intersectionRatio } of entries) {
+    if (intersectionRatio < .75 || !target.isConnected) continue;
+    landingEffect.unobserve(target);
+    target.classList.add('just-opened');
+    const finish = () => target.classList.remove('just-opened');
+    target.addEventListener('animationend', finish, { once: true });
+    target.addEventListener('animationcancel', finish, { once: true });
+  }
+}, { threshold: .75 });
 
 function resetDeleteConfirm() {
   clearTimeout(deleteConfirmTimer);
@@ -279,11 +294,7 @@ function renderHistoryList() {
     stats.append(blockSpan);
 
     const rateSpan = element('span');
-    const rateVal = element('b', finite(item.landingRateFpm) ? `${item.landingRateFpm} fpm` : '—');
-    rateVal.className = 'ops-hc-rate';
-    const grade = landingGrade(item.landingRateFpm);
-    if (grade) rateVal.dataset.grade = grade;
-    rateSpan.append('TD ', rateVal);
+    rateSpan.append('TD ', rateLabel('b', item.landingRateFpm));
     stats.append(rateSpan);
 
     if (item.runway) {
@@ -299,6 +310,7 @@ function renderHistoryList() {
 }
 
 function showListMode() {
+  landingEffect.disconnect();
   selectedId = null;
   report = null;
   resetDeleteConfirm();
@@ -360,10 +372,16 @@ function renderLanding(landing) {
     finite(first.sampleHz) ? `${first.sampleHz.toFixed(1)} Hz near touchdown` : null,
     landing.interrupted ? 'Telemetry interrupted' : null,
   ].filter(Boolean).join(' · ');
-  if (first) fields('ops-metrics', [
-    ['First contact', fpm(first.rateFpm)], ['Peak load', g(first.peakG)], ['Bounces', String(landing.contacts.length - 1)],
-    ...(finite(first.surfaceFpm) ? [['MSFS surface normal', fpm(first.surfaceFpm)]] : []),
-  ]);
+  if (first) {
+    const label = rateLabel('span', first.rateFpm);
+    fields('ops-metrics', [
+      ['First contact', label], ['Peak load', g(first.peakG)], ['Bounces', String(landing.contacts.length - 1)],
+      ...(finite(first.surfaceFpm) ? [['MSFS surface normal', fpm(first.surfaceFpm)]] : []),
+    ]);
+    if (label.dataset.grade === 'smooth' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      landingEffect.observe(label);
+    }
+  }
   $('ops-runway-section').hidden = !location?.runway && !opsTouchdown();
   $('ops-runway-title').textContent = location?.runway ? `Runway ${location.runway}` : 'Touchdown position';
   $('ops-airport-map').hidden = !opsTouchdown();
@@ -380,8 +398,10 @@ function renderLanding(landing) {
   renderWind(location?.wind);
   $('ops-contact-rows').replaceChildren(...(landing?.contacts ?? []).map((contact, index) => {
     const row = element('tr');
+    const rate = element('td');
+    rate.append(rateLabel('span', contact.rateFpm));
     row.append(element('td', index ? `Bounce ${index}` : 'First'), element('td', finite(contact.offsetSec) ? `${contact.offsetSec.toFixed(2)} s` : '—'),
-      element('td', fpm(contact.rateFpm)), element('td', g(contact.peakG)));
+      rate, element('td', g(contact.peakG)));
     return row;
   }));
   const traces = hasOpsTraces(landing);
@@ -479,7 +499,7 @@ export async function refreshOps() {
         flight: r.flight,
         actual: r.actual,
         blockSec: finite(r.actual?.out) && finite(r.actual?.in) ? r.actual.in - r.actual.out : r.plannedDurations?.blockSec ?? null,
-        landingRateFpm: finite(first?.rateFpm) ? Math.round(first.rateFpm) : null,
+        landingRateFpm: first?.rateFpm,
         runway: r.landing?.location?.runway ?? null,
       }, ...history];
     }
@@ -487,7 +507,7 @@ export async function refreshOps() {
     if (selectedId && report?.id === selectedId) {
       renderFlight();
       renderTrack(report);
-      renderLanding(report.landing);
+      redraw();
       return;
     }
     showListMode();
