@@ -545,7 +545,11 @@ export class Cabin {
       if (phase === 'arrival' && (!flight.arrivalTrack || !arrivalMusic.includes(flight.arrivalTrack) || !existsSync(this.file(flight.arrivalTrack)))) {
         let available = arrivalMusic.filter(id => existsSync(this.file(id)));
         if (exclusive && available.length > 1) {
-          if (this.pack === 'china-eastern') available = available.filter(id => id !== boardingMusic);
+          // Prefer dedicated deboarding recordings. Legacy ANA packs only have
+          // one, so allow the boarding version as their second selection.
+          if (this.pack === 'china-eastern' || available.length > 2) {
+            available = available.filter(id => id !== boardingMusic);
+          }
           if (available.length > 1) available = available.filter(id => id !== this.lastArrival.get(this.pack));
         }
         flight.arrivalTrack = available[Math.floor(this.random() * available.length)];

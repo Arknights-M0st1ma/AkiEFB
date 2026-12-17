@@ -29,7 +29,7 @@ Voice packs stay on the PC under `.local/`. AkiEFB recognizes AkiCabin event ide
 Put optional MP3s you have permission to use in the pack's `audio/` folder as `music_arrival.mp3`, `music_arrival_2.mp3` through `music_arrival_8.mp3`. Numbers can be skipped. Keep a separate copy of local additions before installing a pack update.
 
 - China Eastern uses `music_yulanfu.mp3` for boarding and falls back to it on arrival when no dedicated track is installed.
-- ANA Domestic and International also include any installed `music_deboarding_pokemon.mp3` and `music_boarding_another_sky.mp3` in the arrival selection.
+- ANA Domestic and International rotate dedicated tracks including `music_deboarding_pokemon.mp3`. With fewer than two arrival tracks, `music_boarding_another_sky.mp3` can serve as an alternative.
 - One track loops per arrival. With multiple choices the same pack avoids the previous selection while the Bridge is running. AUTO waits for the landing announcement if installed. Further announcements and telemetry interruptions pause the track, then resume it. **Stop** keeps it muted for that phase.
 
 ### Publish a voice pack

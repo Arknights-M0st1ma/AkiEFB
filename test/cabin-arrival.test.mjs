@@ -89,6 +89,7 @@ test('MU and ANA rotate installed arrival tracks, skip absent cues and restore t
   for (const [pack, expected, extra] of [
     ['china-eastern', ['music_arrival', 'music_arrival_8'], ['music_yulanfu']],
     ['ana-domestic', ana, []], ['ana-international', ana, []],
+    ['ana-domestic', ['music_deboarding_pokemon', 'music_arrival'], ['music_boarding_another_sky']],
     ['ana-international', ['music_arrival_3', 'music_arrival_6'], []],
   ]) {
     const { cabin, newCabin, plays, snapshot } = await fixture(t, pack, [...expected, ...extra]);
