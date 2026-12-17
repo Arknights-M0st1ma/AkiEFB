@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.16.0", "17 Dec 2026", new string[]
+            {
+                "Start Cabin PA in AUTO and match installed packs to your OFP",
+                "Try five new voice packs with boarding and arrival playlists",
+                "Back up your OPS flights and settings from Settings > Backup",
+                "Review de-icing options and track holdover time on DEP",
+                "Use heading up on Airport Map and open it on touchdown",
+                "Check OOOI diagnostics, Japanese QNH and OPS landing grades",
+            }),
             new ReleaseNote("0.15.1", "14 Dec 2026", new string[]
             {
                 "Auto-start minimized with MSFS 2020 & 2024 via Settings",
@@ -54,15 +63,6 @@ namespace AkiEFB
                 "Resolve departure TA from SimBrief OFP, navdata, or 10,000 ft fallback",
                 "Stop arrival METAR pop-ups immediately after landing (#11)",
                 "Automatically re-enable arrival METAR alerts on go-around",
-            }),
-            new ReleaseNote("0.13.0", "9 Dec 2026", new string[]
-            {
-                "Manual OOOI UTC editing on OTP with AUTO/MAN provenance badges",
-                "Native in-process Bridge cabin audio engine (zero PowerShell)",
-                "Embraer E-Jets (E170/175/190/195) 9-phase Normal Checklist",
-                "Default-OFF Checklist Reminders toggle & unmatched-aircraft gate",
-                "Persist GitHub auth in LocalAppData across Bridge upgrades",
-                "Frontend version mismatch banner with cache-bypass reload",
             }),
         };
     }
