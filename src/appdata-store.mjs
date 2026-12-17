@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { MAX_OPS_BACKUP_BYTES, MAX_OPS_REPORT_BYTES, MAX_OPS_REPORTS, validateOpsReports } from './ops-backup.mjs';
 import { resolveAirlineIcao } from './simbrief.mjs';
 
 export const MAX_SAVED_OFPS = 5;
@@ -40,8 +41,21 @@ async function writeJsonAtomic(filePath, data) {
     dir,
     `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`,
   );
-  await writeFile(temp, JSON.stringify(data), 'utf8');
-  await rename(temp, filePath);
+  try {
+    await writeFile(temp, JSON.stringify(data), 'utf8');
+    await rename(temp, filePath);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function readArchiveJson(file, limit) {
+  const info = await lstat(file);
+  if (!info.isFile() || info.size > limit) throw new Error('Invalid or oversized OPS archive file.');
+  const bytes = await readFile(file);
+  if (bytes.length > limit) throw new Error('OPS archive file is too large.');
+  return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), size: bytes.length };
 }
 
 async function readJsonSafe(filePath, fallback = null) {
@@ -219,8 +233,48 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
   let opsLock = Promise.resolve();
   let ofpLock = Promise.resolve();
 
-  const reportFile = id => path.join(opsDir, `report-${safeFileToken(id)}.json`);
+  const reportName = id => `report-${safeFileToken(id)}.json`;
+  const reportFile = id => path.join(opsDir, reportName(id));
   const ofpFile = key => path.join(ofpDir, `ofp-${safeFileToken(key)}.json`);
+
+  function withOpsLock(operation) {
+    const task = opsLock.then(operation);
+    // Do not keep the last exported history alive for the lifetime of the EFB.
+    opsLock = task.then(() => {}, () => {});
+    return task;
+  }
+
+  // An unreadable index must never turn into an empty backup or be overwritten
+  // on restore. Only an absent index denotes a new archive.
+  async function readBackupIndex() {
+    try {
+      const { value } = await readArchiveJson(opsIndexFile, MAX_OPS_BACKUP_BYTES);
+      if (!Array.isArray(value) || !value.every(item => typeof item?.id === 'string' && item.id.trim())) {
+        throw new Error('Invalid OPS index.');
+      }
+      return value;
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw new Error('Could not read OPS history index.', { cause: error });
+    }
+  }
+
+  async function planOpsImport(reports, excludeIds) {
+    validateOpsReports(reports);
+    const index = reports.length ? await readBackupIndex() : [];
+    const blocked = new Set([...index.map(item => item.id), ...excludeIds]
+      .filter(Boolean).map(id => reportName(id).toLowerCase()));
+    // Protect orphan files too, including Windows case aliases on other OSes.
+    if (reports.length) {
+      try {
+        for (const name of await readdir(opsDir)) blocked.add(name.toLowerCase());
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+    const pending = reports.filter(report => !blocked.has(reportName(report.id).toLowerCase()));
+    return { index, pending, result: { imported: pending.length, skipped: reports.length - pending.length } };
+  }
 
   async function readOpsIndex() {
     const raw = await readJsonSafe(opsIndexFile, []);
@@ -252,7 +306,7 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
     async saveOpsReport(report) {
       const summary = summarizeOpsReport(report);
       if (!summary) throw new Error('Invalid OPS conclusion report');
-      const task = opsLock.catch(() => {}).then(async () => {
+      return withOpsLock(async () => {
         await writeJsonAtomic(reportFile(summary.id), report);
         const list = await readOpsIndex();
         const next = [summary, ...list.filter(item => item.id !== summary.id)]
@@ -260,13 +314,11 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
         await writeJsonAtomic(opsIndexFile, next);
         return summary;
       });
-      opsLock = task.catch(() => {});
-      return task;
     },
 
     async deleteOpsReport(id) {
       if (typeof id !== 'string' || !id.trim()) return { deleted: false, reports: await this.listOpsReports() };
-      const task = opsLock.catch(() => {}).then(async () => {
+      return withOpsLock(async () => {
         const list = await readOpsIndex();
         const exists = list.some(item => item.id === id);
         const next = list.filter(item => item.id !== id);
@@ -274,8 +326,59 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
         await writeJsonAtomic(opsIndexFile, next);
         return { deleted: exists, reports: next };
       });
-      opsLock = task.catch(() => {});
-      return task;
+    },
+
+    exportOpsReports() {
+      return withOpsLock(async () => {
+        const index = await readBackupIndex();
+        if (index.length > MAX_OPS_REPORTS) throw new Error('Too many OPS reports for one backup.');
+        const reports = [];
+        let remaining = MAX_OPS_BACKUP_BYTES - 2 - Math.max(0, index.length - 1);
+        for (const { id } of index) {
+          try {
+            const { value, size } = await readArchiveJson(reportFile(id), Math.min(remaining, MAX_OPS_REPORT_BYTES));
+            if (value?.id !== id) throw new Error('OPS report ID mismatch.');
+            remaining -= size;
+            reports.push(value);
+          } catch (error) {
+            throw new Error(`Could not read OPS report at position ${reports.length + 1}.`, { cause: error });
+          }
+        }
+        return validateOpsReports(reports);
+      });
+    },
+
+    previewOpsImport(reports, { excludeIds = [] } = {}) {
+      return withOpsLock(async () => (await planOpsImport(reports, excludeIds)).result);
+    },
+
+    importOpsReports(reports, { excludeIds = [], beforeCommit } = {}) {
+      return withOpsLock(async () => {
+        const { index, pending, result } = await planOpsImport(reports, excludeIds);
+        const created = [];
+        let rollback;
+        try {
+          if (pending.length) await mkdir(opsDir, { recursive: true });
+          for (const report of pending) {
+            const file = reportFile(report.id);
+            const handle = await open(file, 'wx');
+            created.push(file);
+            try { await handle.writeFile(JSON.stringify(report)); }
+            finally { await handle.close(); }
+            index.push(summarizeOpsReport(report));
+          }
+          rollback = await beforeCommit?.();
+          if (created.length) {
+            index.sort((a, b) => (b.completedUnix ?? 0) - (a.completedUnix ?? 0));
+            await writeJsonAtomic(opsIndexFile, index);
+          }
+          return result;
+        } catch (error) {
+          try { await rollback?.(); }
+          finally { await Promise.all(created.map(file => rm(file, { force: true }))); }
+          throw error;
+        }
+      });
     },
 
     // -------- Rolling 5 SimBrief OFP Cache --------

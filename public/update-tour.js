@@ -12,6 +12,8 @@ const highlights = [
     text: 'Check Simulator settings to see what OOOI is waiting for. Export the detection history if an event is missing.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'De-icing', action: 'deice',
     text: 'Open De-icing on DEP or from a ground icing alert. Check the wing, compare fluid mixes and track holdover time from the final spray.' },
+  { selector: '#settings', label: 'Backup', action: 'backup',
+    text: 'Open Settings → Backup to save or restore preferences. On the Bridge PC, include OPS history or set up cloud backups.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -129,8 +131,8 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     control.focus({ preventScroll: true });
     control.click();
     if (action === 'deice') $('dep-deice')?.click();
-    if (action === 'simulator') {
-      const tab = $('settings-tab-simulator');
+    if (action === 'simulator' || action === 'backup') {
+      const tab = $('settings-tab-' + action);
       tab.click();
       tab.focus({ preventScroll: true });
     }

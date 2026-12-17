@@ -5,6 +5,11 @@ node_modules/
 .env.*
 !.env.example
 *.log
+*.akiefb
+*.akc
+cloud-account.bin
+accounts.sqlite*
+/cloud/data/
 /tools/bridge/bin/
 /dist/
 
