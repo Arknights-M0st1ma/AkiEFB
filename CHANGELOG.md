@@ -2,6 +2,20 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.16.0] - 2026-12-17
+
+### Added
+- **Cabin PA** starts in AUTO once a tablet is connected and the simulator sends advancing cockpit data. An imported OFP selects an installed voice pack. You can override the selection for the current flight.
+- **Five voice pack presets** support Aeroflot, Air China, China Southern and two bilingual China Eastern variants. Mainland China flights prefer the original China Eastern pack. International and regional flights can use either bilingual variant. Install recordings separately through the Bridge. The new packs shuffle boarding and arrival playlists independently.
+- **Backup** in Settings lets you export and restore preferences and OPS history. Encrypted cloud backup is optional and requires a configured service and an invitation.
+- **Ground de-icing** on DEP compares fluid options and tracks holdover time for simulated flights.
+- **Flight tools** add heading-up airport maps, a return-to-aircraft control, inHg equivalents for Japanese QNH reports and gold touchdown grades in OPS.
+
+### Changed
+- OOOI detection recovers across telemetry interruptions and exposes diagnostics in Simulator settings. MAP switches to the arrival airport once after confirmed touchdown.
+- Landing announcements take priority over music. ANA and the original China Eastern pack can rotate arrival recordings between flights.
+- The seven-step update tour opens the new controls directly. Replay it from **Settings → System → What’s new**.
+
 ## [0.15.1] - 2026-12-14
 
 ### Added
