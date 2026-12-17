@@ -1,6 +1,10 @@
 # Aircraft and cabin announcements
 
-Select **Aircraft** on DASH to open **Cabin PA**. Choose an installed voice pack. **AUTO** is on by default and starts the cabin session when an EFB page is connected, a flight plan is active and the simulator is sending live cockpit data. **MAN** leaves starting the flight and triggering announcements to you. The PC remembers the mode and selected pack. **Start flight** remains available for a manual start. Audio plays through the current output device on the Windows PC running AkiEFB.
+Select **Aircraft** on DASH to open **Cabin PA**. Confirming an OFP selects an installed pack for that airline. **Voice pack · OFP** indicates this selection. Choose a different pack to override it for the current flight. Reloading the tablet or recovering the flight keeps your choice. If no matching pack is installed, select one manually or install the matching pack.
+
+JAL and ANA prefer domestic packs between Japanese airports and international packs otherwise. JAL domestic flights departing Haneda use **Outbound HND** and flights arriving there use **Inbound HND**. For other domestic routes and equally suitable packs, the app picks one at random per flight. If the preferred pack is missing, the app only considers alternatives from the same airline.
+
+**AUTO** is on by default and starts the cabin session when an EFB page is connected, a flight plan is active and the simulator is sending live cockpit data. **MAN** leaves starting the flight and triggering announcements to you. The PC remembers the playback mode independently of the OFP choice. **Start flight** remains available for a manual start. Audio plays through the current output device on the Windows PC running AkiEFB.
 
 **Volume** controls current and future announcements and the background music. **Music** sets the music level inside that volume, so a pack's music can be balanced or silenced without touching the announcements. Both start at their defaults and the Windows host remembers the last settings. **MUSIC** starts or stops the current track by hand; it is disabled for packs without music.
 
@@ -13,7 +17,7 @@ For manual installation, use **Open voice pack folder** and copy the unpacked fi
 | Pack | AkiEFB |
 |---|---|
 | JAL Domestic · Inbound HND | `.local/cabin-packs/jal-domestic/` |
-| JAL Domestic · From HND | `.local/cabin-packs/jal-domestic-haneda-departure/` |
+| JAL Domestic · Outbound HND | `.local/cabin-packs/jal-domestic-haneda-departure/` |
 | JAL International | `.local/cabin-packs/jal-international/` |
 | ANA Domestic | `.local/cabin-packs/ana-domestic/` |
 | ANA International | `.local/cabin-packs/ana-international/` |
@@ -47,7 +51,7 @@ To publish another preset, first add its ID, display name and music files in `sr
 - **Start flight** starts a cabin session for the loaded flight. If telemetry is temporarily unavailable, playback waits for a fresh sample. Changing the flight leg or simulator, or resetting the simulator clock, returns the cabin to **Start flight**.
 - Auto waits for two fresh samples with advancing simulator time, a valid position and positive aircraft mass. A paused simulator, replay, unloaded flight, pending recovery or the Bridge alone cannot start a session. Boarding starts on the ground below 2 kt before OUT. Joining after OUT skips earlier announcements. The OOOI OUT event ends boarding and starts the departure welcome or JAL pushback announcement. Each pack continues with its automatic safety sequence.
 - After OOOI OUT, the first observed switch from landing lights off to on while on the ground arms the pre-takeoff announcement on packs that include one. It plays after the safety demo finishes, while the aircraft is still on the ground. Liftoff ends the opportunity to start playback. If the aircraft does not report its landing lights to the simulator, use the announcement key in Cabin PA.
-- JAL Domestic · From HND opens with the cabin check. Its descent announcement plays when descending through 20,000 ft above sea level.
+- JAL Domestic · Outbound HND opens with the cabin check. Its descent announcement plays when descending through 20,000 ft above sea level.
 - Packs with a seat-belt-off recording use one randomly selected climb altitude between 15,000 and 20,000 ft for the flight. Landing preparation plays when descending through 8,000 ft AGL. The landing seat-belt reminder plays when descending through 10,000 ft AGL.
 - The landing announcement requires observed airborne flight and 10 seconds below 40 kt on the ground. After it triggers, the gate announcement queues as soon as ground speed is below 1.5 kt and all engines report shutdown. The rule uses N1 below 3% when engine-running data is unavailable. JAL International uses this cue for its deboarding announcement.
 - ANA International provides manual controls for turbulence, taxi holds, and occupied gates.

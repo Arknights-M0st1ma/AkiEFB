@@ -5,8 +5,8 @@ import { cabinRules, CabinRules } from './cabin-rules.mjs';
 import { IN_CONFIRM_SECONDS, OutDetector, STOP_SPEED_MPS } from './flight-events.mjs';
 
 export const cabinPackNames = {
-  'jal-domestic': 'JAL Domestic 路 Inbound HND',
-  'jal-domestic-haneda-departure': 'JAL Domestic 路 From HND',
+  'jal-domestic': 'JAL Domestic · Inbound HND',
+  'jal-domestic-haneda-departure': 'JAL Domestic · Outbound HND',
   'jal-international': 'JAL International',
   'ana-domestic': 'ANA Domestic', 'ana-international': 'ANA International',
   'hk-express': 'HK Express', 'china-eastern': 'China Eastern',
@@ -180,6 +180,31 @@ export function playOnPc(file, signal, options = {}) {
   return Promise.reject(new Error('Native cabin audio playback requires launching via AkiEFBBridge.exe'));
 }
 
+// Each group is interchangeable. Only fall back within the operating carrier.
+const airlinePacks = {
+  JAL: ['jal-domestic', 'jal-domestic-haneda-departure', 'jal-international'],
+  ANA: ['ana-domestic', 'ana-international'],
+  CPA: ['cathay-pacific', 'cathay-pacific-regional'],
+  HKE: ['hk-express'], CES: ['china-eastern'], DLH: ['lufthansa'], FIN: ['finnair'],
+};
+
+function packChoices({ airline, origin, destination }) {
+  const icao = String(typeof airline === 'string' ? airline : airline?.icao ?? '').trim().toUpperCase();
+  if (!Object.hasOwn(airlinePacks, icao)) return [];
+  const all = airlinePacks[icao];
+  if (icao !== 'JAL' && icao !== 'ANA') return [all];
+  const airports = [origin, destination].map(code => String(code ?? '').trim().toUpperCase());
+  if (!airports.every(code => /^[A-Z0-9]{4}$/.test(code))) return [all];
+  const domestic = all.filter(id => id.includes('-domestic'));
+  const international = all.filter(id => id.endsWith('-international'));
+  if (!airports.every(code => /^(?:RJ|RO)[A-Z]{2}$/.test(code))) return [international, domestic];
+  if (icao === 'JAL' && airports.includes('RJTT')) {
+    const preferred = airports[0] === 'RJTT' ? 'jal-domestic-haneda-departure' : 'jal-domestic';
+    return [[preferred], domestic.filter(id => id !== preferred), international];
+  }
+  return [domestic, international];
+}
+
 export class Cabin {
   constructor({ root = defaultRoot, play = playOnPc, random = Math.random } = {}) {
     this.root = root;
@@ -198,7 +223,43 @@ export class Cabin {
   }
   file(id) { return join(this.root, this.pack, 'audio', id + '.mp3'); }
   events(pack = this.pack) {
+    if (!pack) return [];
     return cabinRules[pack].map(([id]) => id).filter(id => existsSync(join(this.root, pack, 'audio', id + '.mp3')));
+  }
+  matchFlight(flight) {
+    this.pendingPacks = packChoices(flight);
+    this.checkPackAt = 0;
+    this.matchInstalledPack();
+  }
+  matchInstalledPack() {
+    if (!this.pendingPacks || Date.now() < this.checkPackAt) return;
+    for (const group of this.pendingPacks) {
+      const installed = group.filter(id => this.events(id).length);
+      if (!installed.length) continue;
+      this.setPack(installed.length === 1 ? installed[0] : installed[Math.floor(this.random() * installed.length)], true);
+      return;
+    }
+    // A matching package may be installed from the launcher after import.
+    this.setPack(null, true);
+    this.checkPackAt = Date.now() + 5000;
+  }
+  setPack(pack, fromOfp) {
+    this.packSelected = true;
+    this.packFromOfp = fromOfp;
+    if (pack || !this.pendingPacks?.length) this.pendingPacks = null;
+    this.checkPackAt = 0;
+    if (pack === this.pack) return;
+    this.stop();
+    this.stopMusic();
+    this.pack = pack;
+    this.previous = null;
+    const history = this.rules.serialize();
+    this.rules = new CabinRules(cabinRules[pack] ?? [], this.random);
+    if (this.flight && pack) {
+      this.rules.restore(history);
+      if (this.flight.out || this.flight.airborne) this.rules.skipDeparture();
+      this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+    }
   }
   upcoming(available = this.events()) {
     if (this.queue.length) return { id: this.queue[0].id, trigger: 'Queued · plays next', queued: true };
@@ -211,8 +272,10 @@ export class Cabin {
     });
   }
   state() {
+    this.matchInstalledPack();
     const events = this.events();
     return {
+      packFromOfp: Boolean(this.pack && this.packFromOfp),
       pack: this.pack, packs: Object.entries(cabinPackNames).map(([id, name]) => ({ id, name })),
       events, auto: this.auto,
       previous: this.previous ?? null,
@@ -233,21 +296,7 @@ export class Cabin {
     switch (body.action) {
       case 'pack':
         if (typeof body.pack !== 'string' || !Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
-        this.packSelected = true;
-        this.checkPackAt = 0;
-        if (body.pack !== this.pack) {
-          this.stop();
-          this.stopMusic();
-          this.pack = body.pack;
-          this.previous = null;
-          const history = this.rules.serialize();
-          this.rules = new CabinRules(cabinRules[this.pack], this.random);
-          if (this.flight) {
-            this.rules.restore(history);
-            if (this.flight.out || this.flight.airborne) this.rules.skipDeparture();
-            this.updateMusic(this.snapshot, cabinSample(this.snapshot));
-          }
-        }
+        this.setPack(body.pack, false);
         break;
       case 'start':
         this.startFlight();
@@ -361,6 +410,7 @@ export class Cabin {
   }
   startFlight(automatic = false) {
     if (!this.flightKey) throw new Error('Load a flight plan first');
+    if (!this.pack) throw new Error('Choose an installed voice pack first');
     if (this.flight) return;
     const events = this.snapshot.live.events ?? {};
     this.startSample = null;
@@ -386,11 +436,12 @@ export class Cabin {
     this.startSample = null;
     this.autoStartHeld = false;
     this.previous = null;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    this.rules = new CabinRules(cabinRules[this.pack] ?? [], this.random);
   }
   serialize() {
     return {
       pack: this.pack,
+      packFromOfp: Boolean(this.packFromOfp),
       auto: this.auto,
       autoStartHeld: Boolean(this.autoStartHeld),
       previous: this.previous ?? null,
@@ -418,11 +469,13 @@ export class Cabin {
     if (typeof saved.pack === 'string' && Object.hasOwn(cabinPackNames, saved.pack)) {
       this.pack = saved.pack;
       this.packSelected = true;
+      this.packFromOfp = Boolean(saved.packFromOfp);
+      this.pendingPacks = null;
     }
     this.flightKey = typeof saved.flightKey === 'string' ? saved.flightKey : (snapshot?.live?.flightKey ?? null);
     this.simulator = typeof saved.simulator === 'string' ? saved.simulator : (snapshot?.simulator ?? null);
     this.previous = typeof saved.previous === 'string' ? saved.previous : null;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    this.rules = new CabinRules(cabinRules[this.pack] ?? [], this.random);
     if (saved.rules) this.rules.restore(saved.rules);
     if (saved.flight && typeof saved.flight === 'object') {
       this.flight = {
@@ -610,6 +663,7 @@ export class Cabin {
       return;
     }
     if (!this.flight) {
+      this.matchInstalledPack();
       if (this.canStart(state, sample)) this.startFlight(true);
       return;
     }

@@ -819,6 +819,7 @@ const server = createServer(async (req, res) => {
           ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
           ops.restore(saved.ops);
           cabin.restore(saved.cabin, telemetryState());
+          if (!saved.cabin?.pack) cabin.matchFlight(restoredPlan.flight);
           scheduleSessionSave(true);
           await sessionStore.flush();
           simulator.publish();
@@ -884,6 +885,8 @@ const server = createServer(async (req, res) => {
             activeFlight = preview;
             try { simulator.setPlan(preview.plan); }
             catch (error) { activeFlight = previous; throw error; }
+            // Reconfirming the same leg may issue a new preview ID. Keep its manual override.
+            if (simulator.live?.key !== record?.key) cabin.matchFlight(preview.plan.flight);
             pendingRecovery = null;
             if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
             else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });
