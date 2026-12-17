@@ -165,6 +165,7 @@ function oooiSignature(live) {
     `${e.off?.unix ?? ''}:${e.off?.source ?? ''}`,
     `${e.on?.unix ?? ''}:${e.on?.source ?? ''}`,
     `${e.in?.unix ?? ''}:${e.in?.source ?? ''}`,
+    live.onCandidate ? 'contact' : '',
   ].join('|');
 }
 function scheduleSessionSave(immediate = false) {

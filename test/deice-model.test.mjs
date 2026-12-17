@@ -41,6 +41,7 @@ test('the live flight must match this departure and be fresh, on the ground and 
   assert.equal(state().clock, start + 15);
   assert.ok(state().warning);
   live.update({ ...sample, onGround: false, zuluTimeSec: 43220, simTimeSec: 21 });
+  live.update({ ...sample, onGround: false, zuluTimeSec: 43221, simTimeSec: 22 });
   assert.equal(state().ended, true);
 });
 

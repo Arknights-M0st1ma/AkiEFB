@@ -124,9 +124,9 @@ test('LiveFlight manual OOOI edits mark provenance, block auto-overwrite, suppor
   assert.equal(live.result().autoAvailable.out, true, 'auto OUT should be cached for restore');
 
   // 3. Simulate auto OFF (liftoff): since OFF was not manually edited, auto-detection fills it as sensed ('auto').
-  live.update(sample({
-    simTimeSec: t0 + 60,
-    zuluTimeSec: 8 * 3600 + 16 * 60,
+  for (const dt of [0, 1]) live.update(sample({
+    simTimeSec: t0 + 60 + dt,
+    zuluTimeSec: 8 * 3600 + 16 * 60 + dt,
     onGround: false,
     aglM: 60,
     groundSpeedMps: 75,

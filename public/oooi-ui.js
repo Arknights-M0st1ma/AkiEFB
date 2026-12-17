@@ -1,6 +1,7 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { delayText, liveFlightKey, oooiTimes } from '/live-ui.js';
 import { checkOooiChecklistPrerequisites } from '/checklist-ui.js';
+import { createDetectionLog } from '/oooi-diagnostics.js';
 
 const $ = id => document.getElementById(id);
 const dialog = $('oooi-dialog'), progress = $('oooi-progress'), delta = $('oooi-delta'), warnBox = $('oooi-checklist-warning');
@@ -8,6 +9,14 @@ const duration = 5000;
 const warningDuration = 7000;
 const seen = new Set();
 const queue = [];
+let detectionLog = createDetectionLog();
+$('oooi-export').onclick = () => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(detectionLog.entries, null, 2)], { type: 'application/json' }));
+  link.download = 'akiefb-oooi.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 let flightId = null, flightKey = null, times = [], showing = false, timer, animation;
 
 // Both source clocks are retained when the user changes the displayed record time.
@@ -48,8 +57,13 @@ function showNext() {
 }
 
 function observe() {
-  const { snapshot } = currentLive();
+  const { snapshot, fresh } = currentLive();
   if (!flightId || snapshot?.flightId !== flightId || snapshot.live?.flightKey !== flightKey) return;
+  const reason = detectionLog.observe(snapshot, fresh, performance.now());
+  if (reason) {
+    $('oooi-detection').textContent = reason;
+    $('oooi-export').disabled = false;
+  }
   for (const [label, event, scheduled] of times) {
     const record = snapshot.live.events[event];
     if (!record) continue;
@@ -70,6 +84,11 @@ function clearNotices() {
 }
 
 export function setOooiFlight(flight, seenEvents = {}) {
+  if (flightId !== (flight?.id ?? null)) {
+    detectionLog = createDetectionLog();
+    $('oooi-export').disabled = true;
+    $('oooi-detection').textContent = flight ? 'Waiting for live telemetry' : 'No active flight';
+  }
   clearNotices();
   seen.clear();
   flightId = flight?.id ?? null;
