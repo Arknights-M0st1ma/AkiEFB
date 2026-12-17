@@ -1,6 +1,6 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { airlineLogoPath } from '/airline-logos.js';
-import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings } from '/ops-charts.js';
+import { drawOpsTraces, hasOpsTraces, icaoRunwayMarkings, landingGrade } from '/ops-charts.js';
 import { renderOpsTrackMap } from '/ops-track.js';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +26,9 @@ function element(tag, text) {
 function fields(target, values) {
   $(target).replaceChildren(...values.map(([label, value]) => {
     const field = element('div');
-    field.append(element('dt', label), element('dd', value));
+    const detail = element('dd');
+    if (value != null) detail.append(value);
+    field.append(element('dt', label), detail);
     return field;
   }));
 }
@@ -206,12 +208,12 @@ function renderTrack(currentReport) {
   section.hidden = !geom;
 }
 
-function landingGrade(rateFpm) {
-  if (!finite(rateFpm)) return '';
-  const abs = Math.abs(rateFpm);
-  if (abs <= 180) return 'good';
-  if (abs <= 300) return 'warn';
-  return 'hard';
+function rateLabel(tag, rate) {
+  const label = element(tag, fpm(rate));
+  label.className = 'ops-hc-rate';
+  const grade = landingGrade(rate);
+  if (grade) label.dataset.grade = grade;
+  return label;
 }
 
 function resetDeleteConfirm() {
@@ -279,11 +281,7 @@ function renderHistoryList() {
     stats.append(blockSpan);
 
     const rateSpan = element('span');
-    const rateVal = element('b', finite(item.landingRateFpm) ? `${item.landingRateFpm} fpm` : '—');
-    rateVal.className = 'ops-hc-rate';
-    const grade = landingGrade(item.landingRateFpm);
-    if (grade) rateVal.dataset.grade = grade;
-    rateSpan.append('TD ', rateVal);
+    rateSpan.append('TD ', rateLabel('b', item.landingRateFpm));
     stats.append(rateSpan);
 
     if (item.runway) {
@@ -325,7 +323,7 @@ function showDetailMode(detailReport) {
   $('ops-report').hidden = false;
   renderFlight();
   renderTrack(detailReport);
-  renderLanding(detailReport.landing);
+  renderLanding(detailReport.landing, true);
 }
 
 async function openReport(id) {
@@ -351,7 +349,7 @@ async function openReport(id) {
   }
 }
 
-function renderLanding(landing) {
+function renderLanding(landing, opened = false) {
   const first = landing?.contacts[0], location = landing?.location;
   $('ops-metrics').hidden = !first;
   $('ops-contacts').hidden = (landing?.contacts.length ?? 0) < 2;
@@ -360,10 +358,14 @@ function renderLanding(landing) {
     finite(first.sampleHz) ? `${first.sampleHz.toFixed(1)} Hz near touchdown` : null,
     landing.interrupted ? 'Telemetry interrupted' : null,
   ].filter(Boolean).join(' · ');
-  if (first) fields('ops-metrics', [
-    ['First contact', fpm(first.rateFpm)], ['Peak load', g(first.peakG)], ['Bounces', String(landing.contacts.length - 1)],
-    ...(finite(first.surfaceFpm) ? [['MSFS surface normal', fpm(first.surfaceFpm)]] : []),
-  ]);
+  if (first) {
+    const label = rateLabel('span', first.rateFpm);
+    if (opened) label.classList.add('just-opened');
+    fields('ops-metrics', [
+      ['First contact', label], ['Peak load', g(first.peakG)], ['Bounces', String(landing.contacts.length - 1)],
+      ...(finite(first.surfaceFpm) ? [['MSFS surface normal', fpm(first.surfaceFpm)]] : []),
+    ]);
+  }
   $('ops-runway-section').hidden = !location?.runway && !opsTouchdown();
   $('ops-runway-title').textContent = location?.runway ? `Runway ${location.runway}` : 'Touchdown position';
   $('ops-airport-map').hidden = !opsTouchdown();
@@ -381,7 +383,7 @@ function renderLanding(landing) {
   $('ops-contact-rows').replaceChildren(...(landing?.contacts ?? []).map((contact, index) => {
     const row = element('tr');
     row.append(element('td', index ? `Bounce ${index}` : 'First'), element('td', finite(contact.offsetSec) ? `${contact.offsetSec.toFixed(2)} s` : '—'),
-      element('td', fpm(contact.rateFpm)), element('td', g(contact.peakG)));
+      rateLabel('td', contact.rateFpm), element('td', g(contact.peakG)));
     return row;
   }));
   const traces = hasOpsTraces(landing);
@@ -479,7 +481,7 @@ export async function refreshOps() {
         flight: r.flight,
         actual: r.actual,
         blockSec: finite(r.actual?.out) && finite(r.actual?.in) ? r.actual.in - r.actual.out : r.plannedDurations?.blockSec ?? null,
-        landingRateFpm: finite(first?.rateFpm) ? Math.round(first.rateFpm) : null,
+        landingRateFpm: first?.rateFpm,
         runway: r.landing?.location?.runway ?? null,
       }, ...history];
     }

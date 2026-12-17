@@ -1,4 +1,14 @@
 const finite = Number.isFinite;
+export function landingGrade(rateFpm) {
+  if (!finite(rateFpm)) return '';
+  const magnitude = Math.abs(rateFpm);
+  if (magnitude < 100) return 'smooth';
+  if (magnitude < 200) return 'gold';
+  if (magnitude < 300) return 'good';
+  if (magnitude < 400) return 'warn';
+  return 'hard';
+}
+
 const ticksX = [-15, -10, -5, 0, 5];
 const axisNumber = value => String(value).replace('-', '−');
 
