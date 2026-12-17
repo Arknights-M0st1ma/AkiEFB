@@ -139,7 +139,7 @@ export function trafficLabels(targets, measure, { width, height, obstacles = [],
     { width, height, obstacles: blocked, corridor, corridorPriority: 0 }) : [];
 }
 
-// Keep the original north-up chevron. Rotate the symbol only, never its data tag.
+// Rotate the symbol relative to the chart, never its data tag.
 let arrow;
 export function paintTraffic(ctx, targets, options, colors) {
   if (!targets.length) return;
@@ -187,7 +187,7 @@ export function paintTraffic(ctx, targets, options, colors) {
       ctx.stroke();
       ctx.strokeStyle = tone.outline;
     }
-    ctx.rotate((pilot.heading ?? 0) * Math.PI / 180);
+    ctx.rotate(((pilot.heading ?? 0) - (options.bearing ?? 0)) * Math.PI / 180);
     ctx.scale(radius / 7.5, radius / 7.5);
     ctx.globalAlpha = label ? 1 : .78;
     ctx.lineJoin = 'miter';

@@ -114,3 +114,39 @@ test('pinch sets manual zoom without disabling follow, blank taps keep it and fo
   map.focus({ ident: 'FTEST', lat: 1, lon: 1 });
   assert.deepEqual(states.at(-1), [false, false]);
 });
+
+test('heading-up gesture preview, final drag and pointer zoom use the same inverse projection', () => {
+  const events = {}, scene = { style: {}, classList: { add() {}, remove() {} } };
+  const box = {
+    querySelector: () => scene, getBoundingClientRect: () => ({ left: 20, top: 30, width: 800, height: 600 }),
+    addEventListener(type, fn) { events[type] = fn; }, hasPointerCapture: () => true,
+  };
+  let paint, view = { lat: 50, lon: 9, zoom: 16 };
+  const context = {
+    ...projection, performance: { now: () => 0 }, setTimeout() {}, clearTimeout() {},
+    requestAnimationFrame(fn) { paint = fn; return 1; }, cancelAnimationFrame() {},
+  };
+  const source = readFileSync(new URL('../public/map-gestures.js', import.meta.url), 'utf8');
+  runInNewContext(source.replace(/^import [^;]+;/gm, '').replace(/^export /gm, ''), context);
+  const gestures = context.bindMapGestures(box, {
+    getBearing: () => 90, getView: () => view, drawView(next) { view = next; }, minZoom: 11, maxZoom: 21,
+  });
+  const event = { clientX: 420, clientY: 330, pointerId: 1, button: 0, target: { closest() {} } };
+  const origin = projection.project(view.lat, view.lon, view.zoom);
+  events.pointerdown(event);
+  events.pointermove({ ...event, clientX: 520, clientY: 380 });
+  paint(16);
+  const [, x, y] = scene.style.transform.match(/translate3d\(([^p]+)px,([^p]+)px/u);
+  assert.ok(Math.abs(Number(x) - 100) < .01 && Math.abs(Number(y) - 50) < .01);
+  events.pointerup({ ...event, type: 'pointerup' });
+  function checkAnchor() {
+    const at = projection.project(view.lat, view.lon, view.zoom);
+    const scale = 2 ** (view.zoom - 16);
+    assert.ok(Math.abs(at.x - origin.x * scale - 50) < .01 && Math.abs(at.y - origin.y * scale + 100) < .01);
+  }
+  checkAnchor();
+  events.wheel({ ...event, clientX: 520, clientY: 380, deltaY: -160, preventDefault() {} });
+  gestures.finish();
+  assert.equal(view.zoom, 16.5);
+  checkAnchor();
+});

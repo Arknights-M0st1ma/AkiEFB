@@ -868,6 +868,8 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .map-follow-controls button[hidden]{display:none!important}
 .gm-map-tools{position:absolute;right:var(--gm-inset);bottom:var(--gm-inset);display:grid;gap:4px}
 .gm-map-tools button{display:grid;place-items:center;width:40px;min-height:40px;padding:0;font-size:21px}
+#gm-heading{font-size:12px;font-weight:700;letter-spacing:-.02em}
+#gm-heading[data-waiting]{border-style:dashed}
 .gm-map-tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .gm-traffic-legend{position:absolute;right:calc(var(--gm-inset) + 48px);bottom:var(--gm-inset);height:26px;display:inline-flex;align-items:center;gap:10px;padding:0 9px;border-radius:6px;border:1px solid var(--gm-border,var(--line));background:color-mix(in srgb,var(--gm-panel,var(--panel)) 88%,transparent);backdrop-filter:blur(6px);color:var(--text,#f0f5fb);font:600 11px/1 'EFB Mono',monospace;letter-spacing:.3px;pointer-events:none;user-select:none;--gm-traffic-dep:#38d9ff;--gm-traffic-arr:#ffb347;--gm-traffic-other:#9fb0c2}
 .gm-traffic-legend[hidden]{display:none}

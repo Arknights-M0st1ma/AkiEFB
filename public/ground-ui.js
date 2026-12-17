@@ -31,7 +31,29 @@ const map = createGroundMap({
     $('gm-recenter').hidden = !adjusted;
   },
   onInspect: showTrafficInspect,
+  onStand(stand) {
+    autoFollowed = true;
+    touchdown = null;
+    manualStand = $('gm-stand').value = standIdent(stand.name);
+    showStand(stand, manualStand, 'Stand');
+  },
+  onHeading(requested, active) {
+    const button = $('gm-heading');
+    button.setAttribute('aria-pressed', String(requested));
+    button.toggleAttribute('data-waiting', requested && !active);
+    button.textContent = active ? 'HDG ↑' : 'N ↑';
+    button.title = active ? 'Heading up · Switch to north up'
+      : requested ? 'North up · Waiting for true heading' : 'North up · Switch to heading up';
+  },
 });
+
+const headingKey = 'akiefb-ground-heading-up';
+try { map.setHeadingUp(localStorage.getItem(headingKey) === 'true'); } catch { /* Session only. */ }
+$('gm-heading').onclick = () => {
+  const enabled = $('gm-heading').getAttribute('aria-pressed') !== 'true';
+  map.setHeadingUp(enabled);
+  try { localStorage.setItem(headingKey, String(enabled)); } catch { /* Session only. */ }
+};
 
 const gmTrackToggle = $('gm-track');
 const gmTrafficToggle = $('gm-traffic');
@@ -228,7 +250,7 @@ function liveAircraft() {
   const latest = fresh ? snapshot?.latest : null;
   if (!latest || !finite(latest.latitude) || !finite(latest.longitude)) return null;
   return {
-    lat: latest.latitude, lon: latest.longitude, headingTrue: finite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : 0,
+    lat: latest.latitude, lon: latest.longitude, headingTrue: finite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null,
     label: plan?.flight?.airline?.callsign || plan?.flight?.number || 'OWN',
   };
 }
@@ -388,13 +410,15 @@ function applyStand() {
   const query = manualStand || bay;
   const prefix = manualStand ? 'Stand' : `${role} bay`;
   const stand = map.focusStand(query, { partial: Boolean(manualStand) });
+  showStand(stand, query, prefix);
+  if (stand) autoFollowed = true;
+}
+
+function showStand(stand, query, prefix) {
+  const out = $('gm-stand-state');
   out.hidden = !query;
   out.dataset.state = stand ? 'found' : 'missing';
   out.textContent = stand ? `${prefix} ${standIdent(stand.name)}` : `${prefix} ${query.toUpperCase()} · No match`;
-  if (stand) {
-    autoFollowed = true;
-    $('gm-follow').setAttribute('aria-pressed', 'false');
-  }
 }
 
 function applyFocus() {
