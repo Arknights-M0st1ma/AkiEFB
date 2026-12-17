@@ -155,7 +155,7 @@ export function summarizeOpsReport(report) {
     },
     blockSec,
     airborneSec,
-    landingRateFpm: finite(firstContact?.rateFpm) ? Math.round(firstContact.rateFpm) : null,
+    landingRateFpm: finite(firstContact?.rateFpm) ? firstContact.rateFpm : null,
     peakG: finite(firstContact?.peakG) ? Math.round(firstContact.peakG * 100) / 100 : null,
     runway: report.landing?.location?.runway ?? null,
     hasTrack: trackCount >= 2,
