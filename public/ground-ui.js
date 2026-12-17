@@ -22,6 +22,7 @@ const visible = () => !$('ground-view').hidden;
 let plan = null, airport = '', role = '', customAirport = '', data = null, loading = false, request = 0, loadError = '';
 let autoPicked = false, autoFollowed = false, linkedBay = '', manualStand = '', touchdown = null;
 let detailRequest = null;
+let arrivalFollow = false;
 
 const map = createGroundMap({
   box: $('gm-map'), canvas: $('gm-canvas'),
@@ -409,9 +410,10 @@ function applyStand() {
   }
   const query = manualStand || bay;
   const prefix = manualStand ? 'Stand' : `${role} bay`;
-  const stand = map.focusStand(query, { partial: Boolean(manualStand) });
+  const focus = !arrivalFollow || Boolean(manualStand);
+  const stand = map.focusStand(query, { partial: Boolean(manualStand), focus });
   showStand(stand, query, prefix);
-  if (stand) autoFollowed = true;
+  if (focus && stand) autoFollowed = true;
 }
 
 function showStand(stand, query, prefix) {
@@ -429,7 +431,9 @@ function applyFocus() {
   } else applyStand();
 }
 
-function selectStation(station, marker = null) {
+function selectStation(station, marker = null, followArrival = false) {
+  arrivalFollow = followArrival;
+  if (followArrival) autoFollowed = false;
   const icao = station?.icao ?? '';
   role = station?.role ?? '';
   autoPicked = true;
@@ -500,6 +504,17 @@ export function suspendGround() {
 export function refreshGround(airportRole) {
   syncGroundTrafficControls();
   if (gmTrackVersion === null) void loadGroundTrack();
+  if (airportRole?.autoArrival) {
+    const arrival = stations().find(item => item.role === 'ARR' && item.icao === airportRole.autoArrival);
+    if (arrival) selectStation(arrival, null, true);
+    return;
+  }
+  if (typeof airportRole === 'string' && icaoPattern.test(airportRole)) {
+    const station = stations().find(item => item.icao === airportRole);
+    if (!station) customAirport = airportRole;
+    selectStation(station ?? { icao: airportRole });
+    return;
+  }
   if (airportRole?.autoGround) {
     const near = defaultStation();
     if (near && (near.icao !== airport || !autoPicked)) {
