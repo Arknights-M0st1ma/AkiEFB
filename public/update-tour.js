@@ -1,5 +1,13 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
+  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP',
+    text: 'Pan or zoom while following. Tap the return arrow to re-center. After touchdown, MAP opens your arrival airport. Tap N ↑ there for heading up.' },
+  { selector: '#aircraft-open', label: 'Cabin PA',
+    text: 'Select a voice pack. AUTO starts once your flight plan and cockpit are ready. Choose Manual to take control.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival weather',
+    text: 'At Japanese airports, check DEP or ARR for the inHg equivalent beside each report with a QNH group.' },
+  { selector: '#settings', label: 'OOOI diagnostics', action: 'simulator',
+    text: 'Check Simulator settings to see what OOOI is waiting for. Export the detection history if an event is missing.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'De-icing', action: 'deice',
     text: 'Open De-icing on DEP or from a ground icing alert. Check the wing, compare fluid mixes and track holdover time from the final spray.' },
 ];
@@ -119,6 +127,11 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     control.focus({ preventScroll: true });
     control.click();
     if (action === 'deice') $('dep-deice')?.click();
+    if (action === 'simulator') {
+      const tab = $('settings-tab-simulator');
+      tab.click();
+      tab.focus({ preventScroll: true });
+    }
   };
   next.onclick = () => index + 1 < steps.length ? show(index + 1) : close(true);
   back.onclick = () => show(index - 1);

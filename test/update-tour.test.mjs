@@ -70,6 +70,15 @@ function fixture(t) {
   return { el, load, state, dialog: el('update-tour') };
 }
 
+test('the OOOI highlight opens Simulator settings directly', t => {
+  const { el, load, dialog } = fixture(t);
+  load('2.0.0', [{ selector: '#settings', label: 'OOOI', action: 'simulator', text: 'Check state.' }]);
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.equal(el('settings').clicked, true);
+  assert.equal(el('settings-tab-simulator').clicked, true);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);
