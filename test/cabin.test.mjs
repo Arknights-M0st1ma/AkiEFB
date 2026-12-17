@@ -1036,6 +1036,7 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
   const ac = new AbortController();
   let setDuckFn;
   let setVolFn;
+  let setPauseFn;
   const playPromise = bridgePlay('C:\\packs\\music.mp3', ac.signal, {
     loop: true,
     volume: 0.48,
@@ -1043,6 +1044,7 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
     ducked: false,
     setDuck: fn => { setDuckFn = fn; },
     setVolume: fn => { setVolFn = fn; },
+    setPause: fn => { setPauseFn = fn; },
   });
 
   // Allow play + first wait to register hooks.
@@ -1053,6 +1055,10 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
 
   setVolFn(60);
   setDuckFn(true);
+  await setPauseFn(true);
+  await setPauseFn(false);
+  assert.deepEqual(requests.filter(r => r.path === '/audio/control').map(r => r.body.action),
+    ['volume', 'duck', 'pause', 'resume']);
   ac.abort();
   await playPromise;
 

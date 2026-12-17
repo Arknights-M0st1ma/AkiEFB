@@ -24,10 +24,18 @@ For manual installation, use **Open voice pack folder** and copy the unpacked fi
 
 Voice packs stay on the PC under `.local/`. AkiEFB recognizes AkiCabin event identifiers and uses the playback rules in `src/cabin-rules.mjs`. The AkiCabin YAML can serve as a reference.
 
+### China Eastern and ANA arrival music
+
+Put optional MP3s you have permission to use in the pack's `audio/` folder as `music_arrival.mp3`, `music_arrival_2.mp3` through `music_arrival_8.mp3`. Numbers can be skipped. Keep a separate copy of local additions before installing a pack update.
+
+- China Eastern uses `music_yulanfu.mp3` for boarding and falls back to it on arrival when no dedicated track is installed.
+- ANA Domestic and International also include any installed `music_deboarding_pokemon.mp3` and `music_boarding_another_sky.mp3` in the arrival selection.
+- One track loops per arrival. With multiple choices the same pack avoids the previous selection while the Bridge is running. AUTO waits for the landing announcement if installed. Further announcements and telemetry interruptions pause the track, then resume it. **Stop** keeps it muted for that phase.
+
 ### Publish a voice pack
 
 1. Collect the pack's MP3 files in an `audio` folder. Use the exact event IDs for the pack in [cabin-rules.mjs](../src/cabin-rules.mjs) as filenames, such as `boarding_started.mp3`.
-2. Compress the `audio` folder itself. Opening the ZIP should show `audio/boarding_started.mp3` without a pack-name folder above it. Match optional music filenames to the preset in `src/cabin.mjs`. China Eastern uses one `music_yulanfu.mp3` file for boarding and arrival. Include only supported MP3s and at least one announcement. The ZIP and its extracted contents each have a 512 MiB limit.
+2. Compress the `audio` folder itself. Opening the ZIP should show `audio/boarding_started.mp3` without a pack-name folder above it. Match optional music filenames to the preset in `src/cabin.mjs`. Include only supported MP3s and at least one announcement. The ZIP and its extracted contents each have a 512 MiB limit.
 3. Open [Releases in the private resources repository](https://github.com/JapanCoastGuard114514/AkiEFB-manuals/releases). For the first upload, create and publish a Release with the tag `cabin-packs`. Upload the ZIP under **Assets**, using the pack ID as the filename, such as `ana-international.zip`. For later uploads, edit the same Release and keep the exact asset filename. A changed SHA-256 digest makes the launcher offer **Update**.
 4. Using an account with read access, start AkiEFB, open **Voice packs**, and install the package. On **DASH → Aircraft**, select the pack and play an announcement. Restart AkiEFB and confirm the pack still shows as installed.
 
