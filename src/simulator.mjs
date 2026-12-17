@@ -97,7 +97,9 @@ export class SimulatorService extends EventEmitter {
   }
   interrupt(reason) {
     this.gap(reason);
-    if(this.live)this.live.armed=false;
+    if (this.live && !(this.live.events.out || this.live.events.off || this.live.autoEvents.off || this.live.events.on || this.live.sawSustainedFlight)) {
+      this.live.armed = false;
+    }
   }
   publish() { this.emit('state',this.state()); }
   editNavlog(body) {

@@ -20,7 +20,7 @@ test('Settings follows Cabin.state mode, flight status and playback', t => {
   const cabin = new Cabin();
   t.mock.method(cabin, 'events', () => ['boarding_started']);
   const initial = cabin.command({ action: 'pack', pack: 'jal-international' });
-  assert.deepEqual(cabinSettings(initial), { pack: 'jal-international', mode: 'Manual', status: 'Idle' });
+  assert.deepEqual(cabinSettings(initial), { pack: 'jal-international', mode: 'Automatic', status: 'Idle' });
   cabin.update({ live: { flightKey: 'TEST', events: {} } });
   assert.equal(cabinSettings(cabin.state()).status, 'Ready');
   const started = cabin.command({ action: 'start' });
@@ -29,6 +29,124 @@ test('Settings follows Cabin.state mode, flight status and playback', t => {
   assert.equal(cabinSettings(cabin.command({ action: 'auto', enabled: false })).mode, 'Manual');
   assert.equal(cabinSettings({ ...started, current: 'cabin_check' }).status, 'Playing · cabin_check');
   assert.equal(cabinSettings({ ...started, flight: 'complete' }).status, 'Flight complete');
+});
+
+async function autoFixture(t, pack = 'jal-domestic') {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-auto-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const audio = join(root, pack, 'audio');
+  await mkdir(audio, { recursive: true });
+  for (const [id] of cabinRules[pack]) await writeFile(join(audio, id + '.mp3'), '');
+  const plays = [];
+  const makeCabin = () => new Cabin({ root, async play(file) { plays.push(basename(file, '.mp3')); } });
+  const cabin = makeCabin();
+  let time = 0;
+  const tick = (override = {}, state = {}) => ({
+    simulator: 'msfs2024', connection: 'connected', flightId: 'active-ofp',
+    live: { flightKey: 'MU123:1', events: {} },
+    latest: sample(++time, {
+      receivedAtMs: Date.now() - 1000 + time, latitude: 35, longitude: 139, totalMassKg: 75000, ...override,
+    }),
+    ...state,
+  });
+  return { cabin, makeCabin, tick, plays };
+}
+
+test('AUTO needs a live EFB, active OFP and advancing valid cockpit samples in either connection order', async t => {
+  const { cabin, tick, plays } = await autoFixture(t, 'china-eastern');
+  assert.equal(cabin.state().auto, true);
+  cabin.update(tick());
+  cabin.update(tick()); // Bridge monitor only
+  assert.deepEqual(plays, []);
+  cabin.setEfbConnected(true);
+  for (const [invalid, state] of [
+    [{}, { flightId: null }], [{}, { recovery: {} }], [{}, { connection: 'connecting' }],
+    [{}, { live: { flightKey: 'MU123:1', events: { in: {} } } }],
+    [{ paused: true }], [{ replay: true }], [{ receivedAtMs: Date.now() - 6000 }],
+    [{ latitude: 0, longitude: 0 }], [{ longitude: 200 }], [{ totalMassKg: 0 }],
+    [{ simTimeSec: NaN }], [{ groundSpeedMps: NaN }], [{ onGround: undefined }],
+  ]) {
+    cabin.update(tick());
+    cabin.update(tick(invalid, state));
+    assert.equal(cabin.state().flight, 'ready');
+  }
+  cabin.update(tick({ simTimeSec: 1 }));
+  cabin.update(tick({ simTimeSec: 1 }));
+  cabin.setEfbConnected(false);
+  cabin.setEfbConnected(true);
+  const fresh = tick();
+  cabin.update(fresh);
+  cabin.update(fresh);
+  assert.deepEqual(plays, []);
+  cabin.update(tick());
+  assert.equal(cabin.state().pack, 'china-eastern', 'first available pack on a fresh install');
+  assert.equal(cabin.state().flight, 'started');
+  assert.deepEqual(plays, ['boarding_started']);
+  await settle();
+  cabin.command({ action: 'start' });
+  cabin.setEfbConnected(false);
+  cabin.update(tick({}, { connection: 'error', latest: null }));
+  cabin.setEfbConnected(true);
+  cabin.update(tick());
+  cabin.update(tick());
+  assert.deepEqual(plays, ['boarding_started']);
+  cabin.update(tick({}, { flightId: null, live: null }));
+  cabin.update(tick({}, { flightId: null, live: null }));
+  const newPlan = { flightId: 'next', live: { flightKey: 'MU456:2', events: {} } };
+  cabin.update(tick({}, newPlan));
+  cabin.update(tick({}, newPlan));
+  assert.deepEqual(plays, ['boarding_started', 'boarding_started']);
+});
+
+test('MAN and explicit pack selection survive new flights and restore, and manual start suppresses a second start', async t => {
+  const { cabin, makeCabin, tick, plays } = await autoFixture(t);
+  cabin.setEfbConnected(true);
+  cabin.command({ action: 'auto', enabled: false });
+  cabin.command({ action: 'pack', pack: 'ana-domestic' });
+  cabin.update(tick());
+  cabin.update(tick());
+  const restored = makeCabin();
+  restored.restore(cabin.serialize());
+  restored.setEfbConnected(true);
+  assert.equal(restored.state().auto, false);
+  assert.equal(restored.state().pack, 'ana-domestic');
+  restored.command({ action: 'pack', pack: 'jal-domestic' });
+  const newPlan = { live: { flightKey: 'JL123:2', events: {} } };
+  restored.update(tick({}, newPlan));
+  restored.update(tick({}, newPlan));
+  assert.equal(restored.state().flight, 'ready');
+  assert.equal(restored.state().auto, false);
+  restored.command({ action: 'start' });
+  assert.deepEqual(plays, []);
+  restored.command({ action: 'auto', enabled: true });
+  await settle();
+  restored.update(tick({}, newPlan));
+  restored.update(tick({}, newPlan));
+  restored.command({ action: 'stop' });
+  restored.update(tick({}, newPlan));
+  assert.equal(restored.state().auto, true);
+  assert.deepEqual(plays, ['boarding_started']);
+});
+
+test('joining after pushback or in the air skips prior cues and does not reset AUTO on pack change', async t => {
+  const { cabin, tick, plays } = await autoFixture(t);
+  cabin.setEfbConnected(true);
+  const taxi = { live: { flightKey: 'JL123:2', events: { out: {} } } };
+  cabin.update(tick({}, taxi));
+  cabin.update(tick({}, taxi));
+  assert.equal(cabin.state().flight, 'started');
+  assert.deepEqual(plays, []);
+  const cruise = { live: { flightKey: 'JL123:3', events: { out: {}, off: {} } } };
+  const airborne = { onGround: false, aglM: 9000, elevationM: 9000 };
+  cabin.update(tick(airborne, cruise));
+  cabin.update(tick(airborne, cruise));
+  cabin.command({ action: 'pack', pack: 'ana-domestic' });
+  cabin.command({ action: 'pack', pack: 'jal-domestic' });
+  cabin.update(tick(airborne, cruise));
+  assert.equal(cabin.state().auto, true);
+  assert.deepEqual(plays, []);
+  cabin.update(tick({ ...airborne, elevationM: 5000 }, cruise));
+  assert.deepEqual(plays, ['arrival_30min']);
 });
 
 test('cabin rules wait for completed audio and use observed telemetry, once per flight',()=>{
@@ -58,6 +176,9 @@ test('all recorded pre-takeoff cues use the first ground landing-light transitio
     'cathay-pacific-regional': 'pre_takeoff',
     'lufthansa': 'takeoff_announce',
     'finnair': 'pre_takeoff',
+    'aeroflot': 'pre_takeoff',
+    'china-eastern-classic': 'pre_takeoff',
+    'china-southern': 'pre_takeoff',
   };
   for (const [pack, preset] of Object.entries(cabinRules)) {
     const [cue] = preset.find(([id]) => id === 'takeoff_announce' || id === 'pre_takeoff') ?? [];
@@ -165,6 +286,11 @@ test('OOOI OUT interrupts boarding and runs the departure sequence for every pac
     'ana-international': ['departure_welcome', 'safety_demo', 'turbulence_safety', 'business_class_reminder'],
     'hk-express': ['departure_welcome', 'safety_demo'],
     'china-eastern': ['departure_welcome', 'safety_demo'],
+    'china-eastern-international': ['departure_welcome', 'safety_demo'],
+    'china-eastern-classic': ['departure_welcome', 'safety_demo'],
+    'aeroflot': ['departure_welcome', 'safety_demo'],
+    'air-china': ['departure_welcome', 'safety_demo'],
+    'china-southern': ['departure_welcome', 'safety_demo'],
     'cathay-pacific': ['departure_welcome', 'safety_demo'],
     'cathay-pacific-regional': ['departure_welcome', 'safety_demo'],
     'finnair': ['safety_demo'],
@@ -191,6 +317,7 @@ test('OOOI OUT interrupts boarding and runs the departure sequence for every pac
     });
     cabin.command({ action: 'pack', pack });
     cabin.update(state(0, 0));
+    cabin.command({ action: 'auto', enabled: false });
     cabin.command({ action: 'start' });
     assert.deepEqual(played, [], pack);
     cabin.command({ action: 'auto', enabled: true });
@@ -432,6 +559,7 @@ test('Cathay boarding music loops before departure and leaves arrival quiet', as
   });
 
   cabin.command({ action: 'pack', pack: 'cathay-pacific' });
+  cabin.command({ action: 'auto', enabled: false });
   cabin.update(state(0, true, {}, 0, { parkingBrake: 1, beaconLightsOn: false }));
   cabin.command({ action: 'start' });
   assert.equal(cabin.state().music, 'boarding');
@@ -602,9 +730,9 @@ test('a playback failure does not wedge the announcements chained behind it', as
   assert.deepEqual(played, ['boarding_started', 'cabin_conduct', 'cabin_check', 'departure_welcome']);
 });
 
-test('doors_closed is manual across all eleven cabin packs and still plays on manual trigger', async t => {
+test('doors_closed is manual across all cabin packs and still plays on manual trigger', async t => {
   const packs = Object.keys(cabinRules);
-  assert.equal(packs.length, 11);
+  assert.equal(packs.length, 16);
   for (const pack of packs) {
     const entry = cabinRules[pack].find(([id]) => id === 'doors_closed');
     assert.ok(entry, `${pack} must define doors_closed`);
@@ -720,6 +848,7 @@ test('Finnair randomly selects two distinct tracks from its 4-track music pool f
   });
 
   cabin.command({ action: 'pack', pack: 'finnair' });
+  cabin.command({ action: 'auto', enabled: false });
   cabin.update(state(0, true));
   cabin.command({ action: 'start' });
   assert.equal(cabin.state().music, 'boarding');
@@ -915,6 +1044,7 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
   const ac = new AbortController();
   let setDuckFn;
   let setVolFn;
+  let setPauseFn;
   const playPromise = bridgePlay('C:\\packs\\music.mp3', ac.signal, {
     loop: true,
     volume: 0.48,
@@ -922,6 +1052,7 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
     ducked: false,
     setDuck: fn => { setDuckFn = fn; },
     setVolume: fn => { setVolFn = fn; },
+    setPause: fn => { setPauseFn = fn; },
   });
 
   // Allow play + first wait to register hooks.
@@ -932,6 +1063,10 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
 
   setVolFn(60);
   setDuckFn(true);
+  await setPauseFn(true);
+  await setPauseFn(false);
+  assert.deepEqual(requests.filter(r => r.path === '/audio/control').map(r => r.body.action),
+    ['volume', 'duck', 'pause', 'resume']);
   ac.abort();
   await playPromise;
 
@@ -946,6 +1081,22 @@ test('createBridgeAudioPlayer routes play, volume, ducking, fade-stop, wait, and
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'volume' && r.body.masterVolume === 60));
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'duck' && r.body.ducked === true));
   assert.ok(requests.some(r => r.path === '/audio/control' && r.body.action === 'stop' && r.body.fade === true));
+
+  // Playlists keep music controls but need a real end-of-track signal from Windows.
+  const playlistPlayer = createBridgeAudioPlayer({
+    url: 'http://127.0.0.1:54321', token,
+    fetcher: async (url, init) => {
+      if (url.endsWith('/audio/play')) assert.equal(JSON.parse(init.body).loop, false);
+      return { ok: true, json: async () => ({ ok: true, id: 'p1', state: 'ended' }) };
+    },
+  });
+  let controls = 0;
+  assert.equal(await playlistPlayer('music.mp3', new AbortController().signal, {
+    loop: true, playlist: true,
+    setDuck: fn => { if (typeof fn === 'function') controls++; },
+    setPause: fn => { if (typeof fn === 'function') controls++; },
+  }), 'ended');
+  assert.equal(controls, 2);
 
   // Verify error state rejects cleanly when not aborted.
   const errorPlayer = createBridgeAudioPlayer({

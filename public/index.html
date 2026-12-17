@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="/notam.css">
   <link rel="stylesheet" href="/update-tour.css">
   <link rel="stylesheet" href="/backup.css">
+  <link rel="stylesheet" href="/deice.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -48,6 +49,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M19.1 6 4.9 18M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M4.5 9.5 7 12l-2.5 2.5M19.5 9.5 17 12l2.5 2.5"/></svg>
       <span id="icing-pill-text"></span>
     </button>
+    <button id="hot-pill" type="button" hidden></button>
   </div>
   <div class="header-actions"><button id="refresh" class="icon-button" aria-label="SimBrief flight setup" title="Import a flight plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 12a7.5 7.5 0 1 1-2-6"/></svg></button>
   <span id="data-state" class="connection" role="status" title="SimBrief">○</span>
@@ -258,6 +260,7 @@
       <p id="dep-airport-name">—</p>
       <div class="dep-airport-meta"><span id="dep-zone">—</span><span>Curfew <b>—</b></span></div>
       <button id="dep-airport-map" class="dep-airport-map" type="button" disabled>Airport map</button>
+      <button id="dep-deice" class="dep-airport-map" type="button" disabled>De-icing</button>
     </section>
     <form class="panel dep-clearance" id="dep-clearance-form" autocomplete="off" spellcheck="false">
       <div class="panel-heading"><h2>Clearance</h2><small id="dep-save-state" class="dep-source" role="status">Manual entry</small></div>
@@ -288,8 +291,8 @@
     </section>
     <section class="panel dep-detail dep-weather">
       <h2>Weather</h2>
-      <h3>METAR <small id="dep-metar-time"></small></h3><pre id="dep-metar">—</pre>
-      <h3>TAF <small id="dep-taf-time"></small></h3><pre id="dep-taf">—</pre>
+      <h3>METAR <small id="dep-metar-time"></small><span class="report-qnh" id="dep-metar-pressure"></span></h3><pre id="dep-metar">—</pre>
+      <h3>TAF <small id="dep-taf-time"></small><span class="report-qnh" id="dep-taf-pressure"></span></h3><pre id="dep-taf">—</pre>
     </section>
     <section class="panel dep-detail dep-atis">
       <div class="panel-heading"><h2>Airport ATIS</h2><button type="button" id="dep-atis-refresh" disabled>Refresh</button></div>
@@ -366,8 +369,8 @@
     </section>
     <section class="panel dep-detail dep-weather arr-weather">
       <h2>Weather</h2>
-      <h3>METAR <small id="arr-metar-time"></small></h3><pre id="arr-metar">—</pre>
-      <h3>TAF <small id="arr-taf-time"></small></h3><pre id="arr-taf">—</pre>
+      <h3>METAR <small id="arr-metar-time"></small><span class="report-qnh" id="arr-metar-pressure"></span></h3><pre id="arr-metar">—</pre>
+      <h3>TAF <small id="arr-taf-time"></small><span class="report-qnh" id="arr-taf-pressure"></span></h3><pre id="arr-taf">—</pre>
       <h3>At ETA <small id="arr-eta-period-time"></small></h3><div id="arr-eta-periods" class="arr-eta-periods">—</div>
     </section>
     <section class="panel dep-detail dep-atis arr-atis">
@@ -500,9 +503,14 @@
       <button id="chart-aircraft-style" type="button" aria-label="Aircraft symbol" aria-controls="chart-symbol-menu" aria-expanded="false"></button>
       <div id="chart-symbol-menu" class="chart-symbol-menu" role="group" aria-label="Aircraft symbols" hidden></div>
     </div>
-    <button id="chart-follow" type="button" aria-label="Follow aircraft" title="Re-center and follow aircraft with auto-zoom" aria-pressed="false" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
-    </button>
+    <div class="map-follow-controls">
+      <button id="chart-follow" type="button" aria-label="Follow aircraft" title="Follow aircraft" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+      </button>
+      <button id="chart-recenter" type="button" title="Re-center and resume auto-zoom" aria-label="Re-center and resume auto-zoom" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v6h6M5 10a8 8 0 1 1 0 5"/><circle cx="13" cy="12" r="1"/></svg>
+      </button>
+    </div>
     <span class="chart-north" aria-label="North up">⌃<b>N</b></span>
     <button id="chart-zoom-in" type="button" aria-label="Zoom in">+</button>
     <button id="chart-zoom-out" type="button" aria-label="Zoom out">−</button>
@@ -572,14 +580,25 @@
     </div>
   </header>
   <div class="gm-map-tools" role="group" aria-label="Map controls">
-    <button id="gm-follow" type="button" title="Follow aircraft" aria-label="Follow aircraft" aria-pressed="false" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
-    </button>
+    <button id="gm-heading" type="button" aria-label="Heading up" aria-pressed="false" title="North up · Switch to heading up">N ↑</button>
+    <div class="map-follow-controls">
+      <button id="gm-follow" type="button" title="Follow aircraft" aria-label="Follow aircraft" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+      </button>
+      <button id="gm-recenter" type="button" title="Re-center" aria-label="Re-center" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v6h6M5 10a8 8 0 1 1 0 5"/><circle cx="13" cy="12" r="1"/></svg>
+      </button>
+    </div>
     <button id="gm-fit" type="button" title="Fit airport" aria-label="Fit airport">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12 0h4v-4"/><circle cx="12" cy="12" r="2"/></svg>
     </button>
     <button id="gm-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
     <button id="gm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+  </div>
+  <div id="gm-traffic-legend" class="gm-traffic-legend" role="note" aria-label="Traffic color legend" hidden>
+    <span class="gm-legend-item" data-role="departure"><svg viewBox="-7 -8 14 15" aria-hidden="true"><path d="M0-7.5L5.6 5.8L0 2.6L-5.6 5.8Z"/></svg>DEP</span>
+    <span class="gm-legend-item" data-role="arrival"><svg viewBox="-7 -8 14 15" aria-hidden="true"><path d="M0-7.5L5.6 5.8L0 2.6L-5.6 5.8Z"/></svg>ARR</span>
+    <span class="gm-legend-item" data-role="other"><svg viewBox="-7 -8 14 15" aria-hidden="true"><path d="M0-7.5L5.6 5.8L0 2.6L-5.6 5.8Z"/></svg>OTHER</span>
   </div>
   <p id="gm-empty" class="gm-empty" role="status">Select an airport to show its map.</p>
   <aside id="gm-inspect" class="gm-inspect" role="region" aria-label="Traffic details" hidden>
@@ -940,7 +959,9 @@
             <dl class="settings-kv">
               <div><dt>Simulator</dt><dd id="settings-sim-name">—</dd></div>
               <div><dt>Connection</dt><dd id="settings-sim-state">—</dd></div>
+              <div><dt>OOOI</dt><dd id="oooi-detection">No active flight</dd></div>
             </dl>
+            <button type="button" class="secondary settings-action" id="oooi-export" disabled>Export OOOI diagnostics</button>
             <button type="button" class="secondary settings-action" id="settings-open-efficiency">Connection &amp; Efficiency…</button>
           </div>
           <div class="settings-section">
@@ -1318,6 +1339,7 @@
         <span>Mute popups for this flight</span>
       </label>
       <div class="icing-modal-actions">
+        <button type="button" id="icing-deice" hidden>De-icing</button>
         <button type="button" class="icing-ack-btn" id="icing-ack">Acknowledge</button>
       </div>
     </div>
@@ -1331,6 +1353,99 @@
   <form id="efficiency-start-form"><div class="reference-fields"><label>Taxi reference · min<input id="taxi-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label><label>ASMA reference · min<input id="asma-reference" type="number" min="0" max="180" step="0.1" placeholder="—"></label></div><label>Unimpeded reference source<input id="reference-source" placeholder="Airport / runway / sample source" maxlength="180"></label><button class="primary" id="efficiency-start">Start new record</button></form>
   <button id="efficiency-out" class="secondary">Mark OUT</button><p class="efficiency-help">Reference values are optional. Extra is actual time minus the unimpeded reference. Fuel Δ compares actual fuel used with OFP Trip after landing at the destination.</p>
 </dialog>
+<dialog id="deice-dialog" aria-labelledby="deice-title">
+  <div class="deice-body">
+    <header>
+      <h2 id="deice-title">Ground de-icing</h2>
+      <small>SIM ONLY</small>
+      <small id="deice-preview-badge" class="deice-preview-badge" hidden>PREFLIGHT PREVIEW</small>
+      <button type="button" class="icon-button" id="deice-close" aria-label="Close de-icing">×</button>
+    </header>
+    <div class="deice-station">
+      <b id="deice-station"></b>
+      <span id="deice-oat"></span>
+      <button type="button" id="deice-refresh">Refresh METAR</button>
+    </div>
+    <details id="deice-report">
+      <summary id="deice-summary"></summary>
+      <p id="deice-metar"></p>
+    </details>
+    <label id="deice-weather-field">Weather at aircraft
+      <select id="deice-weather">
+        <option value="review" disabled hidden>Recheck weather…</option>
+        <option value="">Auto · METAR + simulator</option>
+        <option value="none">No ongoing icing</option>
+        <option value="frost">Active frost</option>
+        <option value="fog">Freezing fog</option>
+        <option value="snowVeryLight">Very light snow</option>
+        <option value="snowLight">Light snow</option>
+        <option value="snowModerate">Moderate snow</option>
+        <option value="snowHeavy">Heavy snow</option>
+        <option value="fzdz">Freezing drizzle</option>
+        <option value="fzraLight">Light freezing rain</option>
+        <option value="unsupported">Other / mixed precipitation</option>
+      </select>
+    </label>
+    <div id="deice-plan">
+      <div class="deice-grid">
+        <label>Wing surface
+          <select id="deice-wing">
+            <option value="">Inspect wing…</option>
+            <option value="clean">Clean</option>
+            <option value="frost">Frost</option>
+            <option value="snow">Snow / slush</option>
+            <option value="ice">Ice</option>
+          </select>
+        </label>
+        <label>Time to takeoff · min
+          <input id="deice-minutes" type="number" min="0" step="1" inputmode="numeric" placeholder="Taxi + queue">
+        </label>
+      </div>
+      <div id="deice-config">
+        <label>Type IV product
+          <select id="deice-product"><option value="">Select available fluid…</option></select>
+        </label>
+        <label class="deice-check"><input id="deice-confirm" type="checkbox">
+          <span>High-speed aircraft approved for this fluid, flaps and slats retracted, no cold-soaked wing.</span>
+        </label>
+      </div>
+      <div class="deice-card" id="deice-decision" role="status">
+        <strong id="deice-result"></strong>
+        <p id="deice-detail"></p>
+        <p class="deice-warn" id="deice-warning" hidden></p>
+      </div>
+      <div id="deice-application" hidden>
+        <div class="deice-row"><b>Actual mix · fluid / water</b><span>HOT · min</span></div>
+        <div id="deice-options"></div>
+        <div class="deice-grid">
+          <label><span id="deice-clock">Final spray start · UTC</span>
+            <input id="deice-start" type="time" step="60">
+          </label>
+          <button type="button" class="deice-primary" id="deice-record" disabled>Record &amp; start HOT</button>
+        </div>
+        <p id="deice-time-error" class="deice-warn" hidden></p>
+      </div>
+      <button type="button" id="deice-back" hidden>Back to active treatment</button>
+    </div>
+    <div id="deice-active" hidden>
+      <div class="deice-card" role="status">
+        <strong id="deice-countdown"></strong>
+        <p id="deice-status"></p>
+        <p class="deice-warn" id="deice-shortened" hidden></p>
+      </div>
+      <div id="deice-applied"></div>
+      <div class="deice-row"><span id="deice-applied-wx"></span><span id="deice-elapsed"></span></div>
+      <div class="deice-row"><span id="deice-sprayed"></span><b id="deice-window"></b></div>
+      <div class="deice-actions">
+        <button type="button" id="deice-replace">New treatment</button>
+        <button type="button" id="deice-clear">Clear record</button>
+      </div>
+    </div>
+    <p class="deice-warn" id="deice-storage" hidden>Record only in memory. Keep this page open.</p>
+    <footer id="deice-footnote"></footer>
+  </div>
+</dialog>
+
 <dialog id="update-tour" aria-labelledby="tour-heading" aria-describedby="tour-copy">
   <button type="button" id="tour-target"></button>
   <div class="tour-card">

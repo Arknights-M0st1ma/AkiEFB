@@ -1,6 +1,11 @@
 import { distanceNm, flightKey } from './efficiency.mjs';
-import { OutDetector, enginesShutDown } from './flight-events.mjs';
+import { OutDetector, engineShutdownState } from './flight-events.mjs';
 const finite=Number.isFinite;
+// Match OPS' airborne interval for mid-flight joins and go-arounds.
+const AIRBORNE_SECONDS = 3;
+const TOUCHDOWN_SECONDS = 3;
+// Allow one X-Plane REST retry (5 s plus the failed poll and reconnect).
+const CONTACT_GAP_SECONDS = 10;
 
 export const OOOI_LEGS = Object.freeze(['out', 'off', 'on', 'in']);
 
@@ -55,15 +60,24 @@ export class LiveFlight {
     this.events={out:null,off:null,on:null,in:null};
     this.autoEvents={out:null,off:null,on:null,in:null};
     this.previous=null;this.latest=null;this.outDetector=new OutDetector();this.onCandidate=null;this.armed=false;this.warning=null;
+    this.phase='waiting';this.airCandidate=null;this.sawSustainedFlight=false;
   }
   gap() {
-    this.previous=null;this.outDetector.clearRoll();this.onCandidate=null;
-    if(this.latest)this.warning='Events during the connection gap cannot be recovered';
+    this.previous=null;this.outDetector.reset();this.airCandidate=null;
+    this.phase=this.resumePhase();
+    if(this.latest) {
+      this.warning='Events during the connection gap cannot be recovered';
+    }
+  }
+  resumePhase() {
+    if (this.autoEvents.in) return 'complete';
+    if (this.autoEvents.on) return 'taxi-in';
+    return this.onCandidate ? 'touchdown' : 'waiting';
   }
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
     this.timeSource=source;
-    for(const event of [...Object.values(this.events),...Object.values(this.autoEvents),this.onCandidate?.event]) {
+    for(const event of [...Object.values(this.events),...Object.values(this.autoEvents),this.outDetector.candidate,this.airCandidate?.event,this.onCandidate?.event]) {
       if(event && event.source!=='manual')event.unix=source==='real'?event.realUnix:event.simulatorUnix;
     }
     this.unix=source==='real'?this.realUnix:this.simulatorUnix;
@@ -99,6 +113,7 @@ export class LiveFlight {
       massKg: finite(existing?.massKg) ? existing.massKg : (finite(this.latest?.totalMassKg) ? this.latest.totalMassKg : null),
       source: 'manual',
     };
+    if (leg !== 'in') this.armed = true;
     return this.events[leg];
   }
   resetEvent(leg, { toAuto = true } = {}) {
@@ -128,6 +143,8 @@ export class LiveFlight {
         in: this.autoEvents.in ? { ...this.autoEvents.in } : null,
       },
       armed: this.armed,
+      sawSustainedFlight: this.sawSustainedFlight,
+      onCandidate: this.onCandidate ? { ...this.onCandidate, event: { ...this.onCandidate.event } } : null,
       warning: this.warning,
       unix: this.unix ?? null,
       simulatorUnix: this.simulatorUnix ?? null,
@@ -161,7 +178,8 @@ export class LiveFlight {
       on: validEvent(saved.autoEvents?.on) ?? (this.events.on?.source !== 'manual' ? (this.events.on ? { ...this.events.on } : null) : null),
       in: validEvent(saved.autoEvents?.in) ?? (this.events.in?.source !== 'manual' ? (this.events.in ? { ...this.events.in } : null) : null),
     };
-    this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.events.on);
+    this.armed = Boolean(saved.armed || this.events.out || this.events.off || this.autoEvents.off || this.events.on || saved.sawSustainedFlight);
+    this.sawSustainedFlight = Boolean(saved.sawSustainedFlight || this.autoEvents.off || this.autoEvents.on);
     this.warning = typeof saved.warning === 'string' ? saved.warning : null;
     this.unix = finite(saved.unix) ? saved.unix : null;
     this.simulatorUnix = finite(saved.simulatorUnix) ? saved.simulatorUnix : null;
@@ -175,51 +193,167 @@ export class LiveFlight {
     }
     this.previous = null;
     this.outDetector.reset();
-    this.onCandidate = null;
+    this.airCandidate = null;
+    const contact = saved.onCandidate;
+    const event = validEvent(contact?.event);
+    this.onCandidate = !this.autoEvents.on && event && [contact.seconds, contact.lastSim, contact.lastReal].every(finite)
+      ? { event, seconds: contact.seconds, lastSim: contact.lastSim, lastReal: contact.lastReal } : null;
+    this.phase = this.resumePhase();
   }
   update(s) {
-    this.latest=s;
-    this.simulatorUnix=this.clock.read(s);
-    this.realUnix=(s.receivedAtMs ?? Date.now())/1000;
-    this.unix=this.timeSource==='real'?this.realUnix:this.simulatorUnix;
-    if(this.unix==null){this.gap();this.warning='Simulator UTC changed or is unavailable. Start a new record.';return;}
-    if(s.paused || s.replay) {
-      this.previous={...s};
+    this.latest = s;
+    if (s.paused || s.replay) {
+      // Paused time never counts. A replay cannot supply either side of a transition.
+      this.previous = s.replay || !this.previous ? null : s;
       this.outDetector.clearRoll();
-      if(s.replay || !s.onGround)this.onCandidate=null;
+      this.airCandidate = null;
+      if (this.phase === 'liftoff') this.phase = this.resumePhase();
+      if (s.replay) {
+        this.outDetector.reset();
+        this.onCandidate = null;
+        if (this.phase !== 'touchdown') this.phase = this.resumePhase();
+      }
       return;
     }
-    const prev=this.previous;this.previous={...s};
-    const f=this.plan.flight;
-    const originDistance=[f.originLatitude,f.originLongitude].every(finite)?distanceNm(s.latitude,s.longitude,f.originLatitude,f.originLongitude):null;
-    if((!prev || prev.paused || prev.replay) && s.onGround && originDistance!=null && originDistance<10 && !this.events.off)this.armed=true;
-    if(!this.armed)return;
-    if(!this.autoEvents.out && !this.autoEvents.off && !this.events.off) {
-      const outEvent=this.outDetector.update(s,sample=>this.event(sample,'inferred'));
-      if(outEvent) this.recordAutoEvent('out', outEvent);
+
+    this.simulatorUnix = this.clock.read(s);
+    if (this.simulatorUnix == null && finite(s.zuluTimeSec) && s.zuluTimeSec >= 0 && s.zuluTimeSec < 86400 && finite(this.clock.anchor)) {
+      // A UTC adjustment alone does not invalidate a witnessed air/ground transition.
+      if (s.simTimeSec < this.clock.previous?.simTimeSec) this.gap();
+      this.clock = new FlightClock(this.clock.anchor);
+      this.simulatorUnix = this.clock.read(s);
+      this.warning = 'Simulator UTC changed. Check recorded times.';
     }
-    if(!this.autoEvents.off && prev?.onGround && !prev.paused && !prev.replay && !s.onGround) {
-      this.recordAutoEvent('off', this.event(s));
-    }
-    if(!(this.events.off || this.autoEvents.off) || this.autoEvents.in)return;
-    if(!s.onGround) {
-      this.autoEvents.on=null;this.autoEvents.in=null;this.onCandidate=null;
-      if(this.events.on?.source!=='manual') this.events.on=null;
-      if(this.events.in?.source!=='manual') this.events.in=null;
+    this.realUnix = (s.receivedAtMs ?? Date.now()) / 1000;
+    this.unix = this.timeSource === 'real' ? this.realUnix : this.simulatorUnix;
+    if (!finite(this.unix) || !finite(s.simTimeSec) || typeof s.onGround !== 'boolean') {
+      this.gap();
+      this.warning = 'Simulator UTC or flight telemetry unavailable.';
       return;
     }
-    if(!this.autoEvents.on) {
-      if(!this.onCandidate)this.onCandidate={event:this.event(s),seconds:0};
-      else if(prev?.onGround && !prev.paused && !prev.replay)this.onCandidate.seconds+=s.simTimeSec-prev.simTimeSec;
-      if(this.onCandidate.seconds>=3)this.recordAutoEvent('on', this.onCandidate.event);
+    if (this.autoEvents.in) return;
+    const prev = this.previous;
+    this.previous = s;
+    if (!s.onGround) {
+      this.observeAir(s, prev);
+      return;
     }
-    const distance=this.distance(s);
-    // IN is the first engine shutdown inside the destination: as soon as every engine is
-    // below 3% N1 the aircraft is on blocks, so there is nothing left to wait for. Ground
-    // speed is not consulted, because a parked aircraft keeps reporting a fraction of a knot.
-    if((this.events.on || this.autoEvents.on) && distance!=null && distance<5 && enginesShutDown(s) && !this.autoEvents.in) {
-      this.recordAutoEvent('in', this.event(s,'inferred'));
+
+    // A join can reach OPS' airborne threshold on the very first contact frame.
+    if (this.phase === 'liftoff' && !this.autoEvents.on && prev && !prev.onGround && this.airCandidate
+        && prev.simTimeSec > this.airCandidate.event.simTimeSec
+        && s.simTimeSec - this.airCandidate.event.simTimeSec >= AIRBORNE_SECONDS) {
+      this.confirmAirborne();
     }
+    this.airCandidate = null;
+    if (this.phase === 'airborne' || this.phase === 'touchdown') {
+      this.observeContact(s, prev);
+      if (this.phase === 'touchdown') return;
+    }
+    if (this.events.on || this.autoEvents.on) {
+      this.phase = 'taxi-in';
+      const distance = this.distance(s);
+      if (distance != null && distance < 5 && engineShutdownState(s) === 'off') {
+        this.recordAutoEvent('in', this.event(s, 'inferred'));
+        this.phase = 'complete';
+      }
+      return;
+    }
+
+    this.phase = 'ground';
+    if (this.sawSustainedFlight || this.events.off) return;
+    const f = this.plan.flight;
+    if (![f.originLatitude, f.originLongitude].every(finite) ||
+        distanceNm(s.latitude, s.longitude, f.originLatitude, f.originLongitude) < 10) this.armed = true;
+    if (this.armed && !this.autoEvents.out) {
+      const out = this.outDetector.update(s, sample => this.event(sample, 'inferred'));
+      if (out) this.recordAutoEvent('out', out);
+    }
+  }
+
+  observeAir(s, prev) {
+    this.outDetector.clearRoll();
+    this.onCandidate = null;
+    // A bounce, or a known flight reconnecting in air, needs no second takeoff.
+    if (this.phase === 'airborne' || this.phase === 'touchdown' || (this.phase === 'waiting' && this.sawSustainedFlight)) {
+      this.phase = 'airborne';
+      return;
+    }
+    if (!this.airCandidate) {
+      const takeoff = this.phase === 'ground' && prev?.onGround && !prev.paused && this.armed && !this.sawSustainedFlight;
+      this.airCandidate = { event: this.event(s), takeoff };
+      this.phase = 'liftoff';
+      return;
+    }
+    const elapsed = s.simTimeSec - this.airCandidate.event.simTimeSec;
+    if (this.airCandidate.takeoff ? elapsed > 0 : elapsed >= AIRBORNE_SECONDS) this.confirmAirborne();
+  }
+
+  confirmAirborne() {
+    if (this.airCandidate.takeoff) this.recordAutoEvent('off', this.airCandidate.event);
+    this.airCandidate = null;
+    this.sawSustainedFlight = this.armed = true;
+    this.phase = 'airborne';
+    // Confirmed go-around. Manual edits remain authoritative.
+    this.autoEvents.on = null;
+    if (this.events.on?.source !== 'manual') this.events.on = null;
+  }
+
+  observeContact(s, prev) {
+    const contact = this.onCandidate;
+    if (!contact) {
+      this.onCandidate = { event: this.event(s), seconds: 0, lastSim: s.simTimeSec, lastReal: this.realUnix };
+      this.phase = 'touchdown';
+      return;
+    }
+    if (!prev) {
+      // Only an observed contact can survive a short disconnect. Never charge the gap.
+      const gaps = [s.simTimeSec - contact.lastSim, this.realUnix - contact.lastReal];
+      if (gaps.some(dt => dt < 0 || dt > CONTACT_GAP_SECONDS)) {
+        this.onCandidate = null;
+        this.phase = 'ground';
+        return;
+      }
+    } else if (!prev.paused) {
+      contact.seconds += Math.max(0, s.simTimeSec - prev.simTimeSec);
+    }
+    contact.lastSim = s.simTimeSec;
+    contact.lastReal = this.realUnix;
+    if (contact.seconds >= TOUCHDOWN_SECONDS) {
+      this.recordAutoEvent('on', contact.event);
+      this.onCandidate = null;
+      this.phase = 'taxi-in';
+    }
+  }
+
+  detection() {
+    const s = this.latest;
+    const state = this.phase;
+    const status = reason => ({ state, reason });
+    if (state === 'complete') return status('IN recorded');
+    if (s?.replay) return status('Replay · Detection suspended');
+    if (s?.paused) return status('Paused · Detection suspended');
+    if (!this.previous) return status('Waiting for live telemetry');
+    if (state === 'airborne') return status('Airborne · Awaiting touchdown');
+    if (state === 'liftoff') return status(this.airCandidate?.takeoff ? 'Confirming liftoff' : 'Confirming airborne flight');
+    if (state === 'touchdown') return status('Confirming touchdown');
+    if (state === 'taxi-in') {
+      const distance = this.distance(s);
+      if (distance == null) return status('IN · Destination position unavailable');
+      if (distance >= 5) return status('IN · Outside destination area');
+      const shutdown = engineShutdownState(s);
+      if (shutdown === 'unavailable') return status('IN · Engine data unavailable');
+      if (shutdown === 'disagree') return status('IN · Engine signals disagree');
+      return status('IN · Awaiting engine shutdown');
+    }
+    if (this.sawSustainedFlight || this.events.off) return status('Touchdown not observed · Enter ON manually');
+    if (!this.armed) return status('OUT · Outside departure area');
+    if (this.events.out || this.autoEvents.out) return status('OUT recorded · Awaiting liftoff');
+    if (!finite(s.parkingBrake)) return status('OUT · Parking brake data unavailable');
+    if (!this.outDetector.brakeReleased) return status('OUT · Awaiting parking brake cycle');
+    if (s.beaconLightsOn === false) return status('OUT · Awaiting beacon');
+    if (!finite(s.groundSpeedMps)) return status('OUT · Ground speed unavailable');
+    return status('OUT · Awaiting sustained roll');
   }
   distance(s) {
     const f=this.plan.flight;
@@ -246,9 +380,9 @@ export class LiveFlight {
       on: Boolean(this.autoEvents.on),
       in: Boolean(this.autoEvents.in),
     };
-    return {flightKey:this.key,clockSource:this.timeSource==='real'?'Computer UTC':this.clockLabel,timeSource:this.timeSource,clockUnix:this.unix ?? null,simulatorUnix:this.simulatorUnix ?? null,realUnix:this.realUnix ?? null,warning:this.warning,events:this.events,autoAvailable,
+    return {flightKey:this.key,clockSource:this.timeSource==='real'?'Computer UTC':this.clockLabel,timeSource:this.timeSource,clockUnix:this.unix ?? null,simulatorUnix:this.simulatorUnix ?? null,realUnix:this.realUnix ?? null,warning:this.warning,events:this.events,autoAvailable,detection:this.detection(),
       zfwKg:s && finite(s.totalMassKg) && finite(s.fuelKg)?s.totalMassKg-s.fuelKg:null,
-      towKg:this.events.off?.massKg ?? (this.armed && !this.warning && s?.onGround && !this.events.on?s.totalMassKg:null),
+      towKg:this.events.off?.massKg ?? (this.armed && !this.sawSustainedFlight && !this.warning && s?.onGround && !this.events.on?s.totalMassKg:null),
       lwKg:this.events.on?.massKg ?? null,
       etdUnix:this.events.out?.unix ?? t.estimatedOffBlockUnix ?? t.offBlockUnix,etdSource:this.events.out?'Actual OUT':'SimBrief',etaUnix,etaSource,estimateExpired,distanceNm:distance,
       delaySeconds:etaUnix!=null && finite(scheduledArrival)?scheduledArrival-etaUnix:null,

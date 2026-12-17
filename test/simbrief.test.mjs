@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSimBrief, resolveAirline, fetchSimBrief } from '../src/simbrief.mjs';
+import { parseSimBrief, resolveAirline, normalizePlanAirline, fetchSimBrief } from '../src/simbrief.mjs';
 import { decodeNotamBriefing } from '../public/notam-model.js';
 import { readFlightReply } from '../public/flight-reply.js';
 
@@ -127,6 +127,63 @@ test('selects supplied airline logo and preserves alphanumeric callsign', () => 
   });
   assert.equal(resolveAirline(f).logo, null);
   assert.equal(resolveAirline({}).name, 'AkiEFB');
+});
+
+test('resolves known 2-letter IATA airline codes and callsigns such as CX584 to ICAO carriers', () => {
+  const cpaExplicitIata = fixture();
+  cpaExplicitIata.general.icao_airline = 'CX';
+  cpaExplicitIata.general.flight_number = '584';
+  cpaExplicitIata.atc.callsign = 'CX584';
+  assert.deepEqual(resolveAirline(cpaExplicitIata), {
+    icao: 'CPA', callsign: 'CX584', name: 'CPA', logo: null,
+  });
+
+  const cpaCallsignOnly = fixture();
+  cpaCallsignOnly.general.icao_airline = {};
+  cpaCallsignOnly.general.flight_number = '584';
+  cpaCallsignOnly.atc.callsign = 'CX584';
+  assert.deepEqual(resolveAirline(cpaCallsignOnly), {
+    icao: 'CPA', callsign: 'CX584', name: 'CPA', logo: null,
+  });
+
+  const cpaFlightNumberOnly = fixture();
+  cpaFlightNumberOnly.general.icao_airline = '';
+  cpaFlightNumberOnly.general.flight_number = 'CX584';
+  cpaFlightNumberOnly.atc = {};
+  assert.equal(resolveAirline(cpaFlightNumberOnly).icao, 'CPA');
+
+  const cpaExplicitIcaoWithIataCallsign = fixture();
+  cpaExplicitIcaoWithIataCallsign.general.icao_airline = 'CPA';
+  cpaExplicitIcaoWithIataCallsign.atc.callsign = 'CX584';
+  assert.deepEqual(resolveAirline(cpaExplicitIcaoWithIataCallsign), {
+    icao: 'CPA', callsign: 'CX584', name: 'CPA', logo: null,
+  });
+
+  const jalIata = fixture();
+  jalIata.general.icao_airline = '';
+  jalIata.atc.callsign = 'JL005';
+  assert.equal(resolveAirline(jalIata).icao, 'JAL');
+
+  // Unknown 2-letter codes and registration callsigns must stay null (airplane fallback).
+  const unknown = fixture();
+  unknown.general.icao_airline = 'XY';
+  unknown.atc.callsign = 'XY123';
+  assert.equal(resolveAirline(unknown).icao, null);
+
+  const regCallsign = fixture();
+  regCallsign.general.icao_airline = '';
+  regCallsign.general.flight_number = '';
+  regCallsign.atc.callsign = 'CA123';
+  regCallsign.aircraft.reg = 'CA-123';
+  assert.equal(resolveAirline(regCallsign).icao, null);
+
+  // Legacy cached OFPs with null ICAO and CX584 callsign backfill to CPA.
+  const cached = parseSimBrief(cpaCallsignOnly);
+  cached.flight.airline.icao = null;
+  cached.flight.airline.name = 'AkiEFB';
+  const repaired = normalizePlanAirline(cached);
+  assert.equal(repaired.flight.airline.icao, 'CPA');
+  assert.equal(repaired.flight.airline.callsign, 'CX584');
 });
 test('rejects API error and structurally invalid response', () => {
   for (const f of [null, [], {}, { fetch: { status: 'Error: invalid user' } }]) {

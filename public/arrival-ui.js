@@ -1,4 +1,5 @@
 import { zoneOffset, formatLocalTime } from '/local-time.js';
+import { japanPressure } from '/weather-pressure.js';
 import { setupDepartureOptions } from '/departure-options.js';
 import { currentLive } from '/efficiency-ui.js';
 import { markXp } from '/data-source.js';
@@ -249,7 +250,9 @@ function periodText(period) {
 function renderWeather() {
   for (const kind of ['metar', 'taf']) {
     const live = liveWeather?.[kind];
-    $('arr-' + kind).textContent = live?.text || ofpWeather?.[kind] || '—';
+    const raw = live?.text || ofpWeather?.[kind] || '—';
+    $('arr-' + kind).textContent = raw;
+    $('arr-' + kind + '-pressure').textContent = japanPressure(flight?.destination, raw);
     const date = new Date(live?.issued ?? NaN);
     $('arr-' + kind + '-time').textContent = live
       ? (finite(date.getTime()) ? date.toISOString().slice(8, 16).replace('T', ' ') + 'Z' : '') + (live.cached ? ' · Cached' : '')

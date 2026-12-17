@@ -210,7 +210,7 @@
 }
 
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog, #update-tour,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog, #update-tour, #deice-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #checklist-reminder-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
@@ -331,14 +331,14 @@
 [data-airline-theme] .dashboard .actual-fuel-field[data-xp=true] small { color: var(--brand-sim); }
 
 [data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files, .checklist-view) { background: var(--brand-canvas); }
-[data-airline-theme] :is(.docs-header, .docs-bookmarks, .checklist-header,
+[data-airline-theme] :is(.docs-header, .docs-bookmarks, .checklist-header, #deice-dialog,
   #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #icing-dialog, #checklist-reminder-dialog) {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog, #deice-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #icing-dialog, #checklist-reminder-dialog)::backdrop {
   background: var(--brand-overlay);
 }
@@ -570,6 +570,31 @@
 [data-airline-theme] .gm-stations [aria-pressed="true"] small { color: var(--brand-on-accent); }
 [data-airline-theme] .gm-view button[aria-pressed="true"]:hover:not(:disabled) { background: var(--brand-accent); }
 [data-airline-theme] #gm-stand-state[data-state="found"] { color: var(--brand-positive); }
+[data-airline-theme] .gm-traffic-legend {
+  background: color-mix(in srgb, var(--brand-surface) 90%, transparent);
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+[data-airline-theme][data-theme-tone="day"] .gm-traffic-legend {
+  --gm-traffic-dep: #0284c7;
+  --gm-traffic-arr: #d97706;
+  --gm-traffic-other: #64748b;
+}
+[data-airline-theme][data-theme-tone="day"] .gm-inspect-badge {
+  background: rgba(100, 116, 139, .14);
+  color: #334155;
+  border-color: rgba(100, 116, 139, .42);
+}
+[data-airline-theme][data-theme-tone="day"] .gm-inspect-badge[data-role="departure"] {
+  background: rgba(2, 132, 199, .14);
+  color: #075985;
+  border-color: rgba(2, 132, 199, .45);
+}
+[data-airline-theme][data-theme-tone="day"] .gm-inspect-badge[data-role="arrival"] {
+  background: rgba(217, 119, 6, .14);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, .45);
+}
 
 /* ------------------------------------------------------------ basemap tiles
    The WX and OTP maps draw the Natural Earth basemap, which picks its colours

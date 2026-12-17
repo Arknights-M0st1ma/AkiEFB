@@ -17,6 +17,7 @@ test('ZFW is live, TOW locks at wheels-off, LW records a confirmed touchdown',()
   const l=new LiveFlight(plan());l.update(sample(1000));assert.equal(l.result().zfwKg,10000);assert.equal(l.result().lwKg,null);
   l.update(sample(1200,{groundSpeedMps:2,parkingBrake:0}));
   l.update(sample(1500,{onGround:false,totalMassKg:14500,fuelKg:4500,engineN1:[85,85]}));
+  l.update(sample(1501,{onGround:false,totalMassKg:14490,fuelKg:4490,engineN1:[85,85]}));
   assert.equal(l.result().towKg,14500);assert.equal(l.result().etaUnix,2600);assert.equal(l.result().delaySeconds,-100);
   l.update(sample(2000,{onGround:false,totalMassKg:14000,fuelKg:4000,longitude:9,engineN1:[85,85]}));
   assert.equal(l.result().towKg,14500);assert.equal(l.result().zfwKg,10000);
@@ -52,13 +53,16 @@ test('pause/replay and a missing connection interval cannot invent OOOI events',
 });
 test('short touchdown bounce does not record LW; go-around clears ON / IN',()=>{
   const l=new LiveFlight(plan());l.update(sample(1000));l.update(sample(1200,{onGround:false}));
+  l.update(sample(1201,{onGround:false}));
   l.update(sample(1300,{longitude:10}));l.update(sample(1301,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,null);
   l.update(sample(1400,{longitude:10}));l.update(sample(1403,{longitude:10}));assert.equal(l.result().lwKg,15000);
-  l.update(sample(1404,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,null);
+  l.update(sample(1404,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,15000);
+  l.update(sample(1407,{onGround:false,longitude:10}));assert.equal(l.result().lwKg,null);
 });
 test('LW confirmation excludes paused time and discards an unconfirmed replay contact',()=>{
   const l=new LiveFlight(plan());
   l.update(sample(1000));l.update(sample(1100,{onGround:false}));
+  l.update(sample(1101,{onGround:false}));
   const landed=(t,extra={})=>sample(t,{longitude:10,...extra});
   l.update(landed(1200,{totalMassKg:14800}));
   l.update(landed(1201,{paused:true}));
@@ -128,6 +132,7 @@ test('IN is the first engine shutdown inside the destination and never looks at 
   l.update(sample(1000,{engineN1:[22,22]}));
   l.update(sample(1010,{groundSpeedMps:2,engineN1:[22,22]}));
   l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  l.update(sample(1101,{onGround:false,engineN1:[85,85]}));
   const parked=(t,speed,engines)=>sample(t,{longitude:10,groundSpeedMps:speed,engineN1:engines});
   // Parked with the engines running, while the ground speed keeps jittering.
   l.update(parked(1200,0.3,[22,22]));
@@ -141,6 +146,7 @@ test('IN needs the destination and every engine below 3% N1',()=>{
   l.update(sample(1000));
   l.update(sample(1010,{groundSpeedMps:2}));
   l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  l.update(sample(1101,{onGround:false,engineN1:[85,85]}));
   // Engines already shut down, but far from the destination: not IN.
   l.update(sample(1200,{longitude:9,engineN1:[1,1]}));
   l.update(sample(1203,{longitude:9,engineN1:[1,1]}));
@@ -154,6 +160,7 @@ test('IN needs the destination and every engine below 3% N1',()=>{
 test('IN records the shutdown sample without waiting, and pauses cannot trigger it',()=>{
   const l=new LiveFlight(plan());
   l.update(sample(1000));l.update(sample(1100,{onGround:false,engineN1:[85,85]}));
+  l.update(sample(1101,{onGround:false,engineN1:[85,85]}));
   const running=(t,extra={})=>sample(t,{longitude:10,engineN1:[22,22],...extra});
   const shut=(t,extra={})=>sample(t,{longitude:10,engineN1:[0,0],...extra});
   l.update(running(1200));l.update(running(1203));l.update(running(1259));assert.equal(l.events.in,null);
@@ -181,6 +188,7 @@ test('IN keeps both clocks when the selected clock changes before the shutdown',
   const l=new LiveFlight(plan());
   l.update(sample(1000,{receivedAtMs:10000000}));
   l.update(sample(1100,{receivedAtMs:10100000,onGround:false,engineN1:[85,85]}));
+  l.update(sample(1101,{receivedAtMs:10101000,onGround:false,engineN1:[85,85]}));
   l.update(sample(1200,{receivedAtMs:10200000,longitude:10,engineN1:[22,22]}));
   l.setTimeSource('real');
   l.update(sample(1203,{receivedAtMs:10203000,longitude:10,engineN1:[0,0]}));
@@ -223,4 +231,58 @@ test('flightPhase maps OFP and live OOOI state for the DASH Flight Status card',
   assert.equal(flightPhase(p,{events:{out:{unix:1},off:{unix:2},on:{unix:3},in:{unix:4}}},{onGround:true},true),'On Blocks');
   assert.equal(flightPhase(p,{events:{}},{onGround:false,paused:true},true),'Paused');
   assert.equal(flightPhase(p,{events:{}},{onGround:false,replay:true},true),'Replay');
+});
+
+test('sustained airborne flight still records ON and IN when OFF was missed (e.g. mid-flight OFP load)',()=>{
+  const l=new LiveFlight(plan());
+  // Pilot confirms OFP while already airborne in cruise; OFF must not be fabricated.
+  for(let t=1500;t<=1506;t++) {
+    l.update(sample(t,{onGround:false,longitude:5,groundSpeedMps:220,engineN1:[85,85]}));
+  }
+  assert.equal(l.events.out,null);
+  assert.equal(l.events.off,null);
+  // Short bounce at destination does not lock ON prematurely; settled rollout confirms ON.
+  l.update(sample(2000,{onGround:true,longitude:10,groundSpeedMps:70,engineN1:[40,40]}));
+  l.update(sample(2001,{onGround:false,longitude:10,groundSpeedMps:68,engineN1:[40,40]}));
+  assert.equal(l.events.on,null);
+  l.update(sample(2002,{onGround:true,longitude:10,groundSpeedMps:65,engineN1:[35,35]}));
+  l.update(sample(2005,{onGround:true,longitude:10,groundSpeedMps:40,engineN1:[25,25]}));
+  assert.equal(l.events.on.unix,2002);
+  // Gate engine shutdown inside destination records IN.
+  l.update(sample(2100,{onGround:true,longitude:10,groundSpeedMps:0,engineN1:[0,0]}));
+  assert.equal(l.events.in.unix,2100);
+});
+
+test('manual ON after a connection gap preserves manual provenance and still detects auto IN at gate shutdown',()=>{
+  const l=new LiveFlight(plan());
+  l.update(sample(1000,{parkingBrake:1,beaconLightsOn:true}));
+  l.update(sample(1100,{onGround:false,engineN1:[90,90]}));
+  l.update(sample(1101,{onGround:false,engineN1:[90,90]}));
+  l.gap();
+  // Reappears already on ground at destination: auto ON is not invented.
+  l.update(sample(2000,{onGround:true,longitude:10,engineN1:[22,22]}));
+  l.update(sample(2004,{onGround:true,longitude:10,engineN1:[22,22]}));
+  assert.equal(l.events.on,null);
+  // Pilot enters ON manually; later engine shutdown at destination still records auto IN.
+  l.setManualEvent('on',{unix:1980});
+  assert.equal(l.events.on.source,'manual');
+  l.update(sample(2100,{onGround:true,longitude:10,engineN1:[0,0]}));
+  assert.equal(l.events.on.source,'manual');
+  assert.equal(l.events.on.unix,1980);
+  assert.equal(l.events.in.unix,2100);
+  assert.equal(l.events.in.source,'inferred');
+});
+
+test('spawning at the wrong airport or a brief ground taxi glitch never triggers false OOOI events',()=>{
+  const l=new LiveFlight(plan());
+  // Parked cold & dark at destination (600 nm from origin): must never arm or trigger IN/ON.
+  l.update(sample(1000,{onGround:true,longitude:10,engineN1:[0,0]}));
+  l.update(sample(1005,{onGround:true,longitude:10,engineN1:[0,0]}));
+  assert.deepEqual(l.events,{out:null,off:null,on:null,in:null});
+
+  // Brief 1-second onGround flicker while taxiing far from origin does not count as sustained flight.
+  l.update(sample(1006,{onGround:false,longitude:10,groundSpeedMps:5}));
+  l.update(sample(1007,{onGround:true,longitude:10,groundSpeedMps:5}));
+  l.update(sample(1011,{onGround:true,longitude:10,groundSpeedMps:0,engineN1:[0,0]}));
+  assert.deepEqual(l.events,{out:null,off:null,on:null,in:null});
 });

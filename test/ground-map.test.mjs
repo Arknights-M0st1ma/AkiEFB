@@ -9,7 +9,7 @@ import { createGroundMap, layoutStands, readProjectLayout, simplifyLayout } from
 import { NavigraphError } from '../src/navigraph.mjs';
 import { buildAirportRunwayGeometry } from '../public/runway-alert.js';
 import {
-  createFrame, findStand, fitView, metersPerPixel, placeLabels, runwayOutline, taxiwayName, alongLine,
+  createFrame, findStand, fitView, metersPerPixel, placeLabels, runwayOutline, supplementStandAprons, taxiwayName, alongLine,
 } from '../public/ground-model.js';
 
 test('reads Little Navmap runway ends and stand positions for the airport map', t => {
@@ -235,6 +235,49 @@ test('bundled EDDM OpenStreetMap airport layout loads with terminals, aprons, ta
   assert.ok(eddm.layout.verticalpolygonalstructure?.some(item => item.p?.plysttyp === 1));
   assert.ok(eddm.layout.parkingstandlocation?.length > 0);
   assert.equal(eddm.layout.aerodromereferencepoint?.[0]?.p?.idarpt, 'EDDM');
+  // Terminal 1 Pier stands 99-108 must be present in fallback locations and covered by Ramp1 apron geometry.
+  const standNames = new Set(eddm.layout.parkingstandlocation.map(item => item.p?.idstd));
+  for (const ident of ['99', '100', '101A', '101B', '103', '104', '105', '106', '107', '108']) {
+    assert.ok(standNames.has(ident), `EDDM.json missing fallback stand ${ident}`);
+  }
+  const frame = createFrame(48.35378, 11.78609);
+  const pierStands = eddm.layout.parkingstandlocation
+    .filter(item => ['99', '100', '101A', '101B', '103', '104', '105', '106', '107', '108'].includes(item.p?.idstd))
+    .map(item => ({ name: item.p.idstd, lon: item.g.coordinates[0], lat: item.g.coordinates[1] }));
+  assert.deepEqual(supplementStandAprons(frame, eddm.layout, pierStands), [], 'all EDDM Terminal 1 Pier stands must lie on mapped apron');
+});
+
+test('supplementStandAprons synthesizes buffered apron pads only for AIRAC stands outside mapped OSM aprons', () => {
+  const frame = createFrame(48.355, 11.78);
+  const layout = {
+    apronelement: [{
+      g: {
+        type: 'Polygon',
+        coordinates: [[[11.775, 48.354], [11.777, 48.354], [11.777, 48.357], [11.775, 48.357], [11.775, 48.354]]],
+      },
+    }],
+  };
+  const coveredStands = [{ name: '171', lat: 48.356, lon: 11.776 }];
+  assert.deepEqual(supplementStandAprons(frame, layout, coveredStands), []);
+
+  const mixedStands = [
+    ...coveredStands,
+    { name: '103', lat: 48.35580, lon: 11.78118 },
+    { name: '104', lat: 48.35571, lon: 11.78001 },
+    { name: '105', lat: 48.35562, lon: 11.77884 },
+    { name: '106', lat: 48.35468, lon: 11.77908 },
+    { name: '107', lat: 48.35476, lon: 11.78025 },
+    { name: '108', lat: 48.35486, lon: 11.78143 },
+  ];
+  const pads = supplementStandAprons(frame, layout, mixedStands);
+  assert.equal(pads.length, 1, 'nearby uncovered stands cluster into one coherent apron pad');
+  assert.ok(pads[0].length >= 8, 'buffered hull ring should have smooth corners');
+  const xs = pads[0].map(p => p[0]), ys = pads[0].map(p => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  for (const stand of mixedStands.slice(1)) {
+    const [sx, sy] = frame.toLocal(stand.lat, stand.lon);
+    assert.ok(sx > minX && sx < maxX && sy > minY && sy < maxY, `stand ${stand.name} must be enclosed inside supplemental apron pad`);
+  }
 });
 
 test('bundled UUEE Sheremetyevo OpenStreetMap airport layout loads with terminals, aprons, taxiways and stands', async () => {

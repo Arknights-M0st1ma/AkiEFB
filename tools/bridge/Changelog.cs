@@ -23,6 +23,14 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.15.1", "14 Dec 2026", new string[]
+            {
+                "Auto-start minimized with MSFS 2020 & 2024 via Settings",
+                "Color-code DEP, ARR and OTHER traffic with an Airport Map legend",
+                "Auto-supplement uncovered AIRAC stand aprons and update EDDM",
+                "Preserve OOOI detection across mid-flight telemetry gaps",
+                "Resolve IATA callsign logos like CX584 and retry failed loads",
+            }),
             new ReleaseNote("0.15.0", "12 Dec 2026", new string[]
             {
                 "Replay the What's new tour from Settings > System",
@@ -55,15 +63,6 @@ namespace AkiEFB
                 "Default-OFF Checklist Reminders toggle & unmatched-aircraft gate",
                 "Persist GitHub auth in LocalAppData across Bridge upgrades",
                 "Frontend version mismatch banner with cache-bypass reload",
-            }),
-            new ReleaseNote("0.12.0", "8 Dec 2026", new string[]
-            {
-                "Interactive Normal Checklists for A330, A350, and B777 fleets",
-                "Auto-match flight plan aircraft with manual override & reset",
-                "OOOI prerequisite checklist warnings on OUT, OFF, ON, and IN",
-                "VATSIM CTR overlay, pale-blue entry popup, and COM1 STBY tune",
-                "Ground taxi APPROACHING RWY runway incursion warning banner",
-                "MAP weather radar, MORA zoom threshold, and boarding music boost",
             }),
         };
     }

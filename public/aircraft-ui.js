@@ -8,10 +8,10 @@ const programBanks = [
     'doors_closed', 'pushback_started', 'seat_upgrade', 'departure_welcome', 'safety_demo',
     'turbulence_safety', 'business_class_reminder', 'pre_takeoff', 'takeoff_announce',
   ]],
-  ['In flight', ['after_takeoff', 'seatbelt_off', 'cruise_cabin', 'turbulence', 'retail_promotion']],
+  ['In flight', ['after_takeoff', 'seatbelt_off', 'cruise_cabin', 'turbulence', 'retail_promotion', 'aeroflot_bonus']],
   ['Arrival', [
     'arrival_briefing', 'arrival_30min', 'arrival_25min', 'arrival_10min', 'cabin_prepare_landing',
-    'landing_seatbelt', 'final_approach', 'landing_imminent', 'landed', 'taxi_hold',
+    'landing_seatbelt', 'final_approach', 'landing_imminent', 'landed', 'taxi_hold', 'taxi_reminder',
     'gate_occupied', 'gate_arrival', 'deboarding',
   ]],
 ];
@@ -63,6 +63,7 @@ function renderKeys(ids) {
 function statusMessage(error) {
   if (error || cabin?.error) return ['error', error || cabin.error];
   if (!cabin) return ['idle', 'Connecting to PC audio…'];
+  if (!cabin.pack) return ['idle', 'No matching pack installed · Choose manually'];
   if (!cabin.events.length) return ['error', 'Voice pack files missing'];
   if (cabin.current) return ['active', `On air · ${label(cabin.current)}`];
   if (cabin.music) return ['active', cabin.music === 'boarding' ? 'Boarding music' : 'Arrival music'];
@@ -142,10 +143,16 @@ function updateReadout(error, queued) {
 
 function renderCabin(error) {
   if (cabin && !packSelect.options.length) {
-    packSelect.replaceChildren(...cabin.packs.map(pack => new Option(pack.name, pack.id)));
+    const empty = new Option('Choose a voice pack', '');
+    empty.disabled = empty.hidden = true;
+    packSelect.replaceChildren(empty, ...cabin.packs.map(pack => new Option(pack.name, pack.id)));
   }
   packSelect.disabled = sending || !cabin;
-  if (cabin) packSelect.value = cabin.pack;
+  if (cabin) {
+    packSelect.value = cabin.pack ?? '';
+    const label = cabin.packFromOfp ? 'Voice pack · OFP' : 'Voice pack';
+    if (packSelect.labels[0].textContent !== label) packSelect.labels[0].textContent = label;
+  }
   const ids = cabin?.events ?? [];
   const queued = cabin?.queued ?? [];
   startButton.disabled = sending || cabin?.flight !== 'ready' || !ids.length;

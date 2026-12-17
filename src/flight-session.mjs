@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveAirlineIcao } from './simbrief.mjs';
 
 export const SESSION_SCHEMA_VERSION = 1;
 export const SESSION_EXPIRY_MS = 60 * 60 * 1000; // 1 hour (60 minutes)
@@ -55,7 +56,12 @@ export function recoverySummary(session, now = Date.now(), expiryMs = SESSION_EX
     phase: sessionPhase(session),
     flight: {
       callsign: flight.airline?.callsign || flight.number || '',
-      airline: flight.airline?.icao || '',
+      airline: resolveAirlineIcao({
+        icao: flight.airline?.icao,
+        callsign: flight.airline?.callsign,
+        flightNumber: flight.number,
+        registration: flight.registration,
+      }) || '',
       origin: flight.origin || '',
       originIata: flight.originIata || '',
       originName: flight.originName || '',

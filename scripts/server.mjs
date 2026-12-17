@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createPlanStore } from '../src/plan-store.mjs';
-import { fetchSimBrief } from '../src/simbrief.mjs';
+import { fetchSimBrief, normalizePlanAirline } from '../src/simbrief.mjs';
 import { createOfpOriginals } from '../src/ofp-original.mjs';
 import { OpsRecorder, matchTouchdownRunway, syncReportOooi } from '../src/ops.mjs';
 import { XPlaneService } from '../src/xplane.mjs';
@@ -16,7 +16,7 @@ import {
   readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata,
 } from '../src/navdata.mjs';
 import { createDepartureData } from '../src/departure-data.mjs';
-import { Cabin, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
+import { Cabin, cabinPackNames, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
 import { createWxData } from '../src/wx-data.mjs';
 import { createRadarData } from '../src/radar-data.mjs';
@@ -168,6 +168,7 @@ function oooiSignature(live) {
     `${e.off?.unix ?? ''}:${e.off?.source ?? ''}`,
     `${e.on?.unix ?? ''}:${e.on?.source ?? ''}`,
     `${e.in?.unix ?? ''}:${e.in?.source ?? ''}`,
+    live.onCandidate ? 'contact' : '',
   ].join('|');
 }
 function scheduleSessionSave(immediate = false) {
@@ -190,6 +191,7 @@ const flightSession = (seenEvents = simulator.live?.events) => ({ bridgeId, appV
 const telemetryState = (state = simulator.state()) => ({ ...state, bridgeId, appVersion, bootId, flightId: activeFlight?.id ?? null, ops: opsState(), recovery: currentRecoverySummary() });
 let xplaneTarget = [process.env.XPLANE_HOST || '127.0.0.1',Number(process.env.XPLANE_PORT || 8086)];
 const cabin = new Cabin({ play: launcherAudio ? createBridgeAudioPlayer(launcherAudio) : playOnPc });
+let efbClients = 0;
 const cabinPacks = createGitHubCabinPacks({ cabin, token: () => githubAccess.launcherSession()?.token });
 const events = new EventEmitter();
 events.on('state', state => {
@@ -330,10 +332,16 @@ try {
     console.warn('Settings could not be loaded:', e.message);
   }
 }
+const defaultSimulator = process.env.AKIEFB_DEFAULT_SIMULATOR;
 if(Object.hasOwn(simulators,settings.simulator))simulator=simulators[settings.simulator];
+else if(Object.hasOwn(simulators,defaultSimulator))simulator=simulators[defaultSimulator];
 if(['simulator','real'].includes(settings.timeSource))simulator.setTimeSource(settings.timeSource);
 if(validCabinVolume(settings.cabinVolume))cabin.setVolume(settings.cabinVolume);
 if(validCabinVolume(settings.cabinMusicVolume))cabin.setMusicVolume(settings.cabinMusicVolume);
+if (typeof settings.cabinAuto === 'boolean') cabin.auto = settings.cabinAuto;
+if (typeof settings.cabinPack === 'string' && Object.hasOwn(cabinPackNames, settings.cabinPack)) {
+  cabin.command({ action: 'pack', pack: settings.cabinPack });
+}
 // Account identifiers live with the rest of the settings so the EFB and the launcher read
 // the same value. The Hoppie logon code is stored now and used once DCL lands; VATSIM CID
 // filters the pilot's own aircraft out of live VATSIM traffic.
@@ -632,6 +640,11 @@ const server = createServer(async (req, res) => {
           } else if (body.action === 'musicVolume' && validCabinVolume(body.volume)) {
             await saveSettings({ cabinMusicVolume: body.volume }, () => cabin.setMusicVolume(body.volume));
             result = cabin.state();
+          } else if ((body.action === 'auto' && typeof body.enabled === 'boolean')
+            || (body.action === 'pack' && typeof body.pack === 'string' && Object.hasOwn(cabinPackNames, body.pack))) {
+            const change = body.action === 'auto' ? { cabinAuto: body.enabled } : { cabinPack: body.pack };
+            await saveSettings(change, () => { result = cabin.command(body); });
+            scheduleSessionSave(true);
           } else {
             result = cabin.command(body);
             scheduleSessionSave(true);
@@ -642,6 +655,13 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result)); return;
     }
     if (url.pathname === '/api/xplane/events' && req.method === 'GET') {
+      // The desktop Bridge monitors this same stream without opening a tablet.
+      if (url.searchParams.get('client') === 'efb') {
+        if (++efbClients === 1) cabin.setEfbConnected(true);
+        res.once('close', () => {
+          if (--efbClients === 0) cabin.setEfbConnected(false);
+        });
+      }
       subscribe({ req, res, events, telemetryState });
       return;
     }
@@ -865,7 +885,7 @@ const server = createServer(async (req, res) => {
             simulator = simulators[saved.simulator];
             simulator.connect(...xplaneTarget);
           }
-          const restoredPlan = enrichNavlog(restorePlanUnits(saved.activeFlight.plan));
+          const restoredPlan = normalizePlanAirline(enrichNavlog(restorePlanUnits(saved.activeFlight.plan)));
           activeFlight = {
             id: saved.activeFlight.id,
             pilotId: saved.activeFlight.pilotId,
@@ -881,6 +901,7 @@ const server = createServer(async (req, res) => {
           ops = new OpsRecorder({ ...activeFlight, simulator: simulator.simulator });
           ops.restore(saved.ops);
           cabin.restore(saved.cabin, telemetryState());
+          if (!saved.cabin?.pack) cabin.matchFlight(restoredPlan.flight);
           scheduleSessionSave(true);
           await sessionStore.flush();
           simulator.publish();
@@ -932,7 +953,7 @@ const server = createServer(async (req, res) => {
           if (typeof key !== 'string' || !key.trim()) throw new Error('Select a saved OFP first.');
           const saved = await appData.getSavedOfp(key.trim());
           if (!saved) throw new Error('That saved OFP is no longer available.');
-          const restoredPlan = enrichNavlog(restorePlanUnits(saved.plan));
+          const restoredPlan = normalizePlanAirline(enrichNavlog(restorePlanUnits(saved.plan)));
           const preview = { id: randomUUID(), pilotId: saved.pilotId || storedPilotId(), plan: restoredPlan };
           flightPreviews.set(preview.id, preview);
           if (flightPreviews.size > 8) flightPreviews.delete(flightPreviews.keys().next().value);
@@ -946,6 +967,8 @@ const server = createServer(async (req, res) => {
             activeFlight = preview;
             try { simulator.setPlan(preview.plan); }
             catch (error) { activeFlight = previous; throw error; }
+            // Reconfirming the same leg may issue a new preview ID. Keep its manual override.
+            if (simulator.live?.key !== record?.key) cabin.matchFlight(preview.plan.flight);
             pendingRecovery = null;
             if (ops && simulator.live === record) { ops.id = preview.id; ops.plan = preview.plan; }
             else ops = new OpsRecorder({ ...preview, simulator: simulator.simulator });

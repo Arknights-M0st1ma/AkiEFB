@@ -2,6 +2,7 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { MAX_OPS_BACKUP_BYTES, MAX_OPS_REPORT_BYTES, MAX_OPS_REPORTS, validateOpsReports } from './ops-backup.mjs';
+import { resolveAirlineIcao } from './simbrief.mjs';
 
 export const MAX_SAVED_OFPS = 5;
 export const MAX_ARCHIVED_TRACK_POINTS = 400;
@@ -168,7 +169,7 @@ export function summarizeOpsReport(report) {
     },
     blockSec,
     airborneSec,
-    landingRateFpm: finite(firstContact?.rateFpm) ? Math.round(firstContact.rateFpm) : null,
+    landingRateFpm: finite(firstContact?.rateFpm) ? firstContact.rateFpm : null,
     peakG: finite(firstContact?.peakG) ? Math.round(firstContact.peakG * 100) / 100 : null,
     runway: report.landing?.location?.runway ?? null,
     hasTrack: trackCount >= 2,
@@ -188,14 +189,21 @@ export function ofpCacheKey(plan) {
 export function summarizeSavedOfp({ key, savedAt, pilotId, plan }) {
   const f = plan?.flight ?? {};
   const times = plan?.planned?.times ?? {};
+  const callsign = f.airline?.callsign || f.number || '';
+  const airline = resolveAirlineIcao({
+    icao: f.airline?.icao,
+    callsign: f.airline?.callsign,
+    flightNumber: f.number,
+    registration: f.registration,
+  });
   return {
     key,
     savedAt: finite(savedAt) ? savedAt : Date.now(),
     pilotId: pilotId || '',
     generatedUnix: finite(plan?.generatedUnix) ? plan.generatedUnix : null,
     flight: {
-      callsign: f.airline?.callsign || f.number || '',
-      airline: f.airline?.icao || null,
+      callsign,
+      airline,
       origin: f.origin || '',
       originIata: f.originIata || null,
       originName: f.originName || null,
@@ -377,7 +385,20 @@ export function createAppDataStore({ dir = resolveAppDataDir(), maxOfps = MAX_SA
     async listSavedOfps() {
       await ofpLock;
       const list = await readOfpIndex();
-      return list.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+      return list
+        .map(item => {
+          const flight = item?.flight;
+          if (!flight) return item;
+          const resolved = resolveAirlineIcao({
+            icao: flight.airline,
+            callsign: flight.callsign,
+            registration: flight.registration,
+          });
+          return resolved && resolved !== flight.airline
+            ? { ...item, flight: { ...flight, airline: resolved } }
+            : item;
+        })
+        .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
     },
 
     async getSavedOfp(key) {

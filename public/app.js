@@ -14,6 +14,8 @@ import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
 import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createTakeoffDetector } from '/chart-flight.js';
+import { createMapArrival } from '/map-arrival.js';
+import { liveFlightKey } from '/live-ui.js';
 import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
 import { bindUpdateTour } from '/update-tour.js';
 import { bindBackupUI } from '/backup-ui.js';
@@ -26,6 +28,7 @@ import { setChecklistPlan, refreshChecklist } from '/checklist-ui.js';
 import { bindFlightSetup, showAirlineSymbol } from '/flight-setup.js';
 import { setOooiFlight } from '/oooi-ui.js';
 import { startMetarAlerts } from '/metar-alert.js';
+import { bindDeice } from '/deice-ui.js';
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value ?? '—'; };
 const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -36,6 +39,8 @@ const hhmm = v => v == null ? '—' : `${String(Math.floor(v / 3600)).padStart(2
 const safeRead = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const safeWrite = (key,data) => { try {localStorage.setItem(key,JSON.stringify(data));return true;} catch{return false;} };
 const updateTour = bindUpdateTour({ read: safeRead, write: safeWrite, currentLive });
+const deice = bindDeice({ read: safeRead, write: safeWrite, currentLive });
+document.addEventListener(TELEMETRY_EVENT, deice.refresh);
 // The mark has a dark-background variant, so a tone change re-resolves it.
 document.addEventListener('akiefb-theme', () => showAirlineSymbol('brand', plan?.flight.airline.icao));
 const setAirlineTheme = bindAirlineTheme($('airline-theme-mode'), safeRead('akiefb-airline-theme'),
@@ -171,8 +176,8 @@ function state(type,message) {
 }
 function brand() {
   const airline = plan?.flight.airline.icao;
-  showAirlineSymbol('brand', airline);
   setAirlineTheme(airline);
+  showAirlineSymbol('brand', airline);
 }
 function noteKey() {return plan ? `akiefb-note-${pilotId}-${plan.flight.airline.callsign}-${plan.planned.times.offBlockUnix}` : null;}
 // FMC & ATS Plan grid (DASH card and detail page). Runways and procedures follow the DEP and ARR clearances once entered.
@@ -241,9 +246,11 @@ function render(p) {
   setChecklistPlan(p);
   $('notepad').value=safeRead(noteKey()) || '';
   brand();setEfficiencyPlan(p,pilotId);setOtpPlan(p,pilotId);
+  deice.setPlan(p);
 }
 function clearPlan() {
   plan=null;
+  deice.setPlan(null);
   setEfficiencyPlan(null,pilotId);
   setDeparturePlan(null,pilotId);
   setArrivalPlan(null,pilotId);
@@ -255,12 +262,15 @@ function clearPlan() {
   atsTokens=[];atsRouteText='';atsSignature=null;markedCount=0;
   $('notepad').value='';brand();
 }
+const mapArrival = createMapArrival();
 const flightSetup = bindFlightSetup({
   changeFlight(flight, seenEvents) {
     pilotId = flight?.pilotId ?? null;
+    mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
     if (flight) render(flight.plan);
     else clearPlan();
     setOooiFlight(flight, seenEvents);
+    queueMicrotask(syncMapArrival);
   },
   setStatus: state,
 });
@@ -399,10 +409,13 @@ function isAircraftOnGround() {
 document.querySelectorAll('[data-view]').forEach(button => {
   button.onclick = () => {
     const target = button.dataset.view;
-    if (target === 'chart' && activeView !== 'chart' && activeView !== 'ground' && isAircraftOnGround()) {
-      openGround({ autoGround: true });
-      return;
+    if (target === 'chart' && activeView !== 'chart' && activeView !== 'ground') {
+      const arrival = mapArrival.takeArrival(true);
+      if (arrival) return openGround(arrival);
+      if (mapArrival.mode === 'ground') return openGround();
+      if (!mapArrival.mode && isAircraftOnGround()) return openGround({ autoGround: true });
     }
+    if (target === 'chart') mapArrival.select('chart');
     showView(target);
   };
 });
@@ -419,6 +432,7 @@ $('checklist-back').onclick=()=>{showView('overview');$('checklist-open').focus(
 refreshDocs({ localOnly: true });
 $('airport-open').onclick=()=>showView('arrival');
 function openGround(airportRole) {
+  mapArrival.select('ground');
   showView('ground',airportRole);
   $('gm-chart').focus();
 }
@@ -427,10 +441,21 @@ document.addEventListener('akiefb:open-ground',event=>openGround(event.detail));
 $('dep-airport-map').onclick=()=>openGround('DEP');
 $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
-$('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
+$('gm-chart').onclick=()=>{mapArrival.select('chart');showView('chart');$('chart-airport').focus();};
 const detectMapTakeoff = createTakeoffDetector();
+function syncMapArrival() {
+  mapArrival.observe(currentLive().snapshot);
+  if (document.hidden || (activeView !== 'chart' && activeView !== 'ground')) return;
+  const arrival = mapArrival.takeArrival();
+  if (arrival) showView('ground', arrival);
+}
+document.addEventListener('visibilitychange', syncMapArrival);
 document.addEventListener(TELEMETRY_EVENT, () => {
-  if (detectMapTakeoff(currentLive()) && activeView === 'ground') showView('chart');
+  if (detectMapTakeoff(currentLive()) && activeView === 'ground') {
+    mapArrival.select('chart');
+    showView('chart');
+  }
+  syncMapArrival();
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open || $('checklist-reminder-dialog')?.open) return;
@@ -582,4 +607,4 @@ $('close-notepad').onclick=()=>$('notepad-dialog').close();
 $('notepad').oninput=()=>{text('note-state',safeWrite(noteKey(),$('notepad').value)?'Saved':'Save failed');};
 
 // Watch the departure and arrival METARs for changes worth a prompt.
-startMetarAlerts({ flight: () => plan });
+startMetarAlerts({ flight: () => plan, onDeparture: deice.onDeparture });

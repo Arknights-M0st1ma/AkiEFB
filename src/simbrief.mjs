@@ -3,6 +3,7 @@ import { airportTimeZone } from './airport-timezones.mjs';
 import { waypointTimeZone } from './navlog-metadata.mjs';
 import { ofpNotamBriefing } from '../public/notam-model.js';
 import { parseIcaoAltBand, parseIcaoMovement, parseIcaoPolygon } from '../public/sigwx-model.js';
+import { iataToIcao } from '../public/airline-logos.js';
 // Keep planned values separate from future simulator telemetry.
 const value = (v) => typeof v === 'string' || typeof v === 'number' ? String(v).trim() || null : null;
 const upper = (v) => value(v)?.toUpperCase() ?? null;
@@ -12,12 +13,62 @@ function numeric(v) {
   return s !== null && Number.isFinite(Number(s)) ? Number(s) : null;
 }
 
+const compactId = v => upper(v)?.replace(/[^A-Z0-9]/gu, '') || null;
+
+/**
+ * Resolve a 3-letter ICAO airline designator from explicit SimBrief carrier fields or
+ * flight identifiers, mapping known 2-letter IATA codes (e.g. CX / CX584 -> CPA) while
+ * leaving unknown carriers null.
+ */
+export function resolveAirlineIcao({ icao, iata, callsign, flightNumber, registration } = {}) {
+  const explicit = upper(icao);
+  if (explicit && /^[A-Z]{3}$/u.test(explicit)) return explicit;
+  if (explicit && Object.hasOwn(iataToIcao, explicit)) return iataToIcao[explicit];
+  const explicitIata = upper(iata);
+  if (explicitIata && Object.hasOwn(iataToIcao, explicitIata)) return iataToIcao[explicitIata];
+  const regCompact = compactId(registration);
+  for (const candidate of [upper(callsign), upper(flightNumber)]) {
+    if (!candidate) continue;
+    const icaoPrefix = candidate.match(/^([A-Z]{3})\s*(?=[0-9])/u)?.[1];
+    if (icaoPrefix) return icaoPrefix;
+    const iataPrefix = candidate.match(/^([A-Z]{2})\s*(?=[0-9])/u)?.[1];
+    if (iataPrefix && Object.hasOwn(iataToIcao, iataPrefix)) {
+      if (regCompact && compactId(candidate) === regCompact) continue;
+      return iataToIcao[iataPrefix];
+    }
+  }
+  return null;
+}
+
+/** Backfill a missing or IATA airline ICAO on a previously cached/recovered plan. */
+export function normalizePlanAirline(plan) {
+  if (!plan?.flight) return plan;
+  const airline = plan.flight.airline;
+  const current = typeof airline === 'string' ? airline : airline?.icao;
+  const resolved = resolveAirlineIcao({
+    icao: current,
+    callsign: typeof airline === 'object' ? airline?.callsign : null,
+    flightNumber: plan.flight.number,
+    registration: plan.flight.registration,
+  });
+  if (!resolved || resolved === current) return plan;
+  if (airline && typeof airline === 'object') {
+    const name = !airline.name || airline.name === 'AkiEFB' || airline.name === current ? resolved : airline.name;
+    return { ...plan, flight: { ...plan.flight, airline: { ...airline, icao: resolved, name } } };
+  }
+  return { ...plan, flight: { ...plan.flight, airline: { icao: resolved, callsign: null, name: resolved, logo: null } } };
+}
+
 /** Logo assets are supplied locally; unknown airlines never use another airline's logo. */
 export function resolveAirline(plan, brands = {}) {
-  const explicit = upper(plan.general?.icao_airline);
   const callsign = upper(plan.atc?.callsign);
-  const prefix = callsign?.match(/^([A-Z]{3})(?=[0-9])/u)?.[1] ?? null;
-  const icao = explicit && /^[A-Z]{3}$/u.test(explicit) ? explicit : prefix;
+  const icao = resolveAirlineIcao({
+    icao: plan.general?.icao_airline,
+    iata: plan.general?.iata_airline,
+    callsign,
+    flightNumber: plan.general?.flight_number,
+    registration: plan.aircraft?.reg,
+  });
   const brand = icao ? brands[icao] : null;
   return {
     icao,

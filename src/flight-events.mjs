@@ -55,7 +55,7 @@ export class OutDetector {
    * first rolling frame. Returns the committed payload when the roll gate confirms, else null.
    */
   update(s, makeEvent = () => s) {
-    if (!s || !s.onGround || s.paused || s.replay) {
+    if (!s || !s.onGround || s.paused || s.replay || !Number.isFinite(s.parkingBrake)) {
       this.clearRoll();
       return null;
     }
@@ -85,11 +85,14 @@ export class OutDetector {
   }
 }
 
-// Engines count as shut down once every engine is below 3% N1, which is the first instant an
-// arrival is on blocks. Aircraft that do not report N1 (turboprops) fall back to the boolean
-// engine-running flags.
-export function enginesShutDown(s) {
-  if (s.engineN1?.length) return s.engineN1.every(value => Number.isFinite(value) && value >= 0 && value < 3);
-  if (s.engineRunning?.length) return s.engineRunning.every(value => value === 0 || value === false);
-  return false;
+// Either signal can be absent, but a reported running engine or spinning turbine vetoes IN.
+export function engineShutdownState(s) {
+  const n1 = s.engineN1, running = s.engineRunning;
+  if (!n1?.length && !running?.length) return 'unavailable';
+  const spooledDown = n1?.length ? n1.every(value => Number.isFinite(value) && value >= 0 && value < 3) : null;
+  const stopped = running?.length ? running.every(value => value === 0 || value === false) : null;
+  if (spooledDown != null && stopped != null && spooledDown !== stopped) return 'disagree';
+  return (spooledDown ?? stopped) ? 'off' : 'running';
 }
+
+export const enginesShutDown = s => engineShutdownState(s) === 'off';

@@ -1,4 +1,5 @@
 import { zoneOffset } from '/local-time.js';
+import { japanPressure } from '/weather-pressure.js';
 import { setupDepartureOptions } from '/departure-options.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
@@ -196,7 +197,9 @@ async function loadAtis() {
 function renderWeather() {
   for (const kind of ['metar', 'taf']) {
     const live = liveWeather?.[kind];
-    $('dep-' + kind).textContent = live?.text || ofpWeather?.[kind] || '—';
+    const raw = live?.text || ofpWeather?.[kind] || '—';
+    $('dep-' + kind).textContent = raw;
+    $('dep-' + kind + '-pressure').textContent = japanPressure(flight?.origin, raw);
     const date = new Date(live?.issued ?? NaN);
     $('dep-' + kind + '-time').textContent = live
       ? (Number.isFinite(date.getTime()) ? date.toISOString().slice(8, 16).replace('T', ' ') + 'Z' : '') + (live.cached ? ' · Cached' : '')

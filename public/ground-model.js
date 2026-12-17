@@ -1,5 +1,5 @@
 // Pure helpers for airport map projection, runways, stands and labels.
-import { TILE, project, unproject } from './map-projection.js';
+import { TILE, mapRotation, project, unproject } from './map-projection.js';
 
 /** Geometry is stored in Web Mercator pixels at this zoom, relative to the airport, so Path2D keeps full precision. */
 export const REF_ZOOM = 20;
@@ -88,9 +88,11 @@ export function findStand(stands, query, { partial = true } = {}) {
 }
 
 /** View {lat, lon, zoom} that fits local bounds into a width × height box with padding. */
-export function fitView(frame, bounds, width, height, { padding = 28, maxZoom = 18.5, minZoom = 11 } = {}) {
+export function fitView(frame, bounds, width, height, { padding = 28, maxZoom = 18.5, minZoom = 11, bearing = 0 } = {}) {
   const w = Math.max(1, bounds.maxX - bounds.minX), h = Math.max(1, bounds.maxY - bounds.minY);
-  const scale = Math.min(Math.max(1, width - padding * 2) / w, Math.max(1, height - padding * 2) / h);
+  const { cos, sin } = mapRotation(bearing);
+  const scale = Math.min(Math.max(1, width - padding * 2) / (w * Math.abs(cos) + h * Math.abs(sin)),
+    Math.max(1, height - padding * 2) / (w * Math.abs(sin) + h * Math.abs(cos)));
   const zoom = Math.max(minZoom, Math.min(maxZoom, REF_ZOOM + Math.log2(scale)));
   const center = frame.toGeo((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2);
   return { lat: center.lat, lon: center.lon, zoom };
@@ -135,4 +137,164 @@ export function placeLabels(candidates, measure, { width, height, margin = 3 } =
     }
   }
   return placed;
+}
+
+function pointInRing(x, y, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+function nearRing(x, y, ring, tolSq) {
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j], [bx, by] = ring[i];
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lenSq)) : 0;
+    const px = ax + dx * t - x, py = ay + dy * t - y;
+    if (px * px + py * py <= tolSq) return true;
+  }
+  return false;
+}
+
+function pointCoveredByPolygon(x, y, polygon, tolSq) {
+  if (!polygon.length || polygon[0].length < 3) return false;
+  if (pointInRing(x, y, polygon[0])) {
+    for (let i = 1; i < polygon.length; i++) {
+      if (polygon[i].length >= 3 && pointInRing(x, y, polygon[i]) && !nearRing(x, y, polygon[i], tolSq)) return false;
+    }
+    return true;
+  }
+  return nearRing(x, y, polygon[0], tolSq);
+}
+
+function convexHull(points) {
+  if (points.length <= 2) return points.slice();
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function bufferHull(hull, pad) {
+  const ring = [];
+  if (hull.length === 1) {
+    const [cx, cy] = hull[0];
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ring.push([cx + Math.cos(a) * pad, cy + Math.sin(a) * pad]);
+    }
+    return ring;
+  }
+  if (hull.length === 2) {
+    const [[ax, ay], [bx, by]] = hull;
+    const base = Math.atan2(by - ay, bx - ax);
+    for (let i = 0; i <= 6; i++) {
+      const a = base + Math.PI / 2 + (i / 6) * Math.PI;
+      ring.push([ax + Math.cos(a) * pad, ay + Math.sin(a) * pad]);
+    }
+    for (let i = 0; i <= 6; i++) {
+      const a = base - Math.PI / 2 + (i / 6) * Math.PI;
+      ring.push([bx + Math.cos(a) * pad, by + Math.sin(a) * pad]);
+    }
+    return ring;
+  }
+  const normals = hull.map((a, i) => {
+    const b = hull[(i + 1) % hull.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    return [dy / len, -dx / len];
+  });
+  for (let i = 0; i < hull.length; i++) {
+    const [vx, vy] = hull[i];
+    const nPrev = normals[(i + hull.length - 1) % hull.length];
+    const nNext = normals[i];
+    const a0 = Math.atan2(nPrev[1], nPrev[0]);
+    let delta = Math.atan2(nNext[1], nNext[0]) - a0;
+    if (delta < 0) delta += Math.PI * 2;
+    const steps = delta > 0.25 ? 3 : 1;
+    for (let s = 0; s <= steps; s++) {
+      const a = a0 + (delta * s) / steps;
+      ring.push([vx + Math.cos(a) * pad, vy + Math.sin(a) * pad]);
+    }
+  }
+  return ring;
+}
+
+/**
+ * Synthesize clean apron pad polygons (in local frame units) around AIRAC stands that fall
+ * outside outdated OSM apron polygons so newly constructed aprons remain visible beneath
+ * stands, buildings, and taxiways.
+ */
+export function supplementStandAprons(frame, layout, stands, { edgeToleranceM = 22, clusterRadiusM = 180, padM = 52 } = {}) {
+  if (!frame || !Array.isArray(stands) || !stands.length) return [];
+  const local = ([lon, lat]) => frame.toLocal(lat, lon);
+  const existing = [];
+  for (const layer of ['apronelement', 'parkingstandarea']) {
+    for (const item of layout?.[layer] ?? []) {
+      const polys = item?.g?.type === 'Polygon' ? [item.g.coordinates]
+        : item?.g?.type === 'MultiPolygon' ? item.g.coordinates : [];
+      for (const poly of polys) {
+        const rings = poly.map(r => r.map(local)).filter(r => r.length >= 3);
+        if (!rings.length) continue;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const [x, y] of rings[0]) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        existing.push({ rings, minX, minY, maxX, maxY });
+      }
+    }
+  }
+  const tol = edgeToleranceM * frame.unitsPerMeter;
+  const tolSq = tol * tol;
+  const uncovered = [];
+  for (const stand of stands) {
+    if (!Number.isFinite(stand?.lat) || !Number.isFinite(stand?.lon)) continue;
+    const [x, y] = frame.toLocal(stand.lat, stand.lon);
+    const covered = existing.some(poly =>
+      x >= poly.minX - tol && x <= poly.maxX + tol && y >= poly.minY - tol && y <= poly.maxY + tol
+      && pointCoveredByPolygon(x, y, poly.rings, tolSq));
+    if (!covered) uncovered.push([x, y]);
+  }
+  if (!uncovered.length) return [];
+  const clusterSq = (clusterRadiusM * frame.unitsPerMeter) ** 2;
+  const visited = new Uint8Array(uncovered.length);
+  const pad = padM * frame.unitsPerMeter;
+  const pads = [];
+  for (let i = 0; i < uncovered.length; i++) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const queue = [uncovered[i]];
+    const cluster = [uncovered[i]];
+    while (queue.length) {
+      const [ax, ay] = queue.pop();
+      for (let j = 0; j < uncovered.length; j++) {
+        if (visited[j]) continue;
+        const dx = uncovered[j][0] - ax, dy = uncovered[j][1] - ay;
+        if (dx * dx + dy * dy <= clusterSq) {
+          visited[j] = 1;
+          queue.push(uncovered[j]);
+          cluster.push(uncovered[j]);
+        }
+      }
+    }
+    pads.push(bufferHull(convexHull(cluster), pad));
+  }
+  return pads;
 }
