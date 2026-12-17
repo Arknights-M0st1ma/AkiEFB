@@ -1,5 +1,6 @@
 // Canvas airport map with local geometry, runways, stands and own aircraft.
 import { bindMapGestures } from '/map-gestures.js';
+import { createFollowCamera } from '/map-projection.js';
 import { appendTrackDelta } from '/chart-flight.js';
 import { paletteFor } from '/map-palette.js';
 import { paintTraffic, trafficKey, trafficTagAt, trafficTargets } from '/traffic-display.js';
@@ -25,10 +26,11 @@ const MIN_ZOOM = { runway: 11.5, taxiway: 14.25, terminal: 14.4, hotspot: 14.4, 
 // Unit airliner, nose up, one aircraft length tall.
 const AIRCRAFT = new Path2D('M0 -.5L.06 -.38L.06 -.1L.5 .08L.5 .15L.06 .06L.05 .32L.18 .42L.18 .47L0 .43L-.18 .47L-.18 .42L-.05 .32L-.06 .06L-.5 .15L-.5 .08L-.06 -.1L-.06 -.38Z');
 
-export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
+export function createGroundMap({ box, canvas, onUserMove, onInspect, onFollow }) {
   const context = canvas.getContext('2d');
+  const camera = createFollowCamera(onFollow);
   let view = null, frame = null, data = null, groups = [], labels = [], bounds = null;
-  let selectedStand = null, touchdown = null, aircraft = null, following = false, needsFit = false;
+  let selectedStand = null, touchdown = null, aircraft = null, needsFit = false;
   let trackSegments = [], showTrack = true;
   let trafficList = [], trafficDetailed = false, trafficHits = [], inspectedTrafficKey = null;
   let width = 0, height = 0, ratio = 1;
@@ -535,7 +537,15 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
   const gestures = bindMapGestures(box, {
     minZoom: 11, maxZoom: 21.5,
     getView: () => data && view ? view : null,
-    drawView(next) { view = next; following = false; draw(); onUserMove?.(); },
+    onStart() {
+      camera.start(view, aircraft);
+      onUserMove?.();
+    },
+    drawView(next) { view = next; draw(); },
+    settled() {
+      camera.settle(view, width, height);
+      if (camera.active) { centerOnAircraft(); draw(); }
+    },
     onTap(x, y) {
       let best = trafficTagAt(trafficHits, x, y), bestDist = best ? 0 : Infinity;
       for (const hit of trafficHits) {
@@ -550,7 +560,20 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
 
   function setView(next) { gestures.finish(); view = next; needsFit = false; draw(); }
 
-  new ResizeObserver(() => { if (data) draw(); }).observe(box);
+  function centerOnAircraft() {
+    view = camera.center(view, aircraft, width, height);
+  }
+  function follow(on, zoom = Math.max(view?.zoom ?? 16, 16.5)) {
+    gestures.finish();
+    camera.set(Boolean(on && aircraft && frame));
+    if (camera.active) setView({ lat: aircraft.lat, lon: aircraft.lon, zoom });
+    return camera.active;
+  }
+  new ResizeObserver(() => {
+    if (!data) return;
+    if (camera.active && !gestures.active) { resize(); centerOnAircraft(); }
+    draw();
+  }).observe(box);
   document.fonts.ready.then(() => { measured.clear(); if (data) draw(); });
   document.addEventListener('akiefb-theme', () => { if (data) draw(); });
 
@@ -568,7 +591,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
         inspectedTrafficKey = null;
         selectedStand = null;
         touchdown = null;
-        following = false;
+        camera.set(false);
         view = null;
         needsFit = true;
       } else if (selectedStand) {
@@ -582,16 +605,19 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       else { groups = []; labels = []; }
       draw();
     },
-    fit() { if (frame) { gestures.finish(); needsFit = true; following = false; draw(); } },
+    fit() { if (frame) { gestures.finish(); needsFit = true; camera.set(false); draw(); } },
     zoomBy(delta) {
       if (!view) return;
-      setView({ ...view, zoom: Math.max(11, Math.min(21.5, view.zoom + delta)) });
+      gestures.finish();
+      camera.lockZoom();
+      view.zoom = Math.max(11, Math.min(21.5, view.zoom + delta));
+      centerOnAircraft();
+      draw();
     },
     setAircraft(next) {
       if (!next && !aircraft) return;
       aircraft = next;
-      if (aircraft && following && frame && !gestures.active) view = { lat: aircraft.lat, lon: aircraft.lon, zoom: Math.max(view?.zoom ?? 16, 15.5) };
-      if (!gestures.active) draw();
+      if (!gestures.active) { centerOnAircraft(); draw(); }
     },
     setTrack(segments) {
       trackSegments = Array.isArray(segments) ? segments.map(seg => seg.slice()) : [];
@@ -625,19 +651,16 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       inspectedTrafficKey = null;
       if (data) draw();
     },
-    follow(on) {
-      following = Boolean(on && aircraft);
-      if (following) setView({ lat: aircraft.lat, lon: aircraft.lon, zoom: Math.max(view?.zoom ?? 16, 16.5) });
-      return following;
-    },
-    get following() { return following; },
+    follow,
+    recenter: () => follow(true, 16.5),
+    get following() { return camera.active; },
     focusStand(query, options) {
       const previous = selectedStand;
       selectedStand = findStand(data?.stands ?? [], query, options);
-      if (selectedStand) {
+      if (selectedStand && options?.focus !== false) {
+        camera.set(false);
         setView({ lat: selectedStand.lat, lon: selectedStand.lon, zoom: Math.max(view?.zoom ?? 17, 17.2) });
-        following = false;
-      } else if (previous) draw();
+      } else if (selectedStand || previous) draw();
       return selectedStand;
     },
     focusTouchdown(point) {
@@ -645,7 +668,7 @@ export function createGroundMap({ box, canvas, onUserMove, onInspect }) {
       touchdown = point;
       if (point && frame) {
         selectedStand = null;
-        following = false;
+        camera.set(false);
         setView({ lat: point.lat, lon: point.lon, zoom: 17.5 });
       } else draw();
     },

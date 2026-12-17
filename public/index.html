@@ -502,9 +502,14 @@
       <button id="chart-aircraft-style" type="button" aria-label="Aircraft symbol" aria-controls="chart-symbol-menu" aria-expanded="false"></button>
       <div id="chart-symbol-menu" class="chart-symbol-menu" role="group" aria-label="Aircraft symbols" hidden></div>
     </div>
-    <button id="chart-follow" type="button" aria-label="Follow aircraft" title="Re-center and follow aircraft with auto-zoom" aria-pressed="false" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
-    </button>
+    <div class="map-follow-controls">
+      <button id="chart-follow" type="button" aria-label="Follow aircraft" title="Follow aircraft" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+      </button>
+      <button id="chart-recenter" type="button" title="Re-center and resume auto-zoom" aria-label="Re-center and resume auto-zoom" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v6h6M5 10a8 8 0 1 1 0 5"/><circle cx="13" cy="12" r="1"/></svg>
+      </button>
+    </div>
     <span class="chart-north" aria-label="North up">⌃<b>N</b></span>
     <button id="chart-zoom-in" type="button" aria-label="Zoom in">+</button>
     <button id="chart-zoom-out" type="button" aria-label="Zoom out">−</button>
@@ -574,9 +579,14 @@
     </div>
   </header>
   <div class="gm-map-tools" role="group" aria-label="Map controls">
-    <button id="gm-follow" type="button" title="Follow aircraft" aria-label="Follow aircraft" aria-pressed="false" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
-    </button>
+    <div class="map-follow-controls">
+      <button id="gm-follow" type="button" title="Follow aircraft" aria-label="Follow aircraft" aria-pressed="false" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></svg>
+      </button>
+      <button id="gm-recenter" type="button" title="Re-center" aria-label="Re-center" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v6h6M5 10a8 8 0 1 1 0 5"/><circle cx="13" cy="12" r="1"/></svg>
+      </button>
+    </div>
     <button id="gm-fit" type="button" title="Fit airport" aria-label="Fit airport">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12 0h4v-4"/><circle cx="12" cy="12" r="2"/></svg>
     </button>

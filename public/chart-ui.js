@@ -124,7 +124,10 @@ const map = createChartMap({
   onView: scheduleLayers,
   onTransform: view => radar.syncView(view, { settled: false }),
   onSettle: view => radar.syncView(view, { settled: true }),
-  onFollow: following => followToggle.setAttribute('aria-pressed', String(following)),
+  onFollow(following, adjusted) {
+    followToggle.setAttribute('aria-pressed', String(following));
+    $('chart-recenter').hidden = !adjusted;
+  },
   onInspect: showInspectCard,
 });
 setChartTheme(preferences.theme, false);
@@ -180,6 +183,7 @@ symbolMenu.onclick = event => {
   try { localStorage.setItem('akiefb-chart-aircraft-symbol', button.value); } catch { /* Keep this session's selection. */ }
 };
 followToggle.onclick = () => map.follow();
+$('chart-recenter').onclick = () => map.recenter();
 
 let showTrack = true;
 try {

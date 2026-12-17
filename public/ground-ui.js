@@ -25,9 +25,10 @@ let detailRequest = null;
 
 const map = createGroundMap({
   box: $('gm-map'), canvas: $('gm-canvas'),
-  onUserMove: () => {
-    autoFollowed = true;
-    $('gm-follow').setAttribute('aria-pressed', 'false');
+  onUserMove: () => { autoFollowed = true; },
+  onFollow(following, adjusted) {
+    $('gm-follow').setAttribute('aria-pressed', String(following));
+    $('gm-recenter').hidden = !adjusted;
   },
   onInspect: showTrafficInspect,
 });
@@ -456,6 +457,7 @@ $('gm-stand-form').onsubmit = event => {
   applyFocus();
 };
 $('gm-follow').onclick = () => $('gm-follow').setAttribute('aria-pressed', String(map.follow(!map.following)));
+$('gm-recenter').onclick = () => map.recenter();
 $('gm-fit').onclick = () => { map.fit(); $('gm-follow').setAttribute('aria-pressed', 'false'); };
 $('gm-zoom-in').onclick = () => map.zoomBy(1);
 $('gm-zoom-out').onclick = () => map.zoomBy(-1);

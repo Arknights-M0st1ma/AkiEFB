@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import * as ground from '../public/ground-model.js';
+import * as projection from '../public/map-projection.js';
 import { DARK, LIGHT, paletteFor } from '../public/map-palette.js';
 import { classifyAirportTraffic, paintTraffic, trafficColorsFor, trafficTargets } from '../public/traffic-display.js';
 
-function groundPage() {
+function groundPage(callbacks = {}) {
   const size = { width: 1024, height: 672 };
   const dataset = {};
   const draws = { paths: 0, copies: 0, reuses: 0, text: [] };
@@ -16,13 +17,13 @@ function groundPage() {
     fillText(text) { draws.text.push([text, this.fillStyle]); },
     measureText: () => ({ width: 20 }),
   }, { get: (obj, key) => obj[key] ?? (() => {}) });
-  let gestures, buffer;
+  let gestures, buffer, resize;
   const context = {
-    ...ground, paletteFor, window: { devicePixelRatio: 1 },
+    ...ground, ...projection, paletteFor, window: { devicePixelRatio: 1 },
     trafficTargets: () => [],
     paintTraffic(_ctx, _targets, options) { draws.obstacles = options.obstacles; },
     Path2D: class { moveTo() {} lineTo() {} closePath() {} },
-    ResizeObserver: class { observe() {} },
+    ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },
     document: {
       documentElement: { dataset }, fonts: { ready: Promise.resolve() }, addEventListener() {},
       createElement() {
@@ -33,14 +34,59 @@ function groundPage() {
   };
   const source = readFileSync(new URL('../public/ground-map.js', import.meta.url), 'utf8');
   runInNewContext(source.replace(/^import [^;]+;/gm, '').replace(/^export /gm, ''), context);
-  const map = context.createGroundMap({ box: { getBoundingClientRect: () => size }, canvas: { getContext: () => ctx } });
-  return { map, size, dataset, draws, buffer: () => buffer, getView: gestures.getView, drawView: gestures.drawView };
+  const map = context.createGroundMap({ box: { getBoundingClientRect: () => size }, canvas: { getContext: () => ctx }, ...callbacks });
+  return { map, size, dataset, draws, buffer: () => buffer, resize, ...gestures };
 }
 
 const apron = { g: { type: 'Polygon', coordinates: [[[9, 50], [9.01, 50], [9.01, 50.01], [9, 50]]] } };
 function airport(icao = 'TEST') {
   return { icao, airport: { lat: 50, lon: 9 }, stands: [{ name: 'A1', lat: 50, lon: 9 }], layout: { apronelement: [apron] } };
 }
+
+test('airport follow preserves a dragged offset and manual range through telemetry, layout and viewport changes', () => {
+  const states = [];
+  const { map, size, getView, onStart, drawView, settled, resize } = groundPage({ onFollow: (...args) => states.push(args) });
+  let plane = { lat: 50, lon: 9 };
+  map.setData(airport());
+  map.setAircraft(plane);
+  map.follow(true);
+  function drag(dx, dy) {
+    const { lat, lon, zoom } = getView();
+    const p = projection.project(lat, lon, zoom);
+    onStart();
+    drawView({ ...projection.unproject(p.x - dx, p.y - dy, zoom), zoom });
+    settled();
+  }
+  function checkOffset(x, y) {
+    const { lat, lon, zoom } = getView();
+    const p = projection.project(plane.lat, plane.lon, zoom);
+    const c = projection.project(lat, lon, zoom);
+    assert.ok(Math.abs(p.x - c.x - x) < .01 && Math.abs(p.y - c.y - y) < .01);
+  }
+  drag(size.width / 4, -size.height / 4);
+  assert.deepEqual(states.at(-1), [true, true]);
+  map.zoomBy(-4);
+  const range = getView().zoom;
+  map.setData(airport(), { preserveView: true });
+  map.focusStand('A1', { focus: false });
+  map.setAircraft(plane = { lat: 50.002, lon: 9.002 });
+  size.width = 720;
+  resize();
+  checkOffset(180, -size.height / 4);
+  assert.equal(getView().zoom, range);
+  map.recenter();
+  checkOffset(0, 0);
+  assert.equal(getView().zoom, 16.5);
+  assert.deepEqual(states.at(-1), [true, false]);
+  drag(400, 0);
+  assert.deepEqual(states.at(-1), [false, false]);
+  map.recenter();
+  map.focusStand('A1');
+  assert.equal(map.following, false);
+  map.recenter();
+  map.fit();
+  assert.equal(map.following, false);
+});
 
 test('airport signs keep runway, taxiway and stand labels distinct, with their measured bounds reserved for traffic', () => {
   const { map, draws, dataset, size } = groundPage();

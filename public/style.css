@@ -861,6 +861,9 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 #gm-stand{width:81px}
 .gm-status p{max-width:100%;padding:4px 8px;color:#cacaca;font-size:12px;overflow-wrap:anywhere}
 #gm-stand-state[data-state=found]{color:#ffdc96;border-color:#866d42}
+.map-follow-controls{position:relative}
+.map-follow-controls button:last-child{position:absolute;right:calc(100% + 5px);top:0}
+.map-follow-controls button[hidden]{display:none!important}
 .gm-map-tools{position:absolute;right:var(--gm-inset);bottom:var(--gm-inset);display:grid;gap:4px}
 .gm-map-tools button{display:grid;place-items:center;width:40px;min-height:40px;padding:0;font-size:21px}
 .gm-map-tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
