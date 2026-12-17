@@ -11,6 +11,8 @@ export function createTakeoffDetector() {
       onGround = groundSince = undefined;
       return false;
     }
+    // Preserve the last confirmed ground observation until OOOI accepts liftoff.
+    if (snapshot.live?.detection?.state === 'liftoff') return false;
     const now = sample.receivedAtMs;
     if (sample.onGround) {
       groundSince ??= now;

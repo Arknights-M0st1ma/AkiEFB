@@ -7,6 +7,21 @@ const telemetry = (onGround, receivedAtMs, fields = {}, fresh = true) => ({
   fresh, snapshot: { simulator: 'xplane', latest: { onGround, receivedAtMs, ...fields } },
 });
 
+test('MAP waits for liftoff confirmation when OOOI is available', () => {
+  const detect = createTakeoffDetector();
+  const pending = telemetry(false, 1000);
+  pending.snapshot.live = { detection: { state: 'liftoff' } };
+  assert.equal(detect(telemetry(true, 0)), false);
+  assert.equal(detect(pending), false);
+  assert.equal(detect(telemetry(true, 1050)), false);
+  pending.snapshot.latest.receivedAtMs = 1075;
+  assert.equal(detect(pending), false);
+  const confirmed = telemetry(false, 1100);
+  confirmed.snapshot.live = { detection: { state: 'airborne' } };
+  assert.equal(detect(confirmed), true);
+  assert.equal(detect(confirmed), false);
+});
+
 test('takeoff fires once, including when the pilot opens Airport Map again in flight', () => {
   const detect = createTakeoffDetector();
   assert.equal(detect(telemetry(false, 0)), false);

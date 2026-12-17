@@ -1,4 +1,4 @@
-import { TILE, project, unproject, wrapNear } from '/map-projection.js';
+import { TILE, createFollowCamera, project, unproject, wrapNear } from '/map-projection.js';
 import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { createChartPointIndex } from '/chart-density.js';
@@ -72,7 +72,8 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   let preset = 'high';
   let width = 0, height = 0, center, labelCandidates, routeCorridor, hitFeatures, sigwxCallouts;
   let fitOnResize = true;
-  let aircraft = null, aircraftStyle = 'jet', following = false, lastLayerView;
+  let aircraft = null, aircraftStyle = 'jet', lastLayerView;
+  const camera = createFollowCamera(onFollow);
   let zoomFrame = null, zoomTime = 0;
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
@@ -1291,22 +1292,14 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     onSettle?.(view);
   }
   function refresh() { draw(); notifyView(); }
-  function setFollowing(next) {
-    if (next === following) return;
-    following = next;
-    if (!next) {
-      cancelAnimationFrame(zoomFrame);
-      zoomFrame = null;
-    }
-    onFollow(next);
-  }
   function animateFollowZoom(now) {
     zoomFrame = null;
-    if (!following || !aircraft || !box.clientWidth) return;
+    if (!camera.autoZoom || gestures.active || !aircraft || !box.clientWidth) return;
     const target = aircraftZoom(aircraft);
     if (target == null || target === view.zoom) return;
     if (now - zoomTime >= 32) {
       view.zoom = easeAircraftZoom(view.zoom, target, Math.min(64, now - zoomTime));
+      centerOnAircraft();
       zoomTime = now;
       draw();
       if (view.zoom === target || Math.abs(view.zoom - (lastLayerView?.zoom ?? 0)) >= .4) notifyView();
@@ -1314,17 +1307,27 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     if (view.zoom !== target) zoomFrame = requestAnimationFrame(animateFollowZoom);
   }
   function queueFollowZoom() {
-    if (zoomFrame != null || !following || !aircraft) return;
+    if (zoomFrame != null || !camera.autoZoom || gestures.active || !aircraft) return;
     zoomTime = performance.now();
     zoomFrame = requestAnimationFrame(animateFollowZoom);
   }
   function centerOnAircraft() {
-    view = { ...view, lat: Math.max(-85, Math.min(85, aircraft.lat)), lon: wrapNear(aircraft.lon, view.lon) };
+    view = camera.center(view, aircraft, box.clientWidth, box.clientHeight);
+  }
+  function follow(next = !camera.active) {
+    gestures.finish();
+    camera.set(next && Boolean(aircraft));
+    if (camera.active) {
+      fitOnResize = false;
+      centerOnAircraft();
+      refresh();
+      queueFollowZoom();
+    }
   }
   function fit() {
     gestures.finish();
     if (!box.clientWidth || !box.clientHeight) return;
-    if (following && aircraft) { centerOnAircraft(); refresh(); return; }
+    if (camera.active && aircraft) { centerOnAircraft(); refresh(); return; }
     fitOnResize = true;
     view = { ...WORLD };
     const points = route.map(p => [p.lon, p.lat]);
@@ -1383,20 +1386,30 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   }
   const gestures = bindMapGestures(box, {
     getView: () => view, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
-    onStart: () => setFollowing(false),
+    onStart: () => camera.start(view, aircraft),
     onTap(x, y) {
       const feature = inspectAt(x, y);
+      if (['fix', 'route-fix', 'vor', 'ndb', 'airport', 'ils'].includes(feature?.kind)) camera.set(false);
       inspected = feature;
       draw();
       onInspect?.(feature);
     },
     drawView(next) { fitOnResize = false; view = next; draw(); },
-    settled: refresh,
+    settled() {
+      camera.settle(view, box.clientWidth, box.clientHeight);
+      centerOnAircraft();
+      refresh();
+      queueFollowZoom();
+    },
   });
   new ResizeObserver(() => {
     if (!box.clientWidth) return;
     if (fitOnResize) fit();
-    else refresh();
+    else {
+      if (!gestures.active) centerOnAircraft();
+      refresh();
+      queueFollowZoom();
+    }
   }).observe(box);
   return {
     draw,
@@ -1406,14 +1419,15 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       draw();
     },
     setAircraft(next) {
-      queueFollowZoom();
       if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading &&
           aircraft?.altitudeFt === next?.altitudeFt && aircraft?.speedKt === next?.speedKt) return;
       aircraft = next;
-      if (!aircraft) setFollowing(false);
-      if (following) centerOnAircraft();
+      if (!aircraft) camera.set(false);
+      if (gestures.active) return;
+      queueFollowZoom();
+      centerOnAircraft();
       draw();
-      if (!following) return;
+      if (!camera.active) return;
       const center = project(view.lat, view.lon, view.zoom);
       const last = lastLayerView && project(lastLayerView.lat, lastLayerView.lon, view.zoom);
       if (!last || Math.hypot(center.x - last.x, center.y - last.y) > Math.min(width, height) * .07) notifyView();
@@ -1422,16 +1436,8 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       aircraftStyle = style;
       draw();
     },
-    follow(next = !following) {
-      gestures.finish();
-      setFollowing(next && Boolean(aircraft));
-      if (following) {
-        fitOnResize = false;
-        centerOnAircraft();
-        refresh();
-        queueFollowZoom();
-      }
-    },
+    follow,
+    recenter: () => follow(true),
     setRoute(points, shapes, altnList = [], endpoints = []) {
       let previous = points[0]?.lon ?? 0;
       route = points.map(point => ({ ...point, lon: previous = wrapNear(point.lon, previous) }));
@@ -1535,14 +1541,15 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     clearInspection() { inspected = null; draw(); },
     zoom(delta) {
       gestures.finish();
-      setFollowing(false);
       fitOnResize = false;
+      camera.lockZoom();
       view.zoom = clampZoom(view.zoom + delta);
+      centerOnAircraft();
       refresh();
     },
     focus(point) {
       gestures.finish();
-      setFollowing(false);
+      camera.set(false);
       fitOnResize = false;
       selected = point;
       view = { lat: point.lat, lon: wrapNear(point.lon, view.lon), zoom: Math.max(point.terminalSide ? 8.5 : 5.5, view.zoom) };

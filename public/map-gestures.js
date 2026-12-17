@@ -1,6 +1,6 @@
-import { project, unproject } from '/map-projection.js';
+import { mapRotation, project, unproject } from '/map-projection.js';
 
-export function bindMapGestures(box, { getView, drawView, settled, onStart, onTap, minZoom, maxZoom }) {
+export function bindMapGestures(box, { getView, getBearing, drawView, settled, onStart, onTap, minZoom, maxZoom }) {
   const scene = box.querySelector('.map-scene');
   const pointers = new Map();
   let preview, rect, frame, wheelTimer, lastDraw, tapCandidate;
@@ -30,8 +30,9 @@ export function bindMapGestures(box, { getView, drawView, settled, onStart, onTa
     const scale = 2 ** (preview.zoom - current.zoom);
     const from = project(current.lat, current.lon, current.zoom);
     const to = project(preview.lat, preview.lon, preview.zoom);
-    const x = from.x * scale - to.x + rect.width / 2 * (1 - scale);
-    const y = from.y * scale - to.y + rect.height / 2 * (1 - scale);
+    const [dx, dy] = mapRotation(getBearing?.()).toScreen(from.x * scale - to.x, from.y * scale - to.y);
+    const x = dx + rect.width / 2 * (1 - scale);
+    const y = dy + rect.height / 2 * (1 - scale);
     // Refresh the scene occasionally when the preview exposes a large new area.
     if (now - lastDraw > 150 && (Math.abs(x) > rect.width * .15 ||
         Math.abs(y) > rect.height * .15 || scale < .85 || scale > 1.5)) {
@@ -54,8 +55,9 @@ export function bindMapGestures(box, { getView, drawView, settled, onStart, onTa
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
     const scale = 2 ** (zoom - view.zoom);
-    const next = unproject((center.x + from.x - x) * scale - (to.x - x),
-      (center.y + from.y - y) * scale - (to.y - y), zoom);
+    const [dx, dy] = mapRotation(getBearing?.()).fromScreen(
+      (from.x - x) * scale - (to.x - x), (from.y - y) * scale - (to.y - y));
+    const next = unproject(center.x * scale + dx, center.y * scale + dy, zoom);
     preview = { ...next, lat: Math.max(-85, Math.min(85, next.lat)), zoom };
     frame ??= requestAnimationFrame(paint);
   }

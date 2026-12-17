@@ -408,6 +408,11 @@ namespace AkiEFB.Bridge
             AddCabinRow("ana-international", "ANA International", "ANA");
             AddCabinRow("hk-express", "HK Express", "HKE");
             AddCabinRow("china-eastern", "China Eastern", "CES");
+            AddCabinRow("china-eastern-international", "China Eastern · Intl", "CES");
+            AddCabinRow("china-eastern-classic", "China Eastern · Intl Classic", "CES");
+            AddCabinRow("air-china", "Air China", "CCA");
+            AddCabinRow("china-southern", "China Southern", "CSN");
+            AddCabinRow("aeroflot", "Aeroflot", "AFL");
             AddCabinRow("cathay-pacific", "Cathay Pacific", "CPA");
             AddCabinRow("cathay-pacific-regional", "Cathay Pacific (Regional)", "CPA");
             AddCabinRow("lufthansa", "Lufthansa", "DLH");

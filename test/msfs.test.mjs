@@ -41,6 +41,7 @@ test('SimConnect samples drive the existing flight trackers and waiting clears l
   assert.equal(msfs.state().latest.landingLightsOn,false);
   assert.equal(msfs.state().live.events.out.simTimeSec,101);
   worker.send({...sample,simTimeSec:103,zuluTimeSec:1003,onGround:false,groundSpeedMps:60,landingLightsOn:true});
+  worker.send({...sample,simTimeSec:103.1,zuluTimeSec:1003.1,onGround:false,groundSpeedMps:61,landingLightsOn:true});
   assert.equal(msfs.state().latest.landingLightsOn,true);
   assert.equal(msfs.state().live.events.off.massKg,15000);
   worker.send({status:'waiting'});
@@ -108,6 +109,7 @@ test('VHHH -> RJCC MSFS flight still detects ON and IN after mid-flight SimConne
     // Continuous runway roll leading into liftoff (dt = 1s).
     worker.send(frame(63932724233, 7433, { onGround: true, parkingBrake: 0, groundSpeedMps: 75, engineN1: [95, 95] }));
     worker.send(frame(63932724234, 7434, { onGround: false, parkingBrake: 0, groundSpeedMps: 80, engineN1: [95, 95] }));
+    worker.send(frame(63932724234.1, 7434.1, { onGround: false, parkingBrake: 0, groundSpeedMps: 81, engineN1: [95, 95] }));
     assert.ok(msfs.state().live.events.off, `${timeSource}: OFF must be detected`);
 
     // 3. Three mid-flight MSFS SimConnect "waiting" interruptions over the East China Sea.

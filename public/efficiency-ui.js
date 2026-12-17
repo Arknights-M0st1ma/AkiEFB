@@ -54,7 +54,7 @@ $('xp-connect-form').onsubmit=e=>{e.preventDefault();action('connect',$('xp-host
 $('xp-disconnect').onclick=()=>action('disconnect');
 $('efficiency-start-form').onsubmit=e=>{e.preventDefault();const minutes=id=>$(id).value===''?null:Number($(id).value);action('start',{pilotId,flightKey:key(),references:{taxiMinutes:minutes('taxi-reference'),asmaMinutes:minutes('asma-reference'),source:$('reference-source').value}});};
 $('efficiency-out').onclick=()=>action('out');
-const events=new EventSource('/api/xplane/events');
+const events=new EventSource('/api/xplane/events?client=efb');
 export const TELEMETRY_EVENT = 'akiefb:telemetry';
 function renderTelemetry() {
   render();

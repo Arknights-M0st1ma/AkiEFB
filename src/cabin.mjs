@@ -5,18 +5,33 @@ import { cabinRules, CabinRules } from './cabin-rules.mjs';
 import { IN_CONFIRM_SECONDS, OutDetector, STOP_SPEED_MPS } from './flight-events.mjs';
 
 export const cabinPackNames = {
-  'jal-domestic': 'JAL Domestic 路 Inbound HND',
-  'jal-domestic-haneda-departure': 'JAL Domestic 路 From HND',
+  'jal-domestic': 'JAL Domestic · Inbound HND',
+  'jal-domestic-haneda-departure': 'JAL Domestic · Outbound HND',
   'jal-international': 'JAL International',
   'ana-domestic': 'ANA Domestic', 'ana-international': 'ANA International',
   'hk-express': 'HK Express', 'china-eastern': 'China Eastern',
+  'china-eastern-international': 'China Eastern · International',
+  'china-eastern-classic': 'China Eastern · Intl Classic',
+  'air-china': 'Air China',
+  'china-southern': 'China Southern',
+  'aeroflot': 'Aeroflot',
   'cathay-pacific': 'Cathay Pacific',
   'cathay-pacific-regional': 'Cathay Pacific (Regional)',
   'lufthansa': 'Lufthansa',
   'finnair': 'Finnair',
 };
 export const cabinMusic = ['music_boarding_iwill', 'music_soaring', 'music_deboarding_orchestral', 'music_deboarding_piano'];
-const anaMusic = ['music_boarding_another_sky', 'music_deboarding_pokemon'];
+const extraArrivalMusic = Array.from({ length: 8 }, (_, i) => i ? 'music_arrival_' + (i + 1) : 'music_arrival');
+const easternInternational = ['china-eastern-international', 'china-eastern-classic'];
+const easternPacks = ['china-eastern', ...easternInternational];
+const easternMusic = ['music_yulanfu', ...extraArrivalMusic, 'music_yulanfu'];
+const playlistPacks = new Set([...easternInternational, 'air-china', 'china-southern', 'aeroflot']);
+const rotatingArrivals = new Set([...playlistPacks, 'china-eastern', 'ana-domestic', 'ana-international']);
+const numberedTracks = phase => Array.from({ length: 15 }, (_, i) => `music_${phase}_${i + 2}`);
+const boardingExtras = numberedTracks('boarding');
+const arrivalTracks = ['music_arrival', ...numberedTracks('arrival')];
+const playlistTracks = first => [first, ...boardingExtras, ...arrivalTracks];
+const anaMusic = ['music_boarding_another_sky', 'music_deboarding_pokemon', 'music_boarding_another_sky', ...extraArrivalMusic];
 export const finnairMusic = [
   'music_finnair_before_the_doors_open',
   'music_finnair_little_traveller',
@@ -33,7 +48,9 @@ export const cabinPackMusic = {
   'ana-domestic': anaMusic,
   'ana-international': anaMusic,
   'hk-express': [],
-  'china-eastern': ['music_yulanfu', 'music_yulanfu'],
+  'china-eastern': easternMusic,
+  ...Object.fromEntries([...playlistPacks].map(id => [id,
+    playlistTracks(easternInternational.includes(id) ? 'music_yulanfu' : 'music_boarding')])),
   'cathay-pacific': ['music_boarding_song_of_cathay'],
   'cathay-pacific-regional': ['music_boarding_song_of_cathay'],
   // Boarding and de-boarding music recorded from Lufthansa's own theme.
@@ -90,12 +107,12 @@ export function createBridgeAudioPlayer({ url, token, fetcher = fetch, waitTimeo
   }
 
   return async function bridgePlay(file, signal, {
-    loop = false, volume = 0.8, masterVolume = defaultCabinVolume, ducked = false, setDuck, setVolume,
+    loop = false, playlist = false, volume = 0.8, masterVolume = defaultCabinVolume, ducked = false, setDuck, setVolume, setPause,
   } = {}) {
     if (signal?.aborted) return;
     const started = await requestJson('/audio/play', {
       method: 'POST',
-      body: { file, volume, masterVolume, loop: Boolean(loop), ducked: Boolean(ducked) },
+      body: { file, volume, masterVolume, loop: Boolean(loop && !playlist), ducked: Boolean(ducked) },
     });
     const trackId = started?.id;
     if (!trackId) throw new Error(started?.error || 'Bridge audio engine did not return a track id');
@@ -108,6 +125,9 @@ export function createBridgeAudioPlayer({ url, token, fetcher = fetch, waitTimeo
     };
 
     if (loop) setDuck?.(value => sendControl({ action: 'duck', ducked: Boolean(value) }));
+    if (loop) setPause?.(paused => requestJson('/audio/control', {
+      method: 'POST', body: { id: trackId, action: paused ? 'pause' : 'resume' }, signal: AbortSignal.timeout(2000),
+    }));
     setVolume?.(percent => sendControl({ action: 'volume', masterVolume: percent }));
 
     const waitAbort = new AbortController();
@@ -146,7 +166,7 @@ export function createBridgeAudioPlayer({ url, token, fetcher = fetch, waitTimeo
           throw error;
         }
         const state = status?.state;
-        if (state === 'ended' || state === 'stopped') return;
+        if (state === 'ended' || state === 'stopped') return state;
         if (state === 'error') {
           if (signal?.aborted) return;
           throw new Error(status.error || 'Windows could not play this announcement');
@@ -175,23 +195,95 @@ export function playOnPc(file, signal, options = {}) {
   return Promise.reject(new Error('Native cabin audio playback requires launching via AkiEFBBridge.exe'));
 }
 
+// Each group is interchangeable. Only fall back within the operating carrier.
+const airlinePacks = {
+  JAL: ['jal-domestic', 'jal-domestic-haneda-departure', 'jal-international'],
+  ANA: ['ana-domestic', 'ana-international'],
+  CPA: ['cathay-pacific', 'cathay-pacific-regional'],
+  HKE: ['hk-express'], CES: easternPacks, DLH: ['lufthansa'], FIN: ['finnair'],
+  AFL: ['aeroflot'], CCA: ['air-china'], CSN: ['china-southern'],
+};
+
+function packChoices({ airline, origin, destination }) {
+  const icao = String(typeof airline === 'string' ? airline : airline?.icao ?? '').trim().toUpperCase();
+  if (!Object.hasOwn(airlinePacks, icao)) return [];
+  const all = airlinePacks[icao];
+  const airports = [origin, destination].map(code => String(code ?? '').trim().toUpperCase());
+  if (icao === 'CES') {
+    // Mainland civil airport prefixes exclude Mongolia (ZM) and North Korea (ZK).
+    const known = airports.every(code => /^[A-Z]{4}$/.test(code) && code !== 'ZZZZ');
+    const mainland = airports.every(code => /^Z[BGHJLPSUWY]/.test(code));
+    const original = ['china-eastern'];
+    return known && !mainland ? [easternInternational, original] : [original, easternInternational];
+  }
+  if (icao !== 'JAL' && icao !== 'ANA') return [all];
+  if (!airports.every(code => /^[A-Z0-9]{4}$/.test(code))) return [all];
+  const domestic = all.filter(id => id.includes('-domestic'));
+  const international = all.filter(id => id.endsWith('-international'));
+  if (!airports.every(code => /^(?:RJ|RO)[A-Z]{2}$/.test(code))) return [international, domestic];
+  if (icao === 'JAL' && airports.includes('RJTT')) {
+    const preferred = airports[0] === 'RJTT' ? 'jal-domestic-haneda-departure' : 'jal-domestic';
+    return [[preferred], domestic.filter(id => id !== preferred), international];
+  }
+  return [domestic, international];
+}
+
 export class Cabin {
   constructor({ root = defaultRoot, play = playOnPc, random = Math.random } = {}) {
     this.root = root;
     this.play = play;
     this.random = random;
     this.pack = 'jal-domestic';
-    this.auto = false;
+    this.auto = true;
+    this.efbConnected = false;
     this.volume = defaultCabinVolume;
     this.musicVolume = defaultMusicVolume;
     this.rules = new CabinRules(cabinRules[this.pack], this.random);
     this.queue = [];
     this.previous = null;
     this.fadingMusic = new Set();
+    this.lastArrival = new Map();
+    this.musicHistory = new Map();
   }
   file(id) { return join(this.root, this.pack, 'audio', id + '.mp3'); }
   events(pack = this.pack) {
+    if (!pack) return [];
     return cabinRules[pack].map(([id]) => id).filter(id => existsSync(join(this.root, pack, 'audio', id + '.mp3')));
+  }
+  matchFlight(flight) {
+    this.pendingPacks = packChoices(flight);
+    this.checkPackAt = 0;
+    this.matchInstalledPack();
+  }
+  matchInstalledPack() {
+    if (!this.pendingPacks || Date.now() < this.checkPackAt) return;
+    for (const group of this.pendingPacks) {
+      const installed = group.filter(id => this.events(id).length);
+      if (!installed.length) continue;
+      this.setPack(installed.length === 1 ? installed[0] : installed[Math.floor(this.random() * installed.length)], true);
+      return;
+    }
+    // A matching package may be installed from the launcher after import.
+    this.setPack(null, true);
+    this.checkPackAt = Date.now() + 5000;
+  }
+  setPack(pack, fromOfp) {
+    this.packSelected = true;
+    this.packFromOfp = fromOfp;
+    if (pack || !this.pendingPacks?.length) this.pendingPacks = null;
+    this.checkPackAt = 0;
+    if (pack === this.pack) return;
+    this.stop();
+    this.stopMusic();
+    this.pack = pack;
+    this.previous = null;
+    const history = this.rules.serialize();
+    this.rules = new CabinRules(cabinRules[pack] ?? [], this.random);
+    if (this.flight && pack) {
+      this.rules.restore(history);
+      if (this.flight.out || this.flight.airborne) this.rules.skipDeparture();
+      this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+    }
   }
   upcoming(available = this.events()) {
     if (this.queue.length) return { id: this.queue[0].id, trigger: 'Queued · plays next', queued: true };
@@ -204,8 +296,10 @@ export class Cabin {
     });
   }
   state() {
+    this.matchInstalledPack();
     const events = this.events();
     return {
+      packFromOfp: Boolean(this.pack && this.packFromOfp),
       pack: this.pack, packs: Object.entries(cabinPackNames).map(([id, name]) => ({ id, name })),
       events, auto: this.auto,
       previous: this.previous ?? null,
@@ -225,24 +319,17 @@ export class Cabin {
   command(body) {
     switch (body.action) {
       case 'pack':
-        if (!Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
-        if (body.pack !== this.pack) {
-          this.stop();
-          this.stopMusic();
-          this.pack = body.pack;
-          this.auto = false;
-          this.previous = null;
-          this.rules = new CabinRules(cabinRules[this.pack], this.random);
-          if (this.flight) this.updateMusic(this.snapshot, cabinSample(this.snapshot));
-        }
+        if (typeof body.pack !== 'string' || !Object.hasOwn(cabinPackNames, body.pack)) throw new Error('Unknown cabin pack');
+        this.setPack(body.pack, false);
         break;
       case 'start':
         this.startFlight();
         break;
       case 'auto':
         if (typeof body.enabled !== 'boolean') throw new Error('Choose Manual or Auto');
-        if (body.enabled && !this.events().length) throw new Error('Install a cabin pack first');
         this.auto = body.enabled;
+        this.autoStartHeld = false;
+        this.startSample = null;
         this.rules.gap();
         if (!this.auto) this.queue = this.queue.filter(item => !item.auto);
         else if (this.flight) this.update(this.snapshot);
@@ -261,8 +348,10 @@ export class Cabin {
         this.toggleMusic(body.enabled);
         break;
       case 'stop':
+        if (!this.flight && this.flightKey) this.autoStartHeld = true;
         this.stop();
         if (this.music) this.flight.mutedPhase = this.music.phase;
+        if (this.flight?.arrivalWaiting) this.flight.mutedPhase = 'arrival';
         this.stopMusic();
         break;
       default: throw new Error('Unknown cabin command');
@@ -289,6 +378,7 @@ export class Cabin {
   toggleMusic(enabled) {
     if (typeof enabled !== 'boolean') throw new Error('Choose whether the background music plays');
     if (!this.flight) throw new Error('Start the flight first');
+    if (enabled && this.flight.arrivalWaiting && this.current) throw new Error('Wait for the announcement to finish');
     if (!enabled) {
       if (this.music) this.flight.mutedPhase = this.music.phase;
       this.stopMusic();
@@ -310,25 +400,74 @@ export class Cabin {
     return this.current?.pack === id || this.music?.pack === id
       || [...this.fadingMusic].some(music => music.pack === id);
   }
-  startFlight() {
+  setEfbConnected(connected) {
+    this.efbConnected = connected;
+    if (!connected) this.startSample = null;
+  }
+  canStart(state, sample) {
+    // A connected simulator may still be loading or replaying a frozen menu frame.
+    // Require two distinct advancing cockpit samples from the same active flight.
+    const previous = this.startSample;
+    this.startSample = null;
+    if (!this.auto || this.autoStartHeld || !this.efbConnected || !state.flightId || !this.flightKey
+      || state.recovery || state.live.events?.in || this.current || !sample || typeof sample.onGround !== 'boolean'
+      || !Number.isFinite(sample.simTimeSec) || sample.simTimeSec < 0
+      || !Number.isFinite(sample.totalMassKg) || sample.totalMassKg <= 0
+      || !Number.isFinite(sample.groundSpeedMps) || sample.groundSpeedMps < 0
+      || !Number.isFinite(sample.latitude) || !Number.isFinite(sample.longitude)
+      || Math.abs(sample.latitude) > 90 || Math.abs(sample.longitude) > 180
+      || !(sample.latitude || sample.longitude)) return false;
+    this.startSample = sample;
+    if (!previous || sample.simTimeSec <= previous.simTimeSec || sample.receivedAtMs <= previous.receivedAtMs
+      || sample.receivedAtMs - previous.receivedAtMs > 5000) return false;
+    if (Date.now() < this.checkPackAt) return false;
+    if (!this.events().length) {
+      // Check for a first install occasionally, never replace an explicit selection.
+      const fallback = !this.packSelected && Object.keys(cabinPackNames).find(id => this.events(id).length);
+      if (!fallback) {
+        this.checkPackAt = Date.now() + 5000;
+        return false;
+      }
+      this.command({ action: 'pack', pack: fallback });
+    }
+    return true;
+  }
+  startFlight(automatic = false) {
     if (!this.flightKey) throw new Error('Load a flight plan first');
+    if (!this.pack) throw new Error('Choose an installed voice pack first');
     if (this.flight) return;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
-    // Telemetry may already contain events recorded before the cabin session.
-    this.flight = { eventsAtStart: { ...this.snapshot.live.events } };
+    const events = this.snapshot.live.events ?? {};
+    this.startSample = null;
+    this.autoStartHeld = false;
+    if (automatic) {
+      // A late connection must not replay the gate or pushback sequence.
+      const airborne = Boolean(events.off || events.on || !this.snapshot.latest.onGround);
+      const out = Boolean(events.out || airborne);
+      this.flight = { eventsAtStart: {}, out, airborne };
+      this.rules.airborne = airborne;
+      if (out) this.rules.skipDeparture();
+      for (const id of this.rules.played) this.rules.fired.add(id);
+    } else {
+      this.rules = new CabinRules(cabinRules[this.pack], this.random);
+      this.flight = { eventsAtStart: { ...events } };
+    }
     this.update(this.snapshot);
   }
   resetFlight() {
     this.stop();
     this.stopMusic();
     this.flight = null;
+    this.startSample = null;
+    this.autoStartHeld = false;
     this.previous = null;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    this.rules = new CabinRules(cabinRules[this.pack] ?? [], this.random);
   }
   serialize() {
     return {
       pack: this.pack,
+      packFromOfp: Boolean(this.packFromOfp),
       auto: this.auto,
+      autoStartHeld: Boolean(this.autoStartHeld),
       previous: this.previous ?? null,
       flightKey: this.flightKey ?? null,
       simulator: this.simulator ?? null,
@@ -353,11 +492,14 @@ export class Cabin {
     if (!saved || typeof saved !== 'object') return;
     if (typeof saved.pack === 'string' && Object.hasOwn(cabinPackNames, saved.pack)) {
       this.pack = saved.pack;
+      this.packSelected = true;
+      this.packFromOfp = Boolean(saved.packFromOfp);
+      this.pendingPacks = null;
     }
     this.flightKey = typeof saved.flightKey === 'string' ? saved.flightKey : (snapshot?.live?.flightKey ?? null);
     this.simulator = typeof saved.simulator === 'string' ? saved.simulator : (snapshot?.simulator ?? null);
     this.previous = typeof saved.previous === 'string' ? saved.previous : null;
-    this.rules = new CabinRules(cabinRules[this.pack], this.random);
+    this.rules = new CabinRules(cabinRules[this.pack] ?? [], this.random);
     if (saved.rules) this.rules.restore(saved.rules);
     if (saved.flight && typeof saved.flight === 'object') {
       this.flight = {
@@ -375,7 +517,9 @@ export class Cabin {
     } else {
       this.flight = null;
     }
-    this.auto = Boolean(saved.auto) && this.events().length > 0;
+    if (typeof saved.auto === 'boolean') this.auto = saved.auto;
+    this.autoStartHeld = Boolean(saved.autoStartHeld);
+    this.startSample = null;
     this.rules.gap();
     if (snapshot) this.snapshot = snapshot;
   }
@@ -385,9 +529,46 @@ export class Cabin {
     this.music.controller.abort();
     this.music = null;
   }
+  pauseArrival(music, paused) {
+    if (Boolean(music.paused) === paused) return music.control;
+    music.paused = paused;
+    // Serialize rapid pause/resume requests. Wait for the Bridge before starting PA.
+    music.control = Promise.resolve(music.control).then(async () => {
+      if (this.music !== music) return;
+      try {
+        if (music.pause) return await music.pause(paused);
+      } catch { /* An older player may not support pause. Stop the bed first. */ }
+      if (this.music === music) this.stopMusic();
+      await music.ended;
+    });
+    return music.control;
+  }
+  playlistTrack(phase, first, saved) {
+    const ids = phase === 'boarding' ? [first, ...boardingExtras] : arrivalTracks;
+    const available = ids.filter(id => existsSync(this.file(id)));
+    if (phase === 'arrival' && !available.length && existsSync(this.file(first))) available.push(first);
+    if (!available.length) return {};
+    const key = this.pack + '/' + phase;
+    const history = this.musicHistory.get(key) ?? [];
+    let choices = available.filter(id => !history.includes(id));
+    if (!choices.length) {
+      const last = history.at(-1);
+      history.length = 0;
+      choices = available.length > 1 ? available.filter(id => id !== last) : available;
+    }
+    const track = available.includes(saved) ? saved : choices[Math.floor(this.random() * choices.length)];
+    if (!history.includes(track)) history.push(track);
+    this.musicHistory.set(key, history);
+    return { track, playlist: available.length > 1 };
+  }
   updateMusic(state, sample, { force = false } = {}) {
     const flight = this.flight;
     if (!sample) {
+      if (this.music?.exclusive) {
+        flight.shutdownAt = null;
+        this.pauseArrival(this.music, true);
+        return;
+      }
       flight.touchdownAt = flight.shutdownAt = null;
       this.stopMusic();
       return;
@@ -398,8 +579,9 @@ export class Cabin {
     flight.lastSimTime = time;
     flight.outDetector ??= new OutDetector();
     const outRolled = Boolean(flight.outDetector.update(sample));
-    flight.boardingClosed ||= flight.out || Boolean(observed('off') || !sample.onGround || outRolled);
-    flight.airborne ||= Boolean(observed('off') || !sample.onGround);
+    // ON is conclusive even if a telemetry gap covered the entire airborne segment.
+    flight.airborne ||= Boolean(observed('off') || observed('on') || !sample.onGround);
+    flight.boardingClosed ||= flight.out || flight.airborne || outRolled;
     if (sample.onGround && flight.airborne) flight.touchdownAt ??= time;
     else flight.touchdownAt = null;
     const confirmedTouchdown = flight.touchdownAt != null && time - flight.touchdownAt >= 3;
@@ -410,6 +592,8 @@ export class Cabin {
     const confirmedShutdown = flight.shutdownAt != null && time - flight.shutdownAt >= IN_CONFIRM_SECONDS;
     flight.finished ||= flight.airborne && Boolean(observed('in') || confirmedShutdown);
     const phase = flight.finished ? null : landed ? 'arrival' : flight.boardingClosed ? null : 'boarding';
+    const exclusive = phase === 'arrival' && rotatingArrivals.has(this.pack);
+    flight.arrivalWaiting = false;
     const packTracks = cabinPackMusic[this.pack] ?? [];
     const sharedPool = cabinRandomPoolPacks.has(this.pack);
     const [boardingMusic, ...arrivalMusic] = packTracks;
@@ -421,8 +605,26 @@ export class Cabin {
       this.stopMusic();
       return;
     }
-    let track;
-    if (sharedPool) {
+    if (exclusive) {
+      if (this.music?.exclusive) {
+        if (!this.current) this.pauseArrival(this.music, false);
+        return;
+      }
+      this.stopMusic();
+      // Let the actual landing announcement finish. An absent clip never blocks music.
+      if (this.current || this.queue.length || (!force && this.auto && !this.rules.fired.has('landed')
+        && existsSync(this.file('landed')))) {
+        flight.arrivalWaiting = true;
+        return;
+      }
+    }
+    let track, playlist = false;
+    if (playlistPacks.has(this.pack)) {
+      if (this.music?.phase === phase && this.music.pack === this.pack) return;
+      const field = phase === 'boarding' ? 'boardingTrack' : 'arrivalTrack';
+      ({ track, playlist } = this.playlistTrack(phase, boardingMusic, flight[field]));
+      flight[field] = track;
+    } else if (sharedPool) {
       const available = packTracks.filter(id => existsSync(this.file(id)));
       const pickDistinct = exclude => {
         const candidates = available.length > 1 && exclude ? available.filter(id => id !== exclude) : available;
@@ -441,34 +643,53 @@ export class Cabin {
       }
     } else {
       if (phase === 'arrival' && (!flight.arrivalTrack || !arrivalMusic.includes(flight.arrivalTrack) || !existsSync(this.file(flight.arrivalTrack)))) {
-        const available = arrivalMusic.filter(id => existsSync(this.file(id)));
+        let available = arrivalMusic.filter(id => existsSync(this.file(id)));
+        if (exclusive && available.length > 1) {
+          // Prefer dedicated deboarding recordings. Legacy ANA packs only have
+          // one, so allow the boarding version as their second selection.
+          if (this.pack === 'china-eastern' || available.length > 2) {
+            available = available.filter(id => id !== boardingMusic);
+          }
+          if (available.length > 1) available = available.filter(id => id !== this.lastArrival.get(this.pack));
+        }
         flight.arrivalTrack = available[Math.floor(this.random() * available.length)];
       }
       track = phase === 'boarding' ? boardingMusic : flight.arrivalTrack;
     }
     if (!track || !existsSync(this.file(track))) {
-      flight.error = phase === 'boarding' ? 'Boarding music is missing from this voice pack.' : 'Arrival music is missing from this voice pack.';
+      flight.error = exclusive ? null : phase === 'boarding' ? 'Boarding music is missing from this voice pack.' : 'Arrival music is missing from this voice pack.';
       this.stopMusic();
       return;
     }
     if (this.music?.phase === phase && this.music.pack === this.pack) return;
     this.stopMusic();
-    if (flight.failed?.pack === this.pack && flight.failed.track === track) {
+    if (flight.failed?.pack === this.pack && flight.failed.track === track && flight.failed.phase === phase) {
       flight.error = 'Windows could not play the background music.';
       return;
     }
     flight.error = null;
     if (this.fadingMusic.size && !force) return;
     const controller = new AbortController();
-    const music = this.music = { phase, pack: this.pack, controller };
-    void this.play(this.file(track), controller.signal, {
-      loop: true, volume: musicGainFor(this.pack, phase), masterVolume: this.musicPercent(), ducked: !!this.current,
+    if (exclusive) this.lastArrival.set(this.pack, track);
+    const music = this.music = { phase, pack: this.pack, controller, exclusive };
+    let advance = false;
+    music.ended = this.play(this.file(track), controller.signal, {
+      loop: true, playlist, volume: musicGainFor(this.pack, phase), masterVolume: this.musicPercent(), ducked: !!this.current,
       setDuck: duck => { music.duck = duck; },
+      setPause: pause => { music.pause = pause; },
       setVolume: update => { music.setVolume = update; },
+    }).then(state => {
+      advance = playlist && state === 'ended';
     }).finally(() => {
       this.fadingMusic.delete(music);
       if (this.music !== music) return;
       this.music = null;
+      if (advance) {
+        flight[phase === 'boarding' ? 'boardingTrack' : 'arrivalTrack'] = null;
+        if (flight.musicRetries) flight.musicRetries[phase] = 0;
+        this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+        return;
+      }
       // A looping track that ended on its own stopped for a reason the cabin can recover
       // from (the player finished the file early, or lost it). Restart it while the phase
       // still wants music, and only report an error once the retries are spent.
@@ -479,7 +700,7 @@ export class Cabin {
         this.updateMusic(this.snapshot, cabinSample(this.snapshot));
         return;
       }
-      flight.failed = { pack: music.pack, track };
+      flight.failed = { pack: music.pack, track, phase };
       flight.error = 'Windows could not play the background music.';
     }).catch(error => console.warn('Cabin background music:', error.message));
   }
@@ -491,10 +712,20 @@ export class Cabin {
       this.flightKey = flightKey;
       this.simulator = state.simulator;
     }
-    if (!this.flight) return;
     const sample = cabinSample(state);
+    // Keep boarding intact while OOOI rejects a transient airborne sensor frame.
+    if (sample && state.live?.detection?.state === 'liftoff') {
+      this.startSample = null;
+      return;
+    }
+    if (!this.flight) {
+      this.matchInstalledPack();
+      if (this.canStart(state, sample)) this.startFlight(true);
+      return;
+    }
     if (sample && sample.simTimeSec < this.flight.lastSimTime) {
       this.resetFlight();
+      this.autoStartHeld = true;
       return;
     }
     const out = state.live?.events?.out;
@@ -505,6 +736,10 @@ export class Cabin {
       return;
     }
     if (this.flight.out && !this.rules.out) this.skipBoarding();
+    if (this.flight.airborne && !this.rules.airborne && sample.onGround) {
+      this.rules.airborne = true;
+      this.rules.skipDeparture();
+    }
     const boardingClosed = this.flight.doorsClosed || this.flight.airborne;
     for (const id of this.rules.update(sample, { out: this.flight.out, boardingClosed })) {
       // A pack without this track, or a player that refuses it, must not wedge the
@@ -532,7 +767,11 @@ export class Cabin {
     }
     const controller = new AbortController(), rules = this.rules;
     const current = this.current = { id, controller, pack: this.pack };
-    this.music?.duck?.(true);
+    if (!auto && id === 'landed' && this.flight?.airborne && this.snapshot?.latest?.onGround) {
+      rules.fired.add(id);
+    }
+    const arrival = this.music?.exclusive ? this.music : null;
+    if (!arrival) this.music?.duck?.(true);
     if (id === 'doors_closed' && this.flight) {
       this.flight.doorsClosed = true;
       // The boarding music keeps playing until the aircraft moves. Real cabins fade the
@@ -540,6 +779,8 @@ export class Cabin {
       // the boarding cues are done.
     }
     try {
+      if (arrival) await this.pauseArrival(arrival, true);
+      if (controller.signal.aborted) return;
       await this.play(this.file(id), controller.signal, {
         masterVolume: this.volume, setVolume: update => { current.setVolume = update; },
       });
@@ -556,7 +797,9 @@ export class Cabin {
     } finally {
       this.current = null;
       this.next();
-      if (!this.current) this.music?.duck?.(false);
+      if (!this.current && (this.music?.exclusive || this.flight?.arrivalWaiting)) {
+        this.updateMusic(this.snapshot, cabinSample(this.snapshot));
+      } else if (!this.current) this.music?.duck?.(false);
     }
   }
 }

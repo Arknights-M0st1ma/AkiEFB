@@ -14,6 +14,8 @@ import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
 import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createTakeoffDetector } from '/chart-flight.js';
+import { createMapArrival } from '/map-arrival.js';
+import { liveFlightKey } from '/live-ui.js';
 import { createVersionMonitor, formatVersionUpdateMessage, performCacheBypassReload } from '/version-check.js';
 import { bindUpdateTour } from '/update-tour.js';
 import { simulatorLabel } from '/data-source.js';
@@ -259,12 +261,15 @@ function clearPlan() {
   atsTokens=[];atsRouteText='';atsSignature=null;markedCount=0;
   $('notepad').value='';brand();
 }
+const mapArrival = createMapArrival();
 const flightSetup = bindFlightSetup({
   changeFlight(flight, seenEvents) {
     pilotId = flight?.pilotId ?? null;
+    mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
     if (flight) render(flight.plan);
     else clearPlan();
     setOooiFlight(flight, seenEvents);
+    queueMicrotask(syncMapArrival);
   },
   setStatus: state,
 });
@@ -400,10 +405,13 @@ function isAircraftOnGround() {
 document.querySelectorAll('[data-view]').forEach(button => {
   button.onclick = () => {
     const target = button.dataset.view;
-    if (target === 'chart' && activeView !== 'chart' && activeView !== 'ground' && isAircraftOnGround()) {
-      openGround({ autoGround: true });
-      return;
+    if (target === 'chart' && activeView !== 'chart' && activeView !== 'ground') {
+      const arrival = mapArrival.takeArrival(true);
+      if (arrival) return openGround(arrival);
+      if (mapArrival.mode === 'ground') return openGround();
+      if (!mapArrival.mode && isAircraftOnGround()) return openGround({ autoGround: true });
     }
+    if (target === 'chart') mapArrival.select('chart');
     showView(target);
   };
 });
@@ -420,6 +428,7 @@ $('checklist-back').onclick=()=>{showView('overview');$('checklist-open').focus(
 refreshDocs({ localOnly: true });
 $('airport-open').onclick=()=>showView('arrival');
 function openGround(airportRole) {
+  mapArrival.select('ground');
   showView('ground',airportRole);
   $('gm-chart').focus();
 }
@@ -428,10 +437,21 @@ document.addEventListener('akiefb:open-ground',event=>openGround(event.detail));
 $('dep-airport-map').onclick=()=>openGround('DEP');
 $('arr-airport-map').onclick=()=>openGround('ARR');
 $('ops-airport-map').onclick=()=>{const touchdown=opsTouchdown();if(touchdown)openGround(touchdown);};
-$('gm-chart').onclick=()=>{showView('chart');$('chart-airport').focus();};
+$('gm-chart').onclick=()=>{mapArrival.select('chart');showView('chart');$('chart-airport').focus();};
 const detectMapTakeoff = createTakeoffDetector();
+function syncMapArrival() {
+  mapArrival.observe(currentLive().snapshot);
+  if (document.hidden || (activeView !== 'chart' && activeView !== 'ground')) return;
+  const arrival = mapArrival.takeArrival();
+  if (arrival) showView('ground', arrival);
+}
+document.addEventListener('visibilitychange', syncMapArrival);
 document.addEventListener(TELEMETRY_EVENT, () => {
-  if (detectMapTakeoff(currentLive()) && activeView === 'ground') showView('chart');
+  if (detectMapTakeoff(currentLive()) && activeView === 'ground') {
+    mapArrival.select('chart');
+    showView('chart');
+  }
+  syncMapArrival();
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || $('settings-dialog').open || $('flight-setup-dialog').open || $('flight-recovery-dialog').open || $('oooi-dialog').open || $('checklist-reminder-dialog')?.open) return;

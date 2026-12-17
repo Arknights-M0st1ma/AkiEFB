@@ -1,5 +1,5 @@
 // Pure helpers for airport map projection, runways, stands and labels.
-import { TILE, project, unproject } from './map-projection.js';
+import { TILE, mapRotation, project, unproject } from './map-projection.js';
 
 /** Geometry is stored in Web Mercator pixels at this zoom, relative to the airport, so Path2D keeps full precision. */
 export const REF_ZOOM = 20;
@@ -88,9 +88,11 @@ export function findStand(stands, query, { partial = true } = {}) {
 }
 
 /** View {lat, lon, zoom} that fits local bounds into a width × height box with padding. */
-export function fitView(frame, bounds, width, height, { padding = 28, maxZoom = 18.5, minZoom = 11 } = {}) {
+export function fitView(frame, bounds, width, height, { padding = 28, maxZoom = 18.5, minZoom = 11, bearing = 0 } = {}) {
   const w = Math.max(1, bounds.maxX - bounds.minX), h = Math.max(1, bounds.maxY - bounds.minY);
-  const scale = Math.min(Math.max(1, width - padding * 2) / w, Math.max(1, height - padding * 2) / h);
+  const { cos, sin } = mapRotation(bearing);
+  const scale = Math.min(Math.max(1, width - padding * 2) / (w * Math.abs(cos) + h * Math.abs(sin)),
+    Math.max(1, height - padding * 2) / (w * Math.abs(sin) + h * Math.abs(cos)));
   const zoom = Math.max(minZoom, Math.min(maxZoom, REF_ZOOM + Math.log2(scale)));
   const center = frame.toGeo((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2);
   return { lat: center.lat, lon: center.lon, zoom };

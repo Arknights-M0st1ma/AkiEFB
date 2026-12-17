@@ -4,7 +4,7 @@
 export const pngLogos = Object.freeze(['ADO', 'SKY']);
 
 export const nightLogos = Object.freeze([
-  'AFL', 'AFR', 'BAW', 'CCA', 'CPA', 'CSN', 'DAL', 'DKH', 'DLH', 'FIN', 'JAL', 'KLM', 'SIA', 'UAL',
+  'AFL', 'AFR', 'BAW', 'CCA', 'CES', 'CPA', 'CSN', 'DAL', 'DKH', 'DLH', 'FIN', 'JAL', 'KLM', 'SIA', 'UAL',
 ]);
 
 // Unambiguous 2-letter IATA designators for bundled airline marks so SimBrief OFPs

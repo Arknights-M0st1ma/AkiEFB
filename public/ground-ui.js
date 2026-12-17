@@ -22,15 +22,39 @@ const visible = () => !$('ground-view').hidden;
 let plan = null, airport = '', role = '', customAirport = '', data = null, loading = false, request = 0, loadError = '';
 let autoPicked = false, autoFollowed = false, linkedBay = '', manualStand = '', touchdown = null;
 let detailRequest = null;
+let arrivalFollow = false;
 
 const map = createGroundMap({
   box: $('gm-map'), canvas: $('gm-canvas'),
-  onUserMove: () => {
-    autoFollowed = true;
-    $('gm-follow').setAttribute('aria-pressed', 'false');
+  onUserMove: () => { autoFollowed = true; },
+  onFollow(following, adjusted) {
+    $('gm-follow').setAttribute('aria-pressed', String(following));
+    $('gm-recenter').hidden = !adjusted;
   },
   onInspect: showTrafficInspect,
+  onStand(stand) {
+    autoFollowed = true;
+    touchdown = null;
+    manualStand = $('gm-stand').value = standIdent(stand.name);
+    showStand(stand, manualStand, 'Stand');
+  },
+  onHeading(requested, active) {
+    const button = $('gm-heading');
+    button.setAttribute('aria-pressed', String(requested));
+    button.toggleAttribute('data-waiting', requested && !active);
+    button.textContent = active ? 'HDG ↑' : 'N ↑';
+    button.title = active ? 'Heading up · Switch to north up'
+      : requested ? 'North up · Waiting for true heading' : 'North up · Switch to heading up';
+  },
 });
+
+const headingKey = 'akiefb-ground-heading-up';
+try { map.setHeadingUp(localStorage.getItem(headingKey) === 'true'); } catch { /* Session only. */ }
+$('gm-heading').onclick = () => {
+  const enabled = $('gm-heading').getAttribute('aria-pressed') !== 'true';
+  map.setHeadingUp(enabled);
+  try { localStorage.setItem(headingKey, String(enabled)); } catch { /* Session only. */ }
+};
 
 const gmTrackToggle = $('gm-track');
 const gmTrafficToggle = $('gm-traffic');
@@ -227,7 +251,7 @@ function liveAircraft() {
   const latest = fresh ? snapshot?.latest : null;
   if (!latest || !finite(latest.latitude) || !finite(latest.longitude)) return null;
   return {
-    lat: latest.latitude, lon: latest.longitude, headingTrue: finite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : 0,
+    lat: latest.latitude, lon: latest.longitude, headingTrue: finite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null,
     label: plan?.flight?.airline?.callsign || plan?.flight?.number || 'OWN',
   };
 }
@@ -386,14 +410,17 @@ function applyStand() {
   }
   const query = manualStand || bay;
   const prefix = manualStand ? 'Stand' : `${role} bay`;
-  const stand = map.focusStand(query, { partial: Boolean(manualStand) });
+  const focus = !arrivalFollow || Boolean(manualStand);
+  const stand = map.focusStand(query, { partial: Boolean(manualStand), focus });
+  showStand(stand, query, prefix);
+  if (focus && stand) autoFollowed = true;
+}
+
+function showStand(stand, query, prefix) {
+  const out = $('gm-stand-state');
   out.hidden = !query;
   out.dataset.state = stand ? 'found' : 'missing';
   out.textContent = stand ? `${prefix} ${standIdent(stand.name)}` : `${prefix} ${query.toUpperCase()} · No match`;
-  if (stand) {
-    autoFollowed = true;
-    $('gm-follow').setAttribute('aria-pressed', 'false');
-  }
 }
 
 function applyFocus() {
@@ -404,7 +431,9 @@ function applyFocus() {
   } else applyStand();
 }
 
-function selectStation(station, marker = null) {
+function selectStation(station, marker = null, followArrival = false) {
+  arrivalFollow = followArrival;
+  if (followArrival) autoFollowed = false;
   const icao = station?.icao ?? '';
   role = station?.role ?? '';
   autoPicked = true;
@@ -456,6 +485,7 @@ $('gm-stand-form').onsubmit = event => {
   applyFocus();
 };
 $('gm-follow').onclick = () => $('gm-follow').setAttribute('aria-pressed', String(map.follow(!map.following)));
+$('gm-recenter').onclick = () => map.recenter();
 $('gm-fit').onclick = () => { map.fit(); $('gm-follow').setAttribute('aria-pressed', 'false'); };
 $('gm-zoom-in').onclick = () => map.zoomBy(1);
 $('gm-zoom-out').onclick = () => map.zoomBy(-1);
@@ -474,6 +504,17 @@ export function suspendGround() {
 export function refreshGround(airportRole) {
   syncGroundTrafficControls();
   if (gmTrackVersion === null) void loadGroundTrack();
+  if (airportRole?.autoArrival) {
+    const arrival = stations().find(item => item.role === 'ARR' && item.icao === airportRole.autoArrival);
+    if (arrival) selectStation(arrival, null, true);
+    return;
+  }
+  if (typeof airportRole === 'string' && icaoPattern.test(airportRole)) {
+    const station = stations().find(item => item.icao === airportRole);
+    if (!station) customAirport = airportRole;
+    selectStation(station ?? { icao: airportRole });
+    return;
+  }
   if (airportRole?.autoGround) {
     const near = defaultStation();
     if (near && (near.icao !== airport || !autoPicked)) {
