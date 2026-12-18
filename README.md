@@ -4,24 +4,29 @@
 
 # AkiEFB
 
-**A desktop-bridged iPad & web electronic flight bag for X-Plane 12 and Microsoft Flight Simulator 2024.**
+**A desktop-bridged iPad & web Electronic Flight Bag for MSFS 2020/2024 and X-Plane 12.**
 
-[![Release](https://img.shields.io/github/v/release/Arknights-M0st1ma/AkiEFB?style=flat-square&label=release)](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Arknights-M0st1ma/AkiEFB?style=flat-square&label=release)](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/Arknights-M0st1ma/AkiEFB/release.yml?style=flat-square&label=build)](https://github.com/Arknights-M0st1ma/AkiEFB/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20iPad%20%2F%20Web-4a5568?style=flat-square)](#system-requirements)
-[![Simulators](https://img.shields.io/badge/simulators-X--Plane%2012%20%7C%20MSFS%202024-2b6cb0?style=flat-square)](#supported-simulators)
+[![Tests](https://img.shields.io/badge/tests-627%20passing-2ea043?style=flat-square)](#testing--contributing)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20iPad%20%2F%20Web-4a5568?style=flat-square)](#getting-started--installation)
+[![Simulators](https://img.shields.io/badge/simulators-MSFS%202020%2F2024%20%7C%20X--Plane%2012-2b6cb0?style=flat-square)](#supported-simulators)
 
 </div>
 
 ---
 
-AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a touch-friendly web EFB designed for iPad and desktop browsers. It imports your SimBrief operational flight plan, streams live telemetry from X-Plane 12 or MSFS 2024, and brings interactive fleet checklists, environmental icing advisories, Aero Chart Pro enroute & airport maps, live weather radar & VATSIM situational awareness, departure/arrival briefings, persistent OPS flight history, and automated cabin PA playback into one cohesive workspace.
+AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a zero-dependency, touch-friendly web EFB designed for iPad and desktop browsers. It imports your SimBrief OFP, streams live simulator telemetry, and unifies fleet checklists, ground de-icing & HOT tracking, Aero Chart Pro enroute & airport maps, live weather radar & VATSIM situational awareness, OOOI flight tracking, automated Cabin PA audio, and persistent OPS flight history in one cockpit workspace.
 
 <p align="center">
   <img src="docs/screenshots/dash.png" alt="AkiEFB DASH view showing flight summary, fuel and weights, loadsheet, OTP, and crew" width="100%" />
 </p>
 
-## Interface
+<details>
+<summary><strong>More Interface Previews (WX, Airport Map, Airline Night Theme)</strong></summary>
+
+<br />
 
 <table>
   <tr>
@@ -31,196 +36,228 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
     </td>
     <td width="50%">
       <img src="docs/screenshots/map-airport.png" alt="AkiEFB MAP offline OpenStreetMap airport layout for Munich (EDDM)" />
-      <p align="center"><strong>MAP</strong> — Offline airport ground layouts with runways, taxiways &amp; stands (EDDM)</p>
+      <p align="center"><strong>MAP</strong> — Airport ground layouts with runways, taxiways &amp; stands (EDDM)</p>
     </td>
   </tr>
   <tr>
     <td colspan="2">
       <img src="docs/screenshots/dash-night.png" alt="AkiEFB DASH in airline night mode showing Flight Status, fuel, loadsheet, and OTP" />
-      <p align="center"><strong>Night Theme</strong> — Airline-aware day, night, and original cockpit palettes</p>
+      <p align="center"><strong>Night Theme</strong> — Airline-aware Day, Night, and Original cockpit palettes</p>
     </td>
   </tr>
 </table>
 
-## Core Capabilities
+</details>
 
-### Live Simulator Telemetry & Three-Gate ACARS OOOI
-- **X-Plane 12 & MSFS 2024**: Streams real-time aircraft position, attitude, ground speed, altitude, fuel, gross weight, wind, OAT/TAT, cloud/precipitation, and surface contamination telemetry.
-- **Three-Gate OOOI Detection & Manual Editing**: Accurately detects **OUT** (Beacon ON + dynamic Parking Brake release + roll gate), **OFF** (liftoff), **ON** (touchdown), and **IN** (on-blocks shutdown) with live UTC/local OTP comparisons against the SimBrief OFP, inline manual UTC editing on **OTP**, and distinct `AUTO` vs. `MAN` provenance badges across **OTP**, **DASH**, and **OPS Conclusion** reports.
-- **Landing Analysis**: Captures touchdown vertical speed (fpm), peak G-load, bounce count, flare profile curves, touchdown runway/distance, and rollout telemetry.
-- **Flight Session Auto-Save & Recovery**: Persists active flights locally with 1-hour session recovery across launcher or browser restarts.
+---
 
-### Objective FCOM Icing Conditions Advisory
-- **Real-Time Environmental Icing Detector**: Evaluates simulator ground OAT / in-flight TAT alongside visible moisture (clouds, precipitation, low visibility) and ground surface contamination with anti-flicker debounce.
-- **Topbar Status Pill & Interactive Modal**: Displays a frosted ice-blue topbar status pill (`#icing-pill`) whenever icing conditions are active and opens an **ICE CONDITIONS ADVISORY** modal (`#icing-dialog`) with live telemetry breakdowns across Original, Airline Day, and Airline Night modes.
+## Feature Overview
 
-### Ground de-icing for simulation
-Open **DEP → De-icing** or use the ground icing alert. Check the wing and local weather, then compare supported Type IV mixes against the expected wait. Select the actual mix and the UTC start of the final application to track estimated holdover time (HOT) in the header. [Coverage, assumptions and data sources](docs/portable.md#ground-de-icing).
+### 1. Flight Planning & Checklist System
+- **SimBrief OFP Import & Original Reader**: One-click import of routing, navlog, fuel/weight margins, alternates, weather, NOTAMs, and ATC flight plans. Open **View OFP** on the preview or tap **OFP** in the header to read the original SimBrief PDF/HTML untouched by in-app route edits.
+- **Rolling 5-Flight OFP Vault**: Automatically caches the **5 most recent OFPs** in `%LOCALAPPDATA%\AkiEFB\` so active and previous plans remain loadable offline.
+- **Interactive Fleet Normal Checklists**: Launched from the green **`CHECKLIST`** button on **DASH**, featuring a strictly manual, compact `560px` two-column workflow with full-width Below-the-Line dividers, auto-advancing next-item highlights, and bold green `Checklist Complete` banners:
 
-### Enroute & Airport Maps (Aero Chart Pro)
-- **Dual-Mode Bottom-Center Switcher, Auto-Switch & Dynamic Auto-Zoom**: Enlarged bottom-center `ENROUTE | AIRPORT MAP` pill switcher with Day, Night, Original, and chart-style palettes, automatic ground-view transitions & liftoff switch to `ENROUTE`, and smooth altitude/ground-speed dynamic auto-zoom while following.
-- **Navigraph-Style Live Route Modification**: Edit routes directly on **MAP** via **`Route → Modify`** with navdata airway/waypoint parsing, instant map redraw, revert-to-OFP support, and live `DEP`/`ARR` procedure linkage.
-- **Aeronautical Symbology & Weather Layers**:
-  - Clean decluttered High Airway labels, curved RNP AR (`RF`/`AF`) procedure arcs, zoom-gated **Grid MORA** (`zoom >= 6.5`), airspace boundaries (FIR, ACC/CTA, TMA, CTR, SUA), holdings, heavy-aircraft runway filtering, and tap-to-inspect detail cards.
-  - Default-ON zero-config hybrid **Weather Radar Echo Layer** (RainViewer primary + automatic Open-Meteo GFS precipitation fallback).
-  - Route-scoped **ICAO SIGWX** vector overlays (SIGMETs, CB, CAT, jet streams, and tropopause) from SimBrief OFP and AWC feeds.
-- **Live VATSIM Traffic, Enroute `CTR` Sectors & Runway Safety**:
-  - Toggle **Layers → VATSIM Traffic**. Enroute labels show the callsign only. Tap an arrow or label for details. Airport Map also shows ground traffic, aircraft type and airborne altitude, with optional **Detail** labels. Your **VATSIM CID** filters out your own aircraft.
-  - Toggleable **VATSIM Enroute `CTR`** sector boundaries (default OFF in **Layers**) paired with an independent 5-minute airborne English entry alert (`Entering XXX_CTR Airspace`) styled with a pale-blue card, ATC tower watermark, and one-click **`Tune COM1 STBY`** tuning for both MSFS 2024 and X-Plane 12.
-  - Ground taxi **`APPROACHING RWY XX`** runway incursion prevention alert banner when taxiing toward a runway holding position/boundary.
-- **[Airport Map](docs/ground-map.md)** includes 16 offline layouts. At other airports Bridge loads available OpenStreetMap detail on demand through OpenFreeMap, caches it locally and preserves Little Navmap runways, stands and BAY linking.
+| Fleet Pack | Phases | Items | ICAO Auto-Match Scope |
+| :--- | :---: | :---: | :--- |
+| **Airbus A330 Family** | 10 | 69 | `A330`, `A332`, `A333`, `A338`, `A339`, variants |
+| **Airbus A350 Family (Classic ECL)** | 9 | 55 | `A350`, `A359`, `A35K`, variants |
+| **Airbus A350 Enhanced (2021)** | 10 | 34 | Selectable via persistent manual override |
+| **Boeing B777 Family** | 10 | 45 | `B777`, `B772`, `B773`, `B77L`, `B77W`, `B77F`, variants |
+| **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** | 9 | 61 | `E170`, `E175`, `E75L`, `E75S`, `E190`, `E195`, `E290`, `E295`, `ERJ170`–`ERJ195` |
 
-### Interactive Normal Checklists & OOOI Verification
-- **Fleet Checklists**: Strictly manual, compact centered checklists (`560px` single-line Challenge / Response cards with full-width Below-the-Line dividers and bold green `Checklist Complete` banners) covering **Airbus A330** (10 phases / 69 items), **Airbus A350** (Classic ECL 9 phases / 55 items & 2021 Enhanced ECL 10 phases / 34 items), **Boeing B777** (10 phases / 45 items), and **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** (9 phases / 61 items).
-- **Auto-Match & Manual Override**: Launches from the green **`CHECKLIST`** button on **DASH**, automatically matching the active flight plan aircraft type while allowing persistent manual pack switching and one-click **`Auto-Match`** reset.
-- **Opt-In OOOI Prerequisite Warnings**: Controlled by the **`Enable Checklist Reminders`** toggle in **Settings → Simulator** (default OFF) and automatically suppressed for unmatched aircraft types; when enabled for a matched or manually selected checklist, alerts the crew with a pale-yellow warning card (`<Phase Name> Checklist not complete`) on `OUT`, `OFF`, `ON`, and `IN` events.
+- **Auto-Match, Persistent Override & Opt-In OOOI Warnings**: Automatically selects the matching checklist for the imported OFP while preserving manual pack overrides (`Auto-Match` reset included). An opt-in **`Enable Checklist Reminders`** toggle (**Settings → Simulator**, default OFF) warns with a pale-yellow `<Phase Name> Checklist not complete` card on `OUT`, `OFF`, `ON`, and `IN` while automatically suppressing alerts for unmatched aircraft types.
 
-### SimBrief OFP Integration & Local OFP Vault
-- **One-Click OFP Import**: Imports flight routing, navlog, fuel & weight margins, alternates, weather, NOTAMs, and ATC flight plans directly from SimBrief.
-- Open **View OFP** on the flight preview or tap **OFP** in the header during a flight. The reader shows the original SimBrief PDF or the same release’s imported HTML. Edits in AkiEFB never change this document. Older saved plans may lack an original.
-- **Rolling 5-Flight Recent OFP Vault**: Automatically caches the **5 most recent OFPs** locally in OS AppData (`%LOCALAPPDATA%\AkiEFB\`) so active or previous plans remain loadable offline even after newer plans are generated on SimBrief.
+### 2. Flight Phases, Maps & Operational Data
+- **Three-Gate ACARS OOOI & Telemetry Resilience**: Detects **OUT** (Beacon ON + dynamic Parking Brake release + roll gate), **OFF**, **ON**, and **IN** with inline manual UTC editing on **OTP**, `AUTO` vs. `MAN` provenance badges across **OTP**, **DASH**, and **OPS**, gap/clock-jump recovery (`LiveFlight` stays armed across mid-flight interruptions), and OOOI diagnostics in **Settings → Simulator** ([docs/oooi-states.md](docs/oooi-states.md)).
+- **Live METAR Alerts & Japanese QNH Conversion**: Flight-phase-aware METAR change pop-ups keep departure alerts active below Transition Altitude and mute arrival alerts upon touchdown (re-arming on go-around). Explicit Japanese QNH reports automatically display `inHg` equivalents on **DEP** and **ARR**.
+- **Aero Chart Pro (`ENROUTE` & `AIRPORT MAP`)**:
+  - Enlarged bottom-center `ENROUTE | AIRPORT MAP` switcher, automatic switch to `ENROUTE` on liftoff and to the arrival airport after touchdown, **heading-up** airport map orientation, return-to-aircraft control, and altitude/ground-speed dynamic auto-zoom.
+  - **Navigraph-Style `Route → Modify`**: Live route editing validated against local Little Navmap navdata with instant redraw, revert-to-OFP, and `DEP` (SID) / `ARR` (STAR & Approach) linkage.
+  - **Weather & Aeronautical Layers**: Default-ON hybrid **Weather Radar** (RainViewer primary + Open-Meteo GFS fallback), route-scoped **ICAO SIGWX**, zoom-gated **Grid MORA** (`zoom >= 6.5`), RNP AR curved arcs, airspace layers, and **16 offline OSM airport layouts** plus on-demand OpenFreeMap detail with automatic buffered apron supplements for uncovered AIRAC stands worldwide.
+  - **VATSIM Traffic, `CTR` Sectors & Runway Safety**: Color-coded **`DEP`** (cyan/sky blue), **`ARR`** (amber), and **`OTHER`** (slate) traffic on `AIRPORT MAP` with a compact bottom-right legend and inspect role badges; toggleable **VATSIM `CTR`** sector polygons (default OFF in **Layers**) with an independent 5-minute airborne entry alert (`Entering XXX_CTR Airspace`) and one-click **`Tune COM1 STBY`**; plus ground taxi **`APPROACHING RWY XX`** runway incursion warnings.
+- **OPS Conclusion, Touchdown Grading & Persistent History**: Captures touchdown rate, peak G, bounce count, flare curve, runway/rollout metrics, and smooth-touchdown **gold grades** (honoring reduced motion), automatically archiving reports with offline SVG track previews in `%LOCALAPPDATA%\AkiEFB\`.
+- **Objective FCOM Icing Conditions Advisory**: Evaluates ground OAT / in-flight TAT, clouds, precipitation, low visibility, and surface contamination to surface an ice-blue topbar status pill (`#icing-pill`) and interactive **ICE CONDITIONS ADVISORY** modal.
 
-### Persistent OPS Flight Logbook & Conclusion Reports
-- **Automatic Flight Archiving**: Records and archives every completed **OPS Conclusion** report (planned vs. actual OOOI, fuel burn, landing metrics, efficiency gauges, and downsampled flight track) in OS AppData so flight logs survive restarts and app updates.
-- **Browsable Flight History & Offline Track Preview**: Browse, inspect, and delete archived flights directly on the **OPS** page with lightweight offline SVG flight-track preview maps.
+### 3. Ground De-Icing & Holdover Time (HOT) Tool
+Open **DEP → De-icing** or jump directly from a ground icing alert ([docs/portable.md#ground-de-icing](docs/portable.md#ground-de-icing)):
+- **FAA Winter 2026–27 Tables**: Implements Tables 1 (active frost), **20 (`FAA Generic Type IV` conservative baseline)**, 32 & 33 (`Clariant Safewing MP IV LAUNCH`, `Chongqing Joba Chemical FW-IV`), and 57 (prevailing-visibility + OAT + solar daylight/night snow intensity).
+- **Preflight METAR Preview**: Inspect departure METAR conditions, OAT, and recommended fluid mixes (`Suggested` least-concentrated valid mix) before simulator telemetry connects (`PREFLIGHT PREVIEW` badge; recording unlocks once live ground telemetry is active).
+- **Accurate HOT Tracking & Resilient State Machine**:
+  - Preserves exact seconds on default current-UTC spray start, allows **same-minute corrections** via **New treatment** (keeping weather & product selected), and provides a **`Clear record`** button to discard accidental or cancelled treatments.
+  - Tracks monotonic HOT in the topbar (`#hot-pill`, collapsing `#icing-pill` to a compact icon) with explicit shortening explanations (`Shortened by <weather> · min <OAT>`), distinct **`HOT · Invalid`** (danger) vs. **`HOT · Review`** (amber) states, mild above-`0°C` taxi warming tolerance (clamped to the `−3°C and above` band without adding time), `<= 5 s` backward clock-jitter tolerance, and non-destructive temporary review on telemetry gaps. Clears automatically at liftoff.
 
-### Local backup and restore
+### 4. UI, Themes, Cabin PA & Backups
+- **19 Airline Profiles (18 WCAG AA Day/Night Themes + Original)**: Dynamic branding, logos (with IATA→ICAO prefix resolution such as `CX584 → CPA`), and Bridge icons for `JAL`, `ANA`, `SKY`, `CES`, `CCA`, `HKE`, `CSN`, `APJ`, `ADO`, `FIN`, `AFR`, `BAW`, `KLM`, `DLH`, `DAL`, `AFL`, `UAL`, `DKH`, and stock `CPA` / Original cockpit palettes.
+- **Replayable What's New Tour**: Highlights newly changed controls after flight activation; replay anytime via **Settings → System → What's new**.
+- **Automated Cabin PA (16 Voice Pack Presets)**: Starts in `AUTO` once connected, automatically matches an installed voice pack to the imported OFP airline & route (with per-flight override), plays natively in-process inside `AkiEFBBridge.exe` (WPF `MediaPlayer`, zero external PowerShell windows), supports shuffled boarding/arrival playlists, and prioritizes landing announcements over music ([docs/aircraft-cabin.md](docs/aircraft-cabin.md)).
+- **Local & Optional Encrypted Cloud Backups**: Export/restore preferences, display profiles (up to 12 paired tablet browsers), bookmarks, and OPS history via `.akiefb` archives in **Settings → Backup**, or connect an optional operator-hosted encrypted Cloud backup service ([cloud/README.md](cloud/README.md)).
 
-On the Windows PC running Bridge, open the EFB at its **localhost** address and go to **Settings → Backup**. Choose the categories you want and select **Export backup**. The downloaded `.akiefb` file is **unencrypted**. Keep it private and store a copy on a separate drive. No cloud account is required.
+### 5. Desktop Bridge & MSFS Auto-Start (`AkiEFBBridge.exe`)
+- **MSFS 2020 & 2024 `exe.xml` Auto-Start**: Built-in **Settings → MSFS AUTO-START** card detects installed **MSFS 2024** and **MSFS 2020** (both **MS Store** and **Steam**) via `UserCfg.opt` / `exe.xml` and manages `<Launch.Addon>` entries idempotently:
+  - Preserves all third-party add-ons (FSUIPC, GSX, FSLTL, etc.), comments, and root attributes; saves an `exe.xml.akiefb.bak` backup; writes atomically in UTF-8 without BOM; refuses to overwrite malformed XML; and detects/heals stale paths across moved folders.
+  - Launches silently into the system tray (`--autostart --minimized`) without stealing simulator focus, exits silently if an instance is already running, defers recovery/update modals while in the tray, and leaves your saved simulator preference untouched.
+- **Incremental Range Auto-Updates & Upgrade Resilience**: Downloads only changed files via HTTP Range requests with SHA-256 verification and automatic mirror/full-ZIP fallbacks ([docs/updates.md](docs/updates.md)), preserves `.local/` and `%LOCALAPPDATA%\AkiEFB\` (including DPAPI-encrypted GitHub credentials), and prompts open iPad/browser tabs with a one-tap **Reload Now** banner whenever Bridge updates.
 
-- The default selection covers archived OPS flights, display and map preferences, weather and traffic layers, reminders, arrival wind, record time and cabin volumes. Select launcher preferences, manual bookmarks or pilot IDs and crew names separately. Credentials, active flight state, original OFPs, navdata, voice packs and manuals stay out of the file.
-- On a tablet, export the current browser's preferences directly. To include its display preferences in future PC exports, enable **Include this display in PC backups** on a trusted local network. The PC retains the latest display settings for up to 12 browsers. Bookmarks require a separate export from that browser. Turning the option off removes that display from future exports.
-- Choose **Open backup…** to preview a file. Choose a display profile if available, review the categories and select **Restore selected**. Settings replace the selected preferences. Bookmarks merge, and OPS skips existing, active or recoverable flights. A previously deleted flight can return if you explicitly import its history from an older file. Changes to record time are blocked during an active or recoverable flight.
-- Reload the EFB after restoring. Restart the launcher if you restored launcher preferences or account identifiers. Each browser can restore its own display settings from the same file. Only the PC can import OPS and host settings.
+<details>
+<summary><strong>Workspace Pages & Supported Simulators Reference</strong></summary>
 
-### Optional encrypted cloud backups
+#### Workspace Pages
+| Page | Purpose |
+| :--- | :--- |
+| **DASH** | Four-column operational hub: aircraft/route summary, DEP/ARR clearances, fuel & weight margins, loadsheet, `CHECKLIST` & `DOCS` launchers, Flight Status, OTP, refueling, efficiency gauges, crew card, and persistent notepad. |
+| **CHECKLIST** | Interactive two-column fleet normal checklists with auto-matching, manual overrides, and opt-in OOOI prerequisite verification. |
+| **MAP** | Aero Chart Pro enroute & heading-up Airport Map with Weather Radar, SIGWX, Grid MORA, `Route → Modify`, color-coded VATSIM traffic & legend, `CTR` sectors, runway incursion banner, and flight track. |
+| **DEP & ARR** | Runway-first SID/STAR/Approach & transition selectors with `OFP` / `MATCH` tags, wind components, METAR/TAF (with Japanese QNH `inHg`), VATSIM ATIS, Ground De-icing advisor, and diversion fuel. |
+| **LOG** | Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates. |
+| **WX** | Airport METAR/TAF, ETA-linked TAF windows, international SIGMETs, and Open-Meteo GFS cloud/precip/wind route map. |
+| **NOTAM** | Categorized SimBrief departure, arrival, alternate, and FIR notices with local plain-language headlines and raw text expansion. |
+| **ENROUTE** | Real-time diversion airport screening by aircraft/runway suitability and fuel margins. |
+| **OPS** | Post-flight conclusion report, touchdown/flare analysis with gold grades, and searchable AppData Flight History with SVG track previews. |
 
-Cloud requires an operator-provided HTTPS destination. This checkout ships without one. The [operator guide](cloud/README.md) covers the standalone storage service, invitations and revocation. No Microsoft or GitHub account is involved.
+#### Supported Simulators
+| Simulator | Connection | Telemetry, Radio & Auto-Start Scope |
+| :--- | :--- | :--- |
+| **MSFS 2024** (MS Store & Steam) | Bundled native SimConnect collector (`runtime/msfs/AkiEFBMSFS.exe`) | Live state, fuel/weight, icing, OOOI, per-frame touchdown sampling, opt-in `COM1 STBY` tuning, `exe.xml` auto-start |
+| **MSFS 2020** (MS Store & Steam) | `exe.xml` auto-start via `AkiEFBBridge.exe` (SimConnect worker) | `exe.xml` auto-start integration (`MSFS AUTO-START` card) & SimConnect bridge |
+| **X-Plane 12** (`12.1.1+`) | Local Web API (WebSocket with REST fallback, port `8086`) | Live state, fuel/weight, icing, OOOI, flight events, opt-in `COM1 STBY` tuning |
 
-1. On the Bridge PC, open **Settings → Backup → Cloud**. Generate a recovery key and keep a separate offline copy before activating with your one-time invitation. Anyone holding the key can access your backups. The operator cannot recover a lost key.
-2. The first connection starts in **Manual** mode. Choose **Back up now** or select **Automatic**, review the categories and save. The Bridge waits for local writes to finish, compresses the selected data and encrypts each snapshot on the PC. **Off** stops cloud transfers. Local export still works.
-3. On a new PC, connect with the recovery key and open **Versions** before enabling automatic backup. Preview a version and select the items to restore. Review any conflicts on another PC before reconnecting. **Disconnect** forgets this PC's credentials and leaves existing server copies in place.
+</details>
 
-Automatic backup runs while Bridge is running. Browser preference updates require that browser to be open and connected. Enabling tablet display copies also includes the matching categories in PC cloud backups. The default server retains five versions. Keep an independent local export for long-term retention.
+---
 
-### Multi-Airline Themes & Automated Cabin PA
-- **18 WCAG AA Airline Themes (Day & Night + Original)**: Dynamic airline branding with custom marks and Bridge launcher icons for `JAL`, `ANA`, `SKY`, `CES`, `CCA`, `HKE`, `CSN`, `APJ`, `ADO`, `FIN`, `AFR`, `BAW`, `KLM`, `DLH`, `DAL`, `AFL`, `UAL`, and `DKH`, alongside the stock Original cockpit theme (`CPA` and unconfigured carriers).
-- **Automated & Manual Cabin PA (Native Bridge Audio)**: Supports 11 airline cabin announcement packs (`JAL Domestic`, `JAL Domestic Haneda Departure`, `JAL International`, `ANA Domestic`, `ANA International`, `HK Express`, `China Eastern`, `Cathay Pacific`, `Cathay Pacific Regional`, `Lufthansa`, and `Finnair`) played natively in-process inside `AkiEFBBridge.exe` (WPF `MediaPlayer`, zero external PowerShell processes) with automated flight-phase cues, manual `doors_closed` trigger, Previous / Now Playing / Up Next queue preview, Finnair randomized 2-of-4 music pool, and balanced boarding music playback.
+## Getting Started & Installation
 
-## Workspace Pages
+### Path A: End Users (Windows Portable Release)
+The portable `win64` ZIP bundles `AkiEFBBridge.exe`, the Node.js runtime, `AkiEFBMSFS.exe`, `xz.exe`, and third-party notices—**no separate Node.js installation required**.
 
-- **DASH** — Four-column operational overview with aircraft & route summary, live-linked DEP/ARR clearances, fuel & weight margins, loadsheet, green `CHECKLIST` & `DOCS` launchers, live Flight Status, OTP, refueling, efficiency readout, editable crew card, and persistent notepad.
-- **CHECKLIST** — Two-column interactive fleet normal checklists with auto-matching, manual override, and OOOI prerequisite verification.
-- **MAP** — Aero Chart Pro enroute chart and offline Airport Map with weather radar, SIGWX, Grid MORA, VATSIM traffic & `CTR` sectors, runway incursion alert, and historical flight track.
-- **DEP & ARR** — Runway-filtered SIDs, STARs, coded transitions, approaches, ILS details, wind components, NOAA AWC METAR/TAF, VATSIM simulation ATIS, ATC flight plan, and diversion fuel calculations.
-  - Tap a runway, then choose a SID on **DEP**, or an approach followed by a STAR on **ARR**. A single TRANS is shown on its card. Multiple branches open a separate choice. The final tap applies the selection immediately. **Undo** restores the previous selection.
-  - **OFP** marks a planned procedure or branch. **MATCH** marks an alternative with a matching route fix and position. **APP VIA** selects an approach transition independently of **STAR TRANS**. You can still type clearances directly.
-- **LOG** — Waypoint progress tracking with actual time/fuel checks and OFP-based revised estimates.
-- **WX** — Airport weather, ETA-linked TAF periods, international SIGMETs, and an offline route basemap with Open-Meteo GFS cloud, precipitation, and 10 m wind overlays.
-- **NOTAM** — Filter SimBrief departure, arrival, alternate and FIR notices by category. Summaries cover common international wording, including partial taxiway closures, conditional drone operations and approach chart changes. Check the displayed limits and conditions and expand the original notice for full details. Unrecognized wording keeps the decoded text.
-- **ENROUTE** — Real-time diversion screening by aircraft and runway suitability with fuel checks and nominated alternate support.
-- **OPS** — Post-flight conclusion recorded on engine shutdown, touchdown & flare analysis, and persistent AppData Flight History with offline SVG track previews.
+- **Prerequisites**: Windows 10/11 (x64), MSFS 2020/2024 or X-Plane 12 (`12.1.1+`), a free [SimBrief](https://www.simbrief.com/) Pilot ID, and an iPad/tablet (Safari recommended) or desktop browser on the same Wi-Fi network.
 
-## Supported Simulators
-
-| Simulator | Connection | Telemetry & Radio Scope |
-| --- | --- | --- |
-| **X-Plane 12** (`12.1.1+`) | Local Web API (WebSocket with REST fallback, port `8086`) | Live aircraft state, fuel, weight, weather/icing, OOOI, flight events, and opt-in `COM1 Standby` tuning |
-| **Microsoft Flight Simulator 2024** | Bundled native SimConnect collector (`runtime/msfs/AkiEFBMSFS.exe`) | Live aircraft state, fuel, weight, weather/icing, OOOI, per-frame touchdown sampling, and opt-in `COM1 Standby` tuning |
-
-## Quick Start
-
-### System Requirements
-
-- **Host PC**: Windows 10 or Windows 11 (x64) running X-Plane 12 (`12.1.1+`) or MSFS 2024.
-- **Display**: iPad / tablet on the same Wi-Fi network (Safari recommended) or any modern browser on the Windows PC.
-- **Flight planning**: A free [SimBrief](https://www.simbrief.com/) account (Pilot ID).
-- **Source development only**: [Node.js](https://nodejs.org/) `22.13+` and Windows `.NET Framework 4.x` (`csc.exe`, built into Windows). No external npm packages are required.
-
-### Download & Install (Windows Portable)
-
-The Windows portable archive bundles the launcher, Node.js runtime, MSFS SimConnect collector, and third-party license notices—no separate Node.js installation is needed.
-
-1. Download `AkiEFB-<version>-win64.zip` from [**GitHub Releases**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest).
-2. Extract the entire archive to a writable folder (keep all folders together).
-3. Double-click **`AkiEFBBridge.exe`** and review and accept the first-launch User Agreement.
-4. Open **Settings → Accounts** in the launcher and enter your **SimBrief Pilot ID** (and optional **VATSIM CID** for traffic self-filtering).
-5. Under **Simulator**, select **X-Plane** or **MSFS 2024**.
-6. Connect your iPad to the same Wi-Fi network and scan the pairing QR code (or open the LAN URL shown in the launcher). On the PC, open `http://localhost:4173`.
-   - *Tip*: In iPad Safari, choose **Share → Add to Home Screen** to launch AkiEFB full screen with its app icon.
-7. On first entry, review the fetched SimBrief flight card (or pick a cached plan from **Recent OFPs**) and select **Confirm flight**.
+1. Download **`AkiEFB-0.16.0-win64.zip`** (or latest) from [**GitHub Releases**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest).
+2. Extract the entire archive to a writable folder (keep all subdirectories together).
+3. Double-click **`AkiEFBBridge.exe`** and accept the first-launch User Agreement.
+4. In Bridge **Settings → Accounts**, enter your **SimBrief Pilot ID** (and optional **VATSIM CID** to filter out ownship traffic).
+5. In Bridge **Settings → Simulator**, pick **MSFS 2024** or **X-Plane**.
+6. *(Optional)* In Bridge **Settings → MSFS AUTO-START**, toggle your detected **MSFS 2024 / MSFS 2020 (MS Store or Steam)** installation ON to start Bridge minimized in the system tray whenever MSFS launches.
+7. *(Optional)* In Bridge **Settings → NAVDATA**, import your Little Navmap AIRAC database (`.tar.xz` or `little_navmap_navigraph.sqlite`). AkiEFB does not bundle proprietary navdata, manuals, or audio packs.
+8. Open `http://localhost:4173` on your PC or scan the launcher's QR code from your iPad (*Tip*: in iPad Safari, tap **Share → Add to Home Screen** for full-screen mode).
 
 See [docs/portable.md](docs/portable.md) for the complete portable setup guide.
 
-## Navigation Data, Manuals & Optional Audio
+### Path B: Local Development & Build
+AkiEFB uses native ES modules with **zero runtime npm dependencies** and compiles the C# WinForms launcher using Windows' built-in `.NET Framework 4.x` (`csc.exe`).
 
-AkiEFB does **not** bundle proprietary navigation databases, flight manuals, or cabin audio files.
-
-- **Navigation data (Little Navmap AIRAC)**: Obtain a current Little Navmap navigation database independently under your provider's license. In the launcher under **Settings → NAVDATA**, click **Browse…** and select the `.tar.xz` archive or `little_navmap_navigraph.sqlite` file. AkiEFB unpacks it locally and updates without restarting.
-- **Cabin announcements & manuals**: Cabin PA supports automated flight-phase cues, manual triggers, and boarding music played on the Windows host. Optional voice packs and flight manuals can be managed from the launcher's **Voice Packs** and **Manuals** tabs (GitHub sign-in required for private catalog access) or supplied locally by the user.
-
-## Automatic Updates
-
-The Windows launcher checks for newer GitHub Releases on startup. Choose **Update now** on the release card, or use **Check for updates** for a manual check and file repair. Public releases require no GitHub token.
-
-- Downloads only changed files via HTTP Range requests (with automatic mirror and verified full-ZIP fallbacks) and verifies size, SHA-256 digest, and internal manifest before staging changes.
-- Preserves `.local/` (settings, cached weather, navdata backups, and local resources) and OS AppData (`%LOCALAPPDATA%\AkiEFB\` OPS history, Recent OFPs, and DPAPI-encrypted GitHub authorization), while notifying open iPad/browser tabs with a one-tap **Reload Now** banner whenever the Bridge version advances.
-- An optional read-only GitHub token remains supported for private pre-releases or avoiding unauthenticated GitHub API rate limits.
-
-See [docs/updates.md](docs/updates.md) for details.
-
-## Development & Contributing
-
-AkiEFB uses standard ES modules with zero runtime npm dependencies, an automated Node test suite, and a C# WinForms desktop launcher compiled with Windows' built-in `.NET Framework 4.x` compiler.
+- **Prerequisites**: [Node.js](https://nodejs.org/) `22.13+` and Windows `.NET Framework 4.x` (`csc.exe`, built into Windows).
 
 ```powershell
-# Clone the repository
+# 1. Clone the repository
 git clone https://github.com/Arknights-M0st1ma/AkiEFB.git
 cd AkiEFB
 
-# Run the automated test suite (Node.js 22.13+)
+# 2. Run the full automated test suite (Node + native C# Bridge tests)
 npm test
 
-# Build and run the Windows launcher
+# 3. Build and run AkiEFBBridge.exe
 ./tools/bridge/build.ps1 -Run
+
+# Optional: test silent tray-minimized auto-start mode
+./AkiEFBBridge.exe --autostart --minimized
 ```
 
-To build a full portable release archive locally (requires `runtime/node.exe`, provisioned via `./tools/bridge/fetch-node.ps1`):
+To stage and package a full portable Windows release archive locally (provision `runtime/node.exe` once via `./tools/bridge/fetch-node.ps1`):
 
 ```powershell
 ./tools/bridge/build.ps1
 ./tools/release/build-release.ps1
 ```
 
-### Contribution Guidelines
+---
 
-1. Keep changes focused and run `npm test` before opening a pull request.
-2. Follow the interface guidelines in [AGENTS.md](AGENTS.md) (shared theme tokens across Original, Day, and Night modes; semantic state colors).
-3. **Never commit** proprietary navigation databases (`.sqlite`, `.tar.xz`), PDF documents (`.pdf`), audio files (`.mp3`, `.wav`), `.local/` personal files, cached flight plans, or credentials.
-4. When adding or updating any third-party dependency, asset, or external API integration, update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/third-party-apis.md](docs/third-party-apis.md).
+## Recent Highlights
 
-## Documentation
+| Release | Date | Key Changes |
+| :--- | :--- | :--- |
+| [**v0.16.0**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/tag/v0.16.0) | 2026-12-17 | Ground De-Icing & HOT advisor (`FAA Generic Type IV`, preflight preview, `Clear record`, warming/clock resilience); local & optional encrypted Cloud backups (`Settings → Backup`); 5 new Cabin PA voice pack presets (16 total) with OFP airline/route auto-matching & shuffled music; heading-up Airport Map & return-to-aircraft control; Japanese QNH `inHg` display; OPS gold touchdown grades; OOOI diagnostics & 7-step What's New tour. |
+| [**v0.15.1**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/tag/v0.15.1) | 2026-12-14 | MSFS 2020 & 2024 `exe.xml` auto-start card & silent `--autostart --minimized` tray boot; `AIRPORT MAP` `DEP`/`ARR`/`OTHER` color-coding & bottom-right legend; auto-supplemented aprons for uncovered AIRAC stands + `EDDM` T1 Pier stands `99–108`; OOOI mid-flight gap & clock-jump resilience; IATA callsign logo resolution (`CX584 → CPA`). |
+| [**v0.15.0**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/tag/v0.15.0) | 2026-12-12 | Replayable What's New tour; Original SimBrief OFP PDF/HTML reader; runway-first `DEP`/`ARR` selectors with `OFP`/`MATCH` tags; on-demand OpenFreeMap airport detail; international NOTAM headlines. |
+| [**v0.14.0**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/tag/v0.14.0) | 2026-12-11 | Enlarged bottom-center `ENROUTE \| AIRPORT MAP` switcher, liftoff auto-switch, altitude/ground-speed dynamic auto-zoom, and Navigraph-style `Route → Modify` live editor. |
 
-| Guide | Topic |
-| --- | --- |
-| [Changelog](CHANGELOG.md) | Release history and version highlights |
-| [Portable Installation](docs/portable.md) | Windows portable setup and quick reference |
-| [Updates & Publishing](docs/updates.md) | Automatic updates, optional tokens, and release workflow |
-| [Technical Reference](docs/reference.md) | Navdata lookup order, SimBrief retries, DASH calculations, and defaults |
-| [Windows Launcher](tools/bridge/README.md) | Bridge build, tabs, MSFS collector build, and portable Node setup |
-| [Cabin PA & Audio](docs/aircraft-cabin.md) | Cabin announcement packs, flight-phase rules, and music playback |
-| [LOG Page](docs/log-page.md) | Waypoint tracking and revised fuel/time estimates |
-| [ARR Briefing](docs/arrival.md) | Arrival clearances, runway winds, approaches, and diversion fuel |
-| [ENROUTE Diversion](docs/enroute.md) | Enroute diversion airport screening and nominated alternates |
-| [Airport Ground Map](docs/ground-map.md) | Offline OpenStreetMap airport layouts and coverage |
-| [Telemetry & X-Plane](docs/realtime-aircraft-otp.md) | Real-time fields, OOOI logic, [X-Plane DataRefs](docs/xplane-integration.md), and [live testing](docs/xplane-live-test.md) |
-| [External API Terms](docs/third-party-apis.md) | Provider references, usage constraints, and ATIS opt-in flags |
-
-## License & Third-Party Notices
-
-- **AkiEFB source code**: Licensed under the [**MIT License**](LICENSE) (included at `docs/LICENSE` in portable builds).
-- **Third-party software, SDKs, fonts, data, and artwork**: AkiEFB's MIT License applies **only** to AkiEFB's original source code and does not grant rights in bundled third-party components, Microsoft Flight Simulator SDK / Visual C++ Runtime binaries, fonts, geographical datasets, or airline marks. See [**THIRD_PARTY_NOTICES.md**](THIRD_PARTY_NOTICES.md), [licenses/](licenses/), and [docs/third-party-apis.md](docs/third-party-apis.md) for full provenance, licenses, and disclosures.
+Full release history: [CHANGELOG.md](CHANGELOG.md) · [All GitHub Releases](https://github.com/Arknights-M0st1ma/AkiEFB/releases)
 
 ---
 
-> **Disclaimer**: AkiEFB is developed strictly for desktop flight simulation. This application is not intended or approved for real-world flight operations. It is not affiliated with, endorsed by, or sponsored by any airline, aircraft manufacturer, or commercial EFB provider.
+## Project Structure & Tech Stack
+
+- **Stack**: Vanilla HTML/CSS/ES Modules frontend · Node.js `22.13+` zero-dependency HTTP/SSE backend (`node:sqlite`, `node:test`) · C# `.NET Framework 4.x` WinForms + WPF `MediaPlayer` desktop Bridge · Native C++ MSFS SimConnect collector.
+
+```text
+AkiEFB/
+├── public/                 # Web & iPad EFB frontend (74 JS modules, CSS themes, icons, 16 offline airport layouts)
+│   ├── deice-*.js / .css   #   Ground De-Icing & FAA 2026–27 HOT advisor
+│   ├── checklist-*.js      #   Fleet normal checklists & OOOI prerequisite gate
+│   ├── chart-*.js / ground-*#  Aero Chart Pro enroute & Airport Map renderers
+│   └── airport-layouts/    #   16 bundled offline OpenStreetMap airport layouts
+├── src/                    # Backend services (52 ESM modules: telemetry, OOOI, navdata, SimBrief, VATSIM, radar, Cabin PA, backups)
+├── scripts/                # HTTP/SSE entry server (server.mjs), SimBrief CLI, Range updater
+├── tools/
+│   ├── bridge/             # AkiEFBBridge.exe C# source (13 .cs files: tray UI, MsfsAutoStart, NativeAudio, Updates, GitHubLogin)
+│   ├── msfs/               # Native C++ SimConnect telemetry & COM1 worker (AkiEFBMSFS.exe)
+│   └── release/            # Portable win64 build, internal manifest generator & release planner
+├── cloud/                  # Optional standalone operator-hosted encrypted Cloud backup service
+├── docs/                   # Operational, integration & setup guides + UI screenshots
+├── test/                   # Automated test suite (93 test files, 627 passing tests)
+└── .github/workflows/      # Windows CI dry-run & automated portable release publishing (release.yml)
+```
+
+---
+
+## Testing & Contributing
+
+```powershell
+# Run the full test suite (627 tests across 93 test files, including C# Bridge tests)
+npm test
+
+# Run a single test file directly
+node --test test/deice-model.test.mjs
+```
+
+### Contribution Guidelines
+1. Keep pull requests focused and ensure `npm test` passes (`0` failures) before opening a PR (PRs automatically trigger the Windows build & test dry-run in `.github/workflows/release.yml`).
+2. Follow the UI and theming standards in [AGENTS.md](AGENTS.md) (use shared `--bg`, `--panel`, `--line`, `--text`, `--muted` tokens, verify **Original**, **Airline Day**, and **Airline Night** modes, and update `public/update-tour.js` when user interactions change).
+3. **Never commit** proprietary navigation databases (`.sqlite`, `.tar.xz`), PDFs (`.pdf`), audio files (`.mp3`, `.wav`), `.local/` personal files, cached OFPs, or credentials.
+4. Update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [docs/third-party-apis.md](docs/third-party-apis.md) whenever adding external APIs, datasets, or third-party assets.
+
+---
+
+## Documentation
+
+<details>
+<summary><strong>Browse All Guides (14 Documents)</strong></summary>
+
+| Guide | Topic |
+| :--- | :--- |
+| [CHANGELOG.md](CHANGELOG.md) | Full version history and release highlights |
+| [docs/portable.md](docs/portable.md) | Windows portable setup, Ground De-Icing scope, and quick reference |
+| [docs/updates.md](docs/updates.md) | HTTP Range incremental updates, optional tokens, and release workflow |
+| [docs/reference.md](docs/reference.md) | Navdata lookup order, SimBrief retries, DASH calculations, and defaults |
+| [tools/bridge/README.md](tools/bridge/README.md) | Bridge build, tabs, MSFS collector build, and portable Node setup |
+| [cloud/README.md](cloud/README.md) | Operator guide for optional encrypted Cloud backup storage |
+| [docs/aircraft-cabin.md](docs/aircraft-cabin.md) | Cabin PA voice packs, OFP matching, flight-phase rules, and music playback |
+| [docs/oooi-states.md](docs/oooi-states.md) | OOOI state transitions, recovery behavior, and diagnostics |
+| [docs/ground-map.md](docs/ground-map.md) | Offline OpenStreetMap airport layouts, OpenFreeMap detail, and coverage |
+| [docs/arrival.md](docs/arrival.md) | Arrival clearances, runway winds, approaches, and diversion fuel |
+| [docs/enroute.md](docs/enroute.md) | Enroute diversion airport screening and nominated alternates |
+| [docs/log-page.md](docs/log-page.md) | Waypoint tracking and revised fuel/time estimates |
+| [docs/realtime-aircraft-otp.md](docs/realtime-aircraft-otp.md) | Real-time telemetry fields, [X-Plane DataRefs](docs/xplane-integration.md), and [live testing](docs/xplane-live-test.md) |
+| [docs/third-party-apis.md](docs/third-party-apis.md) | External API terms, provider references, and ATIS opt-in flags |
+
+</details>
+
+---
+
+## License, Credits & Disclaimer
+
+- **Source Code**: Licensed under the [**MIT License**](LICENSE) (included at `docs/LICENSE` in portable releases).
+- **Third-Party Components & Data**: The MIT License applies **only** to AkiEFB's original source code and does not grant rights in bundled third-party components, Microsoft Flight Simulator SDK / Visual C++ Runtime binaries, fonts, OpenStreetMap/aeronautical datasets, or airline marks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [licenses/](licenses/), and [docs/third-party-apis.md](docs/third-party-apis.md) for full provenance and attribution.
+
+> **Disclaimer**: **For desktop flight simulation (MSFS / X-Plane / VATSIM) ONLY.** AkiEFB—including its Ground De-Icing & Holdover Time estimates, checklists, maps, weather overlays, and performance readouts—is **not** intended, certified, or approved for real-world aviation operations. It is not affiliated with, endorsed by, or sponsored by any airline, aircraft manufacturer, aviation authority, or commercial EFB provider.
