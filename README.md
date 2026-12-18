@@ -24,11 +24,31 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 </p>
 
 <details>
-<summary><strong>More Interface Previews (WX, Airport Map, Airline Night Theme)</strong></summary>
+<summary><strong>More Interface Previews (De-Icing &amp; HOT, Airport Traffic, Checklists, Route Modify, WX, Night Theme)</strong></summary>
 
 <br />
 
 <table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/deice-hot.png" alt="AkiEFB Ground De-Icing modal in Airline Day showing FAA Generic Type IV 75/25 active Holdover Time countdown, New treatment, and Clear record controls" />
+      <p align="center"><strong>Ground De-Icing &amp; HOT</strong> — FAA Winter 2026–27 tables, active topbar countdown &amp; quick record controls</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/airport-traffic-legend.png" alt="AkiEFB EDDM Airport Map showing Terminal 1 Pier stands 99–108, color-coded DEP, ARR, and OTHER VATSIM traffic, and the bottom-right legend" />
+      <p align="center"><strong>Airport Map Traffic</strong> — EDDM T1 Pier stands 99–108, color-coded <code>DEP</code>/<code>ARR</code>/<code>OTHER</code> traffic &amp; legend</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/checklist.png" alt="AkiEFB two-column Airbus A350 Checklist view showing completed green cards above a full-width Below the Line divider" />
+      <p align="center"><strong>Fleet Checklists</strong> — Auto-matched two-column A350 checklist with full-width Below-the-Line divider</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/route-modify.gif" alt="Animated loop of AkiEFB Route Modify editing a SimBrief route and redrawing it live on the Enroute map" />
+      <p align="center"><strong>Live <code>Route → Modify</code></strong> — Navdata-validated floating route editor with instant Enroute redraw</p>
+    </td>
+  </tr>
   <tr>
     <td width="50%">
       <img src="docs/screenshots/wx.png" alt="AkiEFB WX route weather map with GFS clouds, SIGMETs, METAR, and TAF timeline" />
@@ -36,7 +56,7 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
     </td>
     <td width="50%">
       <img src="docs/screenshots/map-airport.png" alt="AkiEFB MAP offline OpenStreetMap airport layout for Munich (EDDM)" />
-      <p align="center"><strong>MAP</strong> — Airport ground layouts with runways, taxiways &amp; stands (EDDM)</p>
+      <p align="center"><strong>MAP</strong> — Offline OpenStreetMap airport ground layouts with runways, taxiways &amp; stands</p>
     </td>
   </tr>
   <tr>
@@ -98,6 +118,10 @@ Open **DEP → De-icing** or jump directly from a ground icing alert ([docs/port
   - Preserves all third-party add-ons (FSUIPC, GSX, FSLTL, etc.), comments, and root attributes; saves an `exe.xml.akiefb.bak` backup; writes atomically in UTF-8 without BOM; refuses to overwrite malformed XML; and detects/heals stale paths across moved folders.
   - Launches silently into the system tray (`--autostart --minimized`) without stealing simulator focus, exits silently if an instance is already running, defers recovery/update modals while in the tray, and leaves your saved simulator preference untouched.
 - **Incremental Range Auto-Updates & Upgrade Resilience**: Downloads only changed files via HTTP Range requests with SHA-256 verification and automatic mirror/full-ZIP fallbacks ([docs/updates.md](docs/updates.md)), preserves `.local/` and `%LOCALAPPDATA%\AkiEFB\` (including DPAPI-encrypted GitHub credentials), and prompts open iPad/browser tabs with a one-tap **Reload Now** banner whenever Bridge updates.
+
+<p align="center">
+  <img src="docs/screenshots/bridge-msfs-autostart.png" alt="AkiEFBBridge Settings tab showing the MSFS AUTO-START card with MSFS 2024 and MSFS 2020 toggles" width="380" />
+</p>
 
 <details>
 <summary><strong>Workspace Pages & Supported Simulators Reference</strong></summary>
