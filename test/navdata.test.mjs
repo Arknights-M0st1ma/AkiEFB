@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
-  chartProcedureQuery, chartQuery, readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures,
+  chartProcedureQuery, chartQuery, chartRouteQuery, procedurePreviewQuery,
+  readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readProcedureCatalog,
 } from '../src/navdata.mjs';
 
 test('chart reads both sides of the dateline and separates high from low airways', t => {
@@ -480,4 +481,83 @@ test('readChartProcedures resolves RF arc center coordinates from waypoint table
   assert.equal(app.legs[1].type, 'RF');
   assert.equal(app.legs[1].connect, true);
   assert.deepEqual(app.legs[1].arc, { type: 'RF', center: [11.0576, 47.2612], turn: 'R' });
+});
+
+test('procedurePreviewQuery validates parameters and readProcedureCatalog batch-reads geometry and handles missing navdata (#29/#42)', t => {
+  assert.deepEqual(procedurePreviewQuery(new URLSearchParams({ icao: 'rjtt', side: 'arrival', runway: 'rw34l' })), {
+    icao: 'RJTT', side: 'arrival', runway: '34L',
+  });
+  assert.equal(procedurePreviewQuery(new URLSearchParams({ icao: 'BAD', side: 'arrival' })), null);
+  assert.equal(procedurePreviewQuery(new URLSearchParams({ icao: 'RJTT', side: 'enroute' })), null);
+  assert.equal(procedurePreviewQuery(new URLSearchParams({ icao: 'RJTT', side: 'departure', runway: 'INVALID' })), null);
+
+  const folder = mkdtempSync(join(tmpdir(), 'akiefb-proc-catalog-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, 'navdata.sqlite');
+  assert.equal(readProcedureCatalog({ icao: 'RJTT', side: 'departure', runway: '34R' }, path).status, 'missing');
+
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(`
+      CREATE TABLE metadata (airac_cycle, data_source);
+      INSERT INTO metadata VALUES ('2611', 'NAVIGRAPH');
+      CREATE TABLE airport (airport_id, ident, icao, name, lonx, laty, altitude, transition_altitude, transition_level, mag_var);
+      INSERT INTO airport VALUES (1, 'RJTT', 'RJTT', 'Tokyo Haneda', 139.779, 35.553, 35, 14000, 14000, -7);
+      CREATE TABLE runway_end (runway_end_id, name, heading, has_closed_markings, is_takeoff, is_landing);
+      INSERT INTO runway_end VALUES (1, '34R', 337, 0, 1, 1), (2, '16L', 157, 0, 1, 1);
+      CREATE TABLE runway (airport_id, primary_end_id, secondary_end_id, length, width, primary_lonx, primary_laty, secondary_lonx, secondary_laty);
+      INSERT INTO runway VALUES (1, 1, 2, 11024, 197, 139.79, 35.54, 139.78, 35.57);
+      CREATE TABLE ils (loc_airport_ident, loc_runway_name, ident, frequency, loc_heading, mag_var, gs_pitch,
+        lonx, laty, end1_lonx, end1_laty, end_mid_lonx, end_mid_laty, end2_lonx, end2_laty);
+      INSERT INTO ils VALUES ('RJTT', '34R', 'ITC', 108900, 337, -7, 3.0, 139.78, 35.57, 139.84, 35.44, 139.82, 35.45, 139.80, 35.46);
+      CREATE TABLE approach (approach_id, airport_id, runway_end_id, type, suffix, fix_ident, arinc_name, runway_name);
+      INSERT INTO approach VALUES
+        (1, 1, 1, 'GPS', 'D', 'PLUTO2', 'RW34R', '34R'),
+        (2, 1, 1, 'GPS', 'A', 'ARLNE1', 'RW34R', '34R'),
+        (3, 1, 1, 'ILS', 'Z', 'FAF34R', 'I34RZ', '34R');
+      CREATE TABLE approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+      INSERT INTO approach_leg VALUES
+        (1, 1, 0, 'VA', NULL, NULL, NULL, '+', 500, 0, NULL, NULL, 0),
+        (2, 1, 0, 'DF', 'TT011', 139.77, 35.62, '+', 3000, 0, '-', 220, 0),
+        (3, 1, 0, 'TF', 'PLUTO', 139.65, 35.75, '+', 9000, 0, NULL, NULL, 1),
+        (4, 2, 0, 'IF', 'ARLNE', 140.20, 35.10, '+', 14000, 0, NULL, 250, 0),
+        (5, 2, 0, 'TF', 'CREAM', 139.95, 35.32, 'B', 7000, 5000, '-', 210, 0),
+        (6, 3, 0, 'IF', 'FAF34R', 139.82, 35.48, '@', 2000, 0, NULL, 180, 0),
+        (7, 3, 0, 'CF', 'RW34R', 139.79, 35.54, '@', 70, 0, NULL, NULL, 0),
+        (8, 3, 1, 'TF', 'KASGA', 139.82, 35.88, '+', 4000, 0, NULL, NULL, 0);
+      CREATE TABLE transition (transition_id, approach_id, fix_ident);
+      INSERT INTO transition VALUES (10, 1, 'SYE'), (11, 2, 'NORTH'), (12, 3, 'CREAM');
+      CREATE TABLE transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty,
+        alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit, is_flyover);
+      INSERT INTO transition_leg VALUES
+        (1, 10, 'IF', 'PLUTO', 139.65, 35.75, NULL, NULL, NULL, NULL, NULL, 0),
+        (2, 10, 'TF', 'SYE', 139.40, 35.95, NULL, NULL, NULL, NULL, NULL, 0),
+        (3, 11, 'IF', 'NORTH', 140.40, 35.00, NULL, NULL, NULL, NULL, NULL, 0),
+        (4, 11, 'TF', 'ARLNE', 140.20, 35.10, NULL, NULL, NULL, NULL, NULL, 0),
+        (5, 12, 'IF', 'CREAM', 139.95, 35.32, '+', 5000, 0, NULL, 200, 0),
+        (6, 12, 'TF', 'FAF34R', 139.82, 35.48, '@', 2000, 0, NULL, 180, 0);
+    `);
+  } finally {
+    db.close();
+  }
+
+  assert.equal(readProcedureCatalog({ icao: 'ZZZZ', side: 'departure', runway: '34R' }, path).status, 'airport-missing');
+
+  const depCat = readProcedureCatalog({ icao: 'RJTT', side: 'departure', runway: '34R' }, path);
+  assert.equal(depCat.status, 'ready');
+  assert.equal(depCat.airac, '2611');
+  assert.equal(depCat.procedures.length, 1);
+  assert.equal(depCat.procedures[0].name, 'PLUTO2');
+  assert.deepEqual(depCat.procedures[0].runwayLink, { to: [139.77, 35.62], approximate: true });
+  assert.deepEqual(Object.keys(depCat.procedures[0].transitions), ['SYE']);
+
+  const arrCat = readProcedureCatalog({ icao: 'RJTT', side: 'arrival', runway: '34R' }, path);
+  assert.equal(arrCat.status, 'ready');
+  assert.equal(arrCat.procedures[0].name, 'ARLNE1');
+  assert.equal(arrCat.approaches.length, 1);
+  assert.equal(arrCat.approaches[0].label, 'ILS Z 34R');
+  assert.deepEqual(Object.keys(arrCat.approaches[0].vias), ['CREAM']);
+  assert.equal(arrCat.approaches[0].missed.length, 1);
+  assert.equal(arrCat.ils['34R']?.ident, 'ITC');
 });

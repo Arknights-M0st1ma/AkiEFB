@@ -766,7 +766,8 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
           const rows = procedureAltitudeRows(leg.altitude);
           const speed = procedureSpeedRow(leg.speed);
           for (const limit of procedureLimits(leg, rows, speed)) marker.details.add(limit);
-          if (path.kind === 'sid' || path.kind === 'star' || path.kind === 'transition') {
+          if (path.kind === 'sid' || path.kind === 'star' || path.kind === 'transition'
+            || path.kind === 'approach' || path.kind === 'approach-transition') {
             for (const row of rows) marker.altitudes.set(row.limit, row);
             if (speed) marker.speeds.set(speed.limit, speed.text);
           }

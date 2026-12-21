@@ -764,6 +764,369 @@ export function readChartRoute({ route, origin, destination }, path) {
   });
 }
 
+export function procedurePreviewQuery(params) {
+  const icao = params.get('icao')?.trim().toUpperCase();
+  const side = params.get('side');
+  if (!/^[A-Z0-9]{4}$/u.test(icao ?? '') || !['departure', 'arrival'].includes(side)) return null;
+  const rawRunway = (params.get('runway') ?? '').trim().toUpperCase();
+  if (rawRunway.length > 10) return null;
+  const runway = rawRunway ? runwayName(rawRunway) : '';
+  if (runway && !/^\d{2}[LCR]?$/u.test(runway)) return null;
+  return { icao, side, runway };
+}
+
+function createLegMapper(db) {
+  const appLegCols = tableColumns(db, 'approach_leg');
+  const transLegCols = tableColumns(db, 'transition_leg');
+  const baseLegFields = 'type, fix_ident, fix_lonx, fix_laty, alt_descriptor, altitude1, altitude2, speed_limit_type, speed_limit';
+  const optionalLegCols = cols => [
+    'is_flyover', 'course', 'turn_direction', 'distance', 'rho',
+    'recommended_fix_type', 'recommended_fix_ident', 'recommended_fix_region',
+    'recommended_fix_lonx', 'recommended_fix_laty',
+  ].filter(col => cols.has(col)).map(col => `, ${col}`).join('');
+  const waypointCols = tableColumns(db, 'waypoint');
+  const vorCols = tableColumns(db, 'vor');
+  const ndbCols = tableColumns(db, 'ndb');
+  const findWaypointByIdent = waypointCols.has('lonx')
+    ? db.prepare(`SELECT ${waypointCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM waypoint WHERE ident = ?`) : null;
+  const findVorByIdent = vorCols.has('lonx')
+    ? db.prepare(`SELECT ${vorCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM vor WHERE ident = ?`) : null;
+  const findNdbByIdent = ndbCols.has('lonx')
+    ? db.prepare(`SELECT ${ndbCols.has('region') ? 'region' : 'NULL AS region'}, lonx, laty FROM ndb WHERE ident = ?`) : null;
+
+  function resolveArc(row, fixAt) {
+    if (!CURVED_LEGS.has(row.type) || !fixAt) return null;
+    let center = chartPoint(row.recommended_fix_lonx, row.recommended_fix_laty);
+    if (!center && row.recommended_fix_ident) {
+      const recType = String(row.recommended_fix_type || '').toUpperCase();
+      const queries = recType === 'V' ? [findVorByIdent, findWaypointByIdent]
+        : recType === 'N' ? [findNdbByIdent, findWaypointByIdent]
+        : [findWaypointByIdent, findVorByIdent, findNdbByIdent];
+      const [refLon, refLat] = fixAt;
+      const cosLat = Math.cos(refLat * Math.PI / 180) || 1;
+      const targetRegion = String(row.recommended_fix_region || '').toUpperCase();
+      let best = null, bestScore = Infinity;
+      for (const query of queries) {
+        if (!query) continue;
+        for (const candidate of query.all(row.recommended_fix_ident)) {
+          const pt = chartPoint(candidate.lonx, candidate.laty);
+          if (!pt) continue;
+          let dLon = pt[0] - refLon;
+          if (dLon > 180) dLon -= 360;
+          else if (dLon < -180) dLon += 360;
+          const dLat = pt[1] - refLat;
+          const degDist = Math.hypot(dLon * cosLat, dLat);
+          // Terminal RF/AF center must be within ~2 degrees (~120 NM) of the leg's end fix.
+          if (degDist > 2.0) continue;
+          const regionBonus = targetRegion && String(candidate.region || '').toUpperCase() === targetRegion ? 0 : 0.25;
+          const score = degDist + regionBonus;
+          if (score < bestScore) { bestScore = score; best = pt; }
+        }
+        if (best) break;
+      }
+      center = best;
+    }
+    if (!center) return null;
+    const rawTurn = String(row.turn_direction || '').trim().toUpperCase();
+    const turn = rawTurn === 'L' || rawTurn === 'R' ? rawTurn : null;
+    const radiusNm = Number.isFinite(row.rho) && row.rho > 0 ? Number(row.rho) : null;
+    return {
+      type: row.type,
+      center,
+      turn,
+      ...(radiusNm != null ? { radiusNm } : {}),
+    };
+  }
+
+  function mapLeg(row, missed = false) {
+    const at = chartPoint(row.fix_lonx, row.fix_laty);
+    const arc = resolveArc(row, at);
+    return {
+      type: row.type,
+      ident: row.fix_ident,
+      at,
+      connect: missed ? true : (STRAIGHT_LEGS.has(row.type) || CURVED_LEGS.has(row.type)),
+      ...(arc ? { arc } : {}),
+      flyover: Boolean(row.is_flyover),
+      ...(missed ? {
+        course: Number.isFinite(row.course) ? Math.round(row.course) : null,
+        turn: row.turn_direction || null,
+      } : {}),
+      altitude: row.altitude1 > 0 ? [row.alt_descriptor, row.altitude1, row.altitude2] : null,
+      speed: row.speed_limit > 0 ? [row.speed_limit_type, row.speed_limit] : null,
+    };
+  }
+
+  return { appLegCols, transLegCols, baseLegFields, optionalLegCols, resolveArc, mapLeg };
+}
+
+/** Batch-read all SID, STAR and approach geometry for an airport/runway in a single SQLite open. */
+export function readProcedureCatalog({ icao, side, runway = '' }, path) {
+  const normalizedRunway = runwayName(runway);
+  const empty = {
+    source, airac: null, icao, side, runway: normalizedRunway,
+    airport: null, runways: [], ils: {}, procedures: [], approaches: [],
+  };
+  return withAirport(icao, path, empty, (db, airport, airac) => {
+    const departures = side === 'departure';
+    const airportCols = tableColumns(db, 'airport');
+    const place = airportCols.has('lonx') && airportCols.has('laty')
+      ? db.prepare(`SELECT ident, ${airportCols.has('name') ? 'name' : 'NULL AS name'}, lonx, laty FROM airport WHERE airport_id = ?`).get(airport.airport_id)
+      : null;
+    const rwyCols = tableColumns(db, 'runway');
+    const endCols = tableColumns(db, 'runway_end');
+    const hasRwyCoords = rwyCols.has('primary_lonx') && rwyCols.has('secondary_lonx');
+    const rwyRows = hasRwyCoords ? db.prepare(`
+      SELECT r.length, r.width, r.primary_lonx AS lon1, r.primary_laty AS lat1,
+        r.secondary_lonx AS lon2, r.secondary_laty AS lat2,
+        p.name AS first, p.heading AS heading1,
+        ${endCols.has('has_closed_markings') ? 'p.has_closed_markings AS closed1, s.has_closed_markings AS closed2,' : '0 AS closed1, 0 AS closed2,'}
+        ${endCols.has('is_takeoff') ? 'p.is_takeoff AS tkof1, s.is_takeoff AS tkof2,' : '1 AS tkof1, 1 AS tkof2,'}
+        ${endCols.has('is_landing') ? 'p.is_landing AS ldg1, s.is_landing AS ldg2,' : '1 AS ldg1, 1 AS ldg2,'}
+        s.name AS second, s.heading AS heading2
+      FROM runway r
+      JOIN runway_end p ON p.runway_end_id = r.primary_end_id
+      JOIN runway_end s ON s.runway_end_id = r.secondary_end_id
+      WHERE r.airport_id = ?
+    `).all(airport.airport_id) : [];
+
+    const runways = [];
+    const usableNames = [];
+    for (const row of rwyRows) {
+      const p1 = chartPoint(row.lon1, row.lat1);
+      const p2 = chartPoint(row.lon2, row.lat2);
+      if (!p1 || !p2) continue;
+      const ends = [
+        { ident: runwayName(row.first), ends: [p1, p2], headingTrue: finiteOr(row.heading1), closed: Boolean(row.closed1), ok: departures ? row.tkof1 !== 0 : row.ldg1 !== 0 },
+        { ident: runwayName(row.second), ends: [p2, p1], headingTrue: finiteOr(row.heading2), closed: Boolean(row.closed2), ok: departures ? row.tkof2 !== 0 : row.ldg2 !== 0 },
+      ];
+      for (const end of ends) {
+        if (!end.ident) continue;
+        runways.push({
+          ident: end.ident,
+          ends: end.ends,
+          headingTrue: end.headingTrue,
+          lengthFt: finiteOr(row.length),
+          widthFt: finiteOr(row.width),
+        });
+        if (!end.closed && end.ok) usableNames.push(end.ident);
+      }
+    }
+    const allRunways = [...new Set(usableNames.length ? usableNames : runways.map(r => r.ident))].sort();
+
+    // ILS localizer feathers for arrival comparison map.
+    const ilsFeathers = {};
+    const ilsMeta = new Map();
+    const ilsCols = tableColumns(db, 'ils');
+    if (!departures && ilsCols.has('loc_airport_ident') && ilsCols.has('loc_runway_name')) {
+      const hasFeather = ilsCols.has('end1_lonx') && ilsCols.has('end2_lonx');
+      const ilsRows = db.prepare(`
+        SELECT ident, frequency, loc_heading, mag_var, gs_pitch, loc_runway_name
+          ${hasFeather ? ', lonx, laty, end1_lonx, end1_laty, end_mid_lonx, end_mid_laty, end2_lonx, end2_laty' : ''}
+        FROM ils WHERE loc_airport_ident = ? AND loc_runway_name IS NOT NULL
+      `).all(airport.ident);
+      for (const row of ilsRows) {
+        const rwy = runwayName(row.loc_runway_name);
+        if (!rwy) continue;
+        if (!ilsMeta.has(rwy)) {
+          ilsMeta.set(rwy, {
+            ident: row.ident || '',
+            frequencyMHz: Number.isFinite(row.frequency) ? (row.frequency / 1000).toFixed(2) : null,
+            courseMag: Number.isFinite(row.loc_heading) ? heading(row.loc_heading - (row.mag_var ?? airport.mag_var ?? 0)) : null,
+            glideslopeDeg: Number.isFinite(row.gs_pitch) && row.gs_pitch > 0 ? row.gs_pitch : null,
+          });
+        }
+        if (hasFeather && !ilsFeathers[rwy]) {
+          const origin = chartPoint(row.lonx, row.laty);
+          const end1 = chartPoint(row.end1_lonx, row.end1_laty);
+          const endMid = chartPoint(row.end_mid_lonx, row.end_mid_laty);
+          const end2 = chartPoint(row.end2_lonx, row.end2_laty);
+          if (origin && end1 && endMid && end2) {
+            ilsFeathers[rwy] = {
+              ident: row.ident || '',
+              freqMHz: formatVorFreq(row.frequency),
+              locHeading: Number.isFinite(row.loc_heading) ? Math.round(row.loc_heading) : null,
+              origin, end1, endMid, end2,
+            };
+          }
+        }
+      }
+    }
+
+    const { appLegCols, transLegCols, baseLegFields, optionalLegCols, mapLeg } = createLegMapper(db);
+    const hasAppLegs = appLegCols.has('approach_id') && appLegCols.has('fix_lonx');
+    const hasTrans = tableColumns(db, 'transition').has('transition_id') && transLegCols.has('transition_id') && transLegCols.has('fix_lonx');
+    const appRows = db.prepare(`
+      SELECT a.approach_id, a.type, a.suffix, a.fix_ident, a.arinc_name,
+        COALESCE(e.name, a.runway_name) AS runway
+      FROM approach a LEFT JOIN runway_end e USING (runway_end_id)
+      WHERE a.airport_id = ?
+      ORDER BY a.approach_id
+    `).all(airport.airport_id);
+
+    const mainLegsById = new Map();
+    const missedLegsById = new Map();
+    if (hasAppLegs) {
+      const hasMissed = appLegCols.has('is_missed');
+      const legFields = baseLegFields.split(', ').map(f => `l.${f}`).join(', ') +
+        optionalLegCols(appLegCols).replace(/, /gu, ', l.');
+      for (const row of db.prepare(`
+        SELECT a.approach_id, ${hasMissed ? 'COALESCE(l.is_missed, 0) AS is_missed' : '0 AS is_missed'}, ${legFields}
+        FROM approach a JOIN approach_leg l USING (approach_id)
+        WHERE a.airport_id = ?
+        ORDER BY a.approach_id, l.approach_leg_id
+      `).iterate(airport.airport_id)) {
+        const target = row.is_missed ? missedLegsById : mainLegsById;
+        if (!target.has(row.approach_id)) target.set(row.approach_id, []);
+        target.get(row.approach_id).push(row);
+      }
+    }
+
+    const transByAppId = new Map();
+    if (hasTrans) {
+      const legFields = baseLegFields.split(', ').map(f => `l.${f}`).join(', ') +
+        optionalLegCols(transLegCols).replace(/, /gu, ', l.');
+      for (const row of db.prepare(`
+        SELECT t.approach_id, t.transition_id, UPPER(t.fix_ident) AS trans_name, ${legFields}
+        FROM approach a JOIN transition t USING (approach_id) JOIN transition_leg l USING (transition_id)
+        WHERE a.airport_id = ? AND t.fix_ident <> ''
+        ORDER BY t.approach_id, t.transition_id, l.transition_leg_id
+      `).iterate(airport.airport_id)) {
+        if (!transByAppId.has(row.approach_id)) transByAppId.set(row.approach_id, new Map());
+        const byTrans = transByAppId.get(row.approach_id);
+        const key = `${row.trans_name}#${row.transition_id}`;
+        if (!byTrans.has(key)) byTrans.set(key, { name: row.trans_name, rows: [] });
+        byTrans.get(key).rows.push(row);
+      }
+    }
+
+    const isProc = row => row.type === 'GPS' && ['D', 'A'].includes(row.suffix);
+    const targetSuffix = departures ? 'D' : 'A';
+    const procGroups = new Map();
+    for (const row of appRows) {
+      if (!isProc(row) || row.suffix !== targetSuffix || !row.fix_ident) continue;
+      const name = String(row.fix_ident).trim().toUpperCase();
+      const applicability = runwayName(row.runway || row.arinc_name);
+      const served = appliesTo(applicability, allRunways);
+      if (normalizedRunway) {
+        if (!served.includes(normalizedRunway)) continue;
+      }
+      const matchScore = normalizedRunway ? (applicability === normalizedRunway ? 2 : 1) : (applicability === 'ALL' || !applicability ? 2 : 1);
+      const rawLegs = mainLegsById.get(row.approach_id) ?? [];
+      const mapped = rawLegs.map(leg => mapLeg(leg, false));
+      const hasCoords = mapped.some(leg => leg.at);
+      let runwayLink = null;
+      if (departures && normalizedRunway && hasCoords) {
+        const first = mapped.findIndex(leg => leg.at);
+        if (first >= 0 && rawLegs[first].type === 'DF' && rawLegs.slice(0, first).every(leg => RUNWAY_CLIMB.has(leg.type))) {
+          runwayLink = { to: mapped[first].at, approximate: first > 0 };
+        }
+      }
+      const existing = procGroups.get(name);
+      if (!existing) {
+        procGroups.set(name, {
+          name,
+          kind: departures ? 'sid' : 'star',
+          score: matchScore,
+          runways: new Set(served),
+          legs: hasCoords ? mapped : [],
+          runwayLink,
+          transitions: {},
+        });
+      } else {
+        for (const r of served) existing.runways.add(r);
+        if (hasCoords && (!existing.legs.length || matchScore > existing.score)) {
+          existing.legs = mapped;
+          existing.score = matchScore;
+          existing.runwayLink = runwayLink;
+        }
+      }
+      const group = procGroups.get(name);
+      const transMap = transByAppId.get(row.approach_id);
+      if (transMap) {
+        for (const entry of transMap.values()) {
+          if (group.transitions[entry.name]) continue;
+          const tLegs = entry.rows.map(leg => mapLeg(leg, false));
+          if (tLegs.some(leg => leg.at)) group.transitions[entry.name] = tLegs;
+        }
+      }
+    }
+    const procedures = [...procGroups.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ name, kind, runways: rSet, legs, runwayLink, transitions }) => ({
+        name, kind, runways: [...rSet].sort(), legs,
+        ...(runwayLink ? { runwayLink } : {}),
+        transitions,
+      }));
+
+    const approaches = [];
+    if (!departures) {
+      const appGroups = new Map();
+      for (const row of appRows) {
+        if (isProc(row)) continue;
+        const end = runwayName(row.runway) || null;
+        if (normalizedRunway && end && end !== normalizedRunway) continue;
+        const type = approachType(row.type);
+        const suffix = row.suffix?.trim() || '';
+        const label = approachLabel(row.type, row.suffix, end);
+        const rawMain = mainLegsById.get(row.approach_id) ?? [];
+        const main = rawMain.map(leg => mapLeg(leg, false));
+        const rawMissed = missedLegsById.get(row.approach_id) ?? [];
+        const missed = rawMissed.map(leg => mapLeg(leg, true));
+        const existing = appGroups.get(label);
+        if (!existing) {
+          appGroups.set(label, {
+            label, type, suffix, runway: end,
+            ils: end && LOCALIZER_TYPES.has(type) ? ilsMeta.get(end) ?? null : null,
+            legs: main.some(l => l.at) ? main : [],
+            missed: missed.some(l => l.at) ? missed : [],
+            vias: {},
+          });
+        } else {
+          if (!existing.legs.length && main.some(l => l.at)) existing.legs = main;
+          if (!existing.missed.length && missed.some(l => l.at)) existing.missed = missed;
+        }
+        const group = appGroups.get(label);
+        const transMap = transByAppId.get(row.approach_id);
+        if (transMap) {
+          for (const entry of transMap.values()) {
+            if (group.vias[entry.name]) continue;
+            const vLegs = entry.rows.map(leg => mapLeg(leg, false));
+            if (vLegs.some(leg => leg.at)) group.vias[entry.name] = vLegs;
+          }
+        }
+      }
+      approaches.push(...[...appGroups.values()].sort((a, b) =>
+        (a.runway === null) - (b.runway === null) || (a.runway ?? '').localeCompare(b.runway ?? '') ||
+        (APPROACH_ORDER.indexOf(a.type) + 1 || 99) - (APPROACH_ORDER.indexOf(b.type) + 1 || 99) ||
+        b.suffix.localeCompare(a.suffix)));
+    }
+
+    return {
+      source,
+      airac,
+      status: 'ready',
+      icao: airport.ident,
+      side,
+      runway: normalizedRunway,
+      airport: place ? {
+        icao: place.ident,
+        name: place.name ?? null,
+        lat: place.laty,
+        lon: place.lonx,
+        elevationFt: finiteOr(airport.altitude),
+        transitionAltitudeFt: finiteOr(airport.transition_altitude),
+        transitionLevelFt: finiteOr(airport.transition_level),
+        magVar: finiteOr(airport.mag_var),
+      } : null,
+      runways,
+      ils: ilsFeathers,
+      procedures,
+      approaches,
+    };
+  });
+}
+
 export function readChartProcedures({ icao, side, runway, procedure, transition, approach, via }, path) {
   if (procedure === 'NONE') procedure = '';
   if (transition === 'NONE') transition = '';

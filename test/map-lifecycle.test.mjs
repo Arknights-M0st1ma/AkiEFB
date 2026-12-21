@@ -288,15 +288,19 @@ test('SID, STAR and transition speed and altitude labels share the fix zoom gate
     ] },
     arrival: { paths: [
       { kind: 'star', legs: [{ ident: 'ARR', at: [2, 0], altitude: ['-', 9000, 0] }] },
+      { kind: 'approach-transition', legs: [{ ident: 'VIAA', at: [0, 2], altitude: ['+', 3000, 0], speed: ['-', 190] }] },
+      { kind: 'approach', legs: [{ ident: 'ALLIE', at: [0, -2], altitude: ['@', 1500, 0], speed: [null, 160] }] },
     ] },
   });
   for (const [preset, threshold] of [['high', 7], ['vfr', 7], ['terminal', 6.4], ['low', 6.4]]) {
     map.setPreset(preset);
     for (const zoom of [threshold - .01, threshold, threshold - .01]) {
       gestures.drawView({ lat: 0, lon: 0, zoom });
-      assert.deepEqual(text.filter(t => ['DEP', 'EXIT', 'ARR'].includes(t)).sort(), ['ARR', 'DEP', 'EXIT']);
+      assert.deepEqual(text.filter(t => ['DEP', 'EXIT', 'ARR', 'VIAA', 'ALLIE'].includes(t)).sort(), ['ALLIE', 'ARR', 'DEP', 'EXIT', 'VIAA']);
       const limits = text.filter(t => /\d/.test(t)).sort();
-      assert.deepEqual(limits, zoom >= threshold ? ['6000', '8000', '9000', 'MAX 220 KT', 'MIN 200 KT'] : []);
+      assert.deepEqual(limits, zoom >= threshold
+        ? ['1500', '3000', '6000', '8000', '9000', 'AT 160 KT', 'MAX 190 KT', 'MAX 220 KT', 'MIN 200 KT']
+        : []);
     }
     gestures.onTap(512, 336);
     assert.deepEqual(Array.from(inspected.meta.limits), ['6000A ft', '8000B ft', '220B kt']);

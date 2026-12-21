@@ -286,7 +286,9 @@
   </div>
   <div class="dep-runway-layout">
     <section class="panel dep-runways" aria-label="Published runways">
-      <h2>Runways</h2><small id="dep-runway-source" class="dep-source"></small>
+      <div class="panel-heading dep-runway-heading"><h2>Runways</h2><button type="button" id="dep-compare-open" class="proc-open-btn" disabled>Compare map</button></div>
+      <span id="dep-expected-rwy" class="expected-rwy-pill" hidden></span>
+      <small id="dep-runway-source" class="dep-source"></small>
       <div id="dep-runway-list"></div>
     </section>
     <section class="panel dep-detail dep-weather">
@@ -360,6 +362,10 @@
         <div class="arr-wind-source" role="group" aria-label="Runway wind from">
           <button type="button" data-wind="metar" aria-pressed="true">METAR</button><button type="button" data-wind="eta" aria-pressed="false">TAF ETA</button>
         </div>
+      </div>
+      <div class="arr-runway-tools">
+        <span id="arr-expected-rwy" class="expected-rwy-pill" hidden></span>
+        <button type="button" id="arr-compare-open" class="proc-open-btn" disabled>Compare map</button>
       </div>
       <small id="arr-runway-source" class="dep-source"></small>
       <small id="arr-wind-note" class="arr-wind-note"></small>
