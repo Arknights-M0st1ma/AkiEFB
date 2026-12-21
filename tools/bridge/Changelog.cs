@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.17.0", "21 Dec 2026", new string[]
+            {
+                "Compare SID, STAR and approach paths on an interactive map",
+                "Preview ATIS runways and transitions on desktop or iPad",
+                "Match APP speed tags to STAR style across MAP, DEP and ARR",
+                "Keep Cabin PA music ready across active and completed flights",
+                "Stop expiring AIRAC cycles from warning as out of date",
+                "Align OOOI planned times and OTP deltas to OFP estimates",
+            }),
             new ReleaseNote("0.16.0", "17 Dec 2026", new string[]
             {
                 "Start Cabin PA in AUTO and match installed packs to your OFP",
@@ -56,13 +65,6 @@ namespace AkiEFB
                 "Altitude & ground-speed dynamic auto-zoom while following",
                 "Navigraph-style Route -> Modify editor with live navdata parse",
                 "Seamless DEP/ARR procedure linkage & revert-to-OFP support",
-            }),
-            new ReleaseNote("0.13.1", "11 Dec 2026", new string[]
-            {
-                "Keep departure METAR pop-ups active until passing Transition Altitude",
-                "Resolve departure TA from SimBrief OFP, navdata, or 10,000 ft fallback",
-                "Stop arrival METAR pop-ups immediately after landing (#11)",
-                "Automatically re-enable arrival METAR alerts on go-around",
             }),
         };
     }

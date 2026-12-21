@@ -1,19 +1,11 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '.bottom-nav [data-view="chart"]', label: 'MAP',
-    text: 'Pan or zoom while following. Tap the return arrow to re-center. After touchdown, MAP opens your arrival airport. Tap N ↑ there for heading up.' },
-  { selector: '#aircraft-open', label: 'Cabin PA',
-    text: 'Your OFP selects an installed voice pack. Open Cabin PA to switch packs for this flight or turn the music on and off.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival weather',
-    text: 'At Japanese airports, check DEP or ARR for the inHg equivalent beside each report with a QNH group.' },
-  { selector: '.bottom-nav [data-view="ops"]', label: 'OPS',
-    text: 'Open a flight to see your touchdown rate. Below 200 fpm earns gold. Below 100 fpm adds a special glow.' },
-  { selector: '#settings', label: 'OOOI diagnostics', action: 'simulator',
-    text: 'Check Simulator settings to see what OOOI is waiting for. Export the detection history if an event is missing.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'De-icing', action: 'deice',
-    text: 'Open De-icing on DEP or from a ground icing alert. Check the wing, compare fluid mixes and track holdover time from the final spray.' },
-  { selector: '#settings', label: 'Backup', action: 'backup',
-    text: 'Open Settings → Backup to save or restore preferences. On the Bridge PC, include OPS history or set up cloud backups.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'DEP procedure map',
+    text: 'Tap a departure runway or Compare map on DEP to preview SIDs and transitions on the basemap. Hover on desktop or use Preview on iPad, then tap DONE.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'ARR procedure map',
+    text: 'On ARR, compare approaches, STARs, ILS feathers and VIAs against your OFP entry fix before applying. Tap EXP to inspect ATIS runways.' },
+  { selector: '#aircraft-open', label: 'Cabin PA music',
+    text: 'Boarding and deboarding music stays ready across active and completed flights. Open Cabin PA to toggle music or switch voice packs.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.

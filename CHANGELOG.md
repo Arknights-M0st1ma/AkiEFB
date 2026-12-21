@@ -2,6 +2,23 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.17.0] - 2026-12-21
+
+### Added
+- **Interactive DEP/ARR Procedure Comparison Map (#42)**:
+  - Embedded an interactive split procedure comparison workspace directly on **DEP** and **ARR** backed by AkiEFB's offline Natural Earth 10m basemap, `MAP` ICAO symbology, dual-wing ILS feathers, collision-free altitude/speed constraint callouts, and Clean Initial State with an optional **Show route-matched ghosts** toggle.
+  - Added single-query batch navdata reading (`/api/airport-procedure-preview`) with graceful OFP-first fallback when optional Little Navmap navdata is not installed (#29).
+  - Added conservative live ATIS expected-runway parsing (ignoring `CLSD`/`CLOSED`, `RVR`, braking, and NOTAM clauses) with METAR/TAF wind estimates and an expandable ATIS inspection drawer.
+  - Supported desktop hover live preview + click-to-apply, prominent header/footer **`DONE`** and **`Undo`** controls, deduplicated card subtitles, and touch/iPad non-committing **`Preview`** buttons + **`Preview on tap`** mode with `>= 44px` hit targets.
+
+### Changed
+- **Unified Speed-Restriction Formatting Across `MAP`, `DEP`, and `ARR`**: Aligned `APP` and `APP VIA` leg speed tags (`MAX / MIN / AT NNN KT` in the route speed accent) with `STAR` and `SID` styling across both the enroute `MAP` and DEP/ARR procedure preview maps, with expanded vertical breathing room between fix names, altitude bars, and speed labels.
+
+### Fixed
+- **Cabin PA Music Readiness & Deboarding Lifecycle (#41)**: Allowed boarding/deboarding cabin music controls across active and completed cabin flight states with deterministic playback lifecycle transitions.
+- **AIRAC Navdata Banner False-Outdated Warnings (#43)**: Prevented expiring-but-still-valid AIRAC cycles from warning as out of date in `AkiEFBBridge`, and surfaced explicit metadata-inconsistent notices when cycle fields disagree.
+- **OOOI Estimated-Time Consistency (#44)**: Aligned OOOI planned timestamps and OTP deviation comparisons consistently to SimBrief OFP estimated times across **DASH**, **OPT**, and **OOOI** views without mixing scheduled fallbacks.
+
 ## [0.16.0] - 2026-12-17
 
 ### Added
