@@ -171,8 +171,9 @@ function renderCabin(error) {
   // the switchboard never reflows between voice packs.
   const musicAvailable = Boolean(cabin?.available);
   const musicPlaying = Boolean(cabin?.music);
+  const musicEnabled = Boolean(cabin?.musicReady ?? (cabin?.flight === 'started' || cabin?.flight === 'complete'));
   musicVolumeRow.hidden = !musicAvailable;
-  musicButton.disabled = sending || !musicAvailable || cabin?.flight !== 'started';
+  musicButton.disabled = sending || !musicAvailable || !musicEnabled;
   musicButton.setAttribute('aria-pressed', String(musicPlaying));
   musicButton.dataset.state = musicPlaying ? 'playing' : '';
   musicVolumeSlider.disabled = sending || !musicAvailable || !Number.isInteger(cabin?.musicVolume);

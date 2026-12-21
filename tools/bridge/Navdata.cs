@@ -34,11 +34,74 @@ namespace AkiEFB.Bridge
         public string Error;
         public long Bytes;
 
-        // missing/invalid: nothing usable is loaded.
+        // missing/invalid/unknown: nothing verified is loaded.
         public bool Failed { get { return State == "missing" || State == "invalid" || State == "unknown"; } }
-        // expired/expiring: usable but out of date.
-        public bool Stale { get { return State == "expired" || State == "expiring"; } }
+        // expired: loaded cycle is older than the effective cycle.
+        // "expiring" is still valid until rollover and must not warn as out of date.
+        public bool Stale { get { return State == "expired"; } }
         public bool Ready { get { return State == "ok" || State == "expiring"; } }
+
+        public NavdataNoticeContent Notice()
+        {
+            if (State == "ok" || State == "expiring") return null;
+            if (State == "expired")
+            {
+                if (String.IsNullOrEmpty(Cycle) || String.IsNullOrEmpty(Latest) || Cycle == Latest)
+                {
+                    return new NavdataNoticeContent(
+                        "NAVDATA METADATA INCONSISTENT",
+                        "Could not confirm the active AIRAC cycle. Check the navdata package on the settings page.",
+                        "Tap to open Settings.",
+                        true);
+                }
+                return new NavdataNoticeContent(
+                    "NAVDATA OUT OF DATE",
+                    "Loaded cycle " + Cycle + ", latest is " + Latest + ". Update it on the settings page.",
+                    "Tap to open Settings.",
+                    false);
+            }
+            if (State == "missing")
+            {
+                return new NavdataNoticeContent(
+                    "NAVDATA MISSING",
+                    "Please update and load the navdata package on the settings page.",
+                    "Navigation data is required for departure and arrival pages.",
+                    true);
+            }
+            if (State == "invalid")
+            {
+                return new NavdataNoticeContent(
+                    "NAVDATA INVALID",
+                    String.IsNullOrEmpty(Error)
+                        ? "The navdata package metadata is missing or invalid. Check it on the settings page."
+                        : Error,
+                    "Tap to open Settings.",
+                    true);
+            }
+            return new NavdataNoticeContent(
+                "NAVDATA STATUS UNAVAILABLE",
+                String.IsNullOrEmpty(Error)
+                    ? "Could not verify the installed AIRAC cycle. Check it on the settings page."
+                    : Error,
+                "Tap to open Settings.",
+                false);
+        }
+    }
+
+    internal sealed class NavdataNoticeContent
+    {
+        public NavdataNoticeContent(string title, string body, string footer, bool isError)
+        {
+            Title = title;
+            Body = body;
+            Footer = footer;
+            IsError = isError;
+        }
+
+        public readonly string Title;
+        public readonly string Body;
+        public readonly string Footer;
+        public readonly bool IsError;
     }
 
     internal sealed class NavdataProgress

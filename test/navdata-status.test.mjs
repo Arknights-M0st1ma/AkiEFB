@@ -223,3 +223,44 @@ test('navdataPath trusts an explicit path and the environment override', t => {
     else process.env.AKIEFB_NAVDATA_PATH = saved;
   }
 });
+
+test('AIRAC 2612 is not expired before the 2026-12-24 UTC rollover regardless of client timezone', t => {
+  const file2612 = database(t, { cycle: '2612', source: 'NAVIGRAPH' });
+  const file2613 = database(t, { cycle: '2613', source: 'NAVIGRAPH' });
+
+  // Reported scenario: 2026-12-19 in UTC+08:00 (still valid through 2026-12-23, 2613 starts 2026-12-24).
+  const dec19 = navdataStatus({ path: file2612, now: new Date('2026-12-19T12:00:00+08:00') });
+  assert.equal(dec19.state, 'expiring');
+  assert.equal(dec19.cycle, '2612');
+  assert.equal(dec19.latest, '2612');
+  assert.equal(dec19.validTo, '2026-12-23');
+  assert.equal(dec19.next, '2613');
+  assert.equal(dec19.nextValidFrom, '2026-12-24');
+
+  // Local midnight in UTC+08:00 on 2026-12-24 is still 2026-12-23T16:00:00Z — must not advance early.
+  const localMidnightPlus8 = navdataStatus({ path: file2612, now: new Date('2026-12-24T00:00:00+08:00') });
+  assert.equal(localMidnightPlus8.state, 'expiring');
+  assert.equal(localMidnightPlus8.latest, '2612');
+
+  // 1 ms before UTC rollover is still 2612; exact UTC rollover switches to 2613.
+  const beforeRollover = navdataStatus({ path: file2612, now: new Date('2026-12-23T23:59:59.999Z') });
+  assert.equal(beforeRollover.state, 'expiring');
+  assert.equal(beforeRollover.latest, '2612');
+
+  const atRollover = navdataStatus({ path: file2612, now: new Date('2026-12-24T00:00:00.000Z') });
+  assert.equal(atRollover.state, 'expired');
+  assert.equal(atRollover.cycle, '2612');
+  assert.equal(atRollover.latest, '2613');
+
+  // Even in UTC-05:00 where local date is still Dec 23 evening, UTC rollover already made 2613 active.
+  const utcMinus5AfterRollover = navdataStatus({ path: file2612, now: new Date('2026-12-23T19:00:00-05:00') });
+  assert.equal(utcMinus5AfterRollover.state, 'expired');
+  assert.equal(utcMinus5AfterRollover.latest, '2613');
+
+  // Installing valid 2613 after rollover clears expiry.
+  const updated = navdataStatus({ path: file2613, now: new Date('2026-12-24T00:00:00.000Z') });
+  assert.equal(updated.state, 'ok');
+  assert.equal(updated.cycle, '2613');
+  assert.equal(updated.latest, '2613');
+  assert.equal(updated.validFrom, '2026-12-24');
+});

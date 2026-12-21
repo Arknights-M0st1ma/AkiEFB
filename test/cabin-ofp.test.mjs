@@ -144,6 +144,9 @@ test('missing preferred pack stays within ICAO, missing carrier stays silent unt
   await install('ana-domestic');
   for (let i = 12; i < 19; ++i) tick(i);
   assert.equal(cabin.state().pack, 'ana-domestic');
+  assert.equal(cabin.state().flight, 'ready', 'AUTO waits 15s after trigger before starting');
+  assert.deepEqual(played, []);
+  for (let i = 19; i < 34; ++i) tick(i);
   assert.equal(cabin.state().flight, 'started');
   assert.equal(played.length, 1);
   cabin.resetFlight();

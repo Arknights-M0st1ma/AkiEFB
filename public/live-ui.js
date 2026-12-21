@@ -540,45 +540,65 @@ function renderRefueling(fuelKg,targetKg) {
   markXp('refuel-label',true);
 }
 export function oooiTimes(p) {
-  const f=p?.flight,t=p?.planned.times;
+  const f=p?.flight,t=p?.planned?.times;
+  const estimated=v=>Number.isFinite(v)?v:null;
   return [
-    ['OUT','out',t?.offBlockUnix,f?.originTimeZone],
-    ['OFF','off',t?.takeoffUnix,f?.originTimeZone],
-    ['ON','on',t?.landingUnix ?? t?.estimatedLandingUnix,f?.destinationTimeZone],
-    ['IN','in',t?.onBlockUnix ?? t?.estimatedOnBlockUnix,f?.destinationTimeZone],
+    ['OUT','out',estimated(t?.estimatedOffBlockUnix),f?.originTimeZone],
+    ['OFF','off',estimated(t?.estimatedTakeoffUnix),f?.originTimeZone],
+    ['ON','on',estimated(t?.estimatedLandingUnix),f?.destinationTimeZone],
+    ['IN','in',estimated(t?.estimatedOnBlockUnix),f?.destinationTimeZone],
   ];
+}
+export function otpDeviationSeconds(estimatedUnix,actualUnix) {
+  return Number.isFinite(estimatedUnix) && Number.isFinite(actualUnix)?estimatedUnix-actualUnix:null;
 }
 function renderOtp(p,live) {
   const f=p?.flight,t=p?.planned.times;
-  $('time-rows').replaceChildren(...oooiTimes(p).map(([label,event,scheduled,zone])=>{
+  $('time-rows').replaceChildren(...oooiTimes(p).map(([label,event,estimated,zone])=>{
     const actual=live?.events[event];
     const row=document.createElement('tr');
     const heading=document.createElement('th');
     heading.scope='row';
     heading.textContent=label;
     row.append(heading);
-    const values=[utc(scheduled),formatLocalTime(scheduled,zone),utc(actual?.unix),formatLocalTime(actual?.unix,zone)];
-    for(const value of values)row.insertCell().textContent=value;
+    const values=[utc(estimated),formatLocalTime(estimated,zone),utc(actual?.unix),formatLocalTime(actual?.unix,zone)];
+    const cells = values.map(value => {
+      const cell = row.insertCell();
+      cell.textContent = value;
+      return cell;
+    });
+    if(p) {
+      cells[0].title=cells[1].title=estimated==null?'OFP estimated time unavailable':'OFP estimated time';
+      if(estimated==null) {
+        if(cells[0].dataset) cells[0].dataset.unavailable='true';
+        if(cells[1].dataset) cells[1].dataset.unavailable='true';
+      }
+    }
     if(actual) {
       const prov = actual.source === 'manual' ? 'manual' : 'auto';
+      const deltaSec = otpDeviationSeconds(estimated,actual.unix);
       row.classList.add('actual');
       row.dataset.oooiSource = prov;
+      if(deltaSec!=null) row.dataset.otpDeltaSeconds = String(deltaSec);
       const badge = document.createElement('span');
       badge.className = 'oooi-src oooi-src-dash';
       badge.dataset.source = prov;
       badge.textContent = prov === 'manual' ? 'MAN' : 'AUTO';
       badge.title = prov === 'manual' ? 'Manually entered by pilot' : `Auto-detected (${actual.source}) · ${live.clockSource}`;
       heading.append(badge);
-      row.cells[3].title=row.cells[4].title=prov==='manual'
+      const baseTitle = prov==='manual'
         ? 'Manual UTC entry'
         : `Actual (${actual.source}) · ${live.clockSource}`;
-      markXp(row.cells[3],prov==='auto' && actual.unix!=null);
-      markXp(row.cells[4],prov==='auto' && actual.unix!=null);
+      cells[2].title=cells[3].title=deltaSec!=null
+        ? `${baseTitle} · ${delayText(deltaSec)} vs OFP est`
+        : baseTitle;
+      markXp(cells[2],prov==='auto' && actual.unix!=null);
+      markXp(cells[3],prov==='auto' && actual.unix!=null);
     }
     return row;
   }));
   if(!p){text('otp-zones','—');return;}
-  const dep=zoneOffset(live?.events.out?.unix ?? t.offBlockUnix,f.originTimeZone),arr=zoneOffset(live?.events.in?.unix ?? t.onBlockUnix,f.destinationTimeZone);
+  const dep=zoneOffset(live?.events.out?.unix ?? t.estimatedOffBlockUnix ?? t.offBlockUnix,f.originTimeZone),arr=zoneOffset(live?.events.in?.unix ?? t.estimatedOnBlockUnix ?? t.onBlockUnix,f.destinationTimeZone);
   const diff=dep && arr?(arr.minutes-dep.minutes)/60:null;
   text('otp-zones',`${f.originIata || f.origin} ${dep?.label ?? '—'}  ${diff==null?'—':`${diff>=0?'+':''}${diff}h`}  ${f.destinationIata || f.destination} ${arr?.label ?? '—'}`);
 }
