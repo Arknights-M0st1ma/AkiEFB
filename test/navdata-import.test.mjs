@@ -26,6 +26,20 @@ class Probe {
             Console.Write("drained");
             return;
         }
+        if (args[0] == "notice") {
+            var info = new NavdataInfo {
+                State = args[1],
+                Cycle = args[2] == "-" ? null : args[2],
+                Latest = args[3] == "-" ? null : args[3],
+                Error = args.Length > 4 && args[4] != "-" ? args[4] : null,
+            };
+            var notice = info.Notice();
+            Console.WriteLine(
+                (info.Stale ? "stale" : "fresh") + "|" +
+                (info.Ready ? "ready" : "not-ready") + "|" +
+                (notice == null ? "none" : notice.Title + "|" + notice.Body + "|" + (notice.IsError ? "err" : "warn")));
+            return;
+        }
         var service = new NavdataService(args[0], args[1]);
         try {
             if (args[3].StartsWith("timeout")) {
@@ -153,5 +167,32 @@ test('Windows launcher imports only staged, validated data and preserves the old
         // The child holds its marker exclusively until exit.
         assert.equal(readFileSync(join(root, mode)).length, 0);
       }
+    });
+    await t.test('Bridge navdata notice stays hidden before rollover and separates invalid/inconsistent metadata', () => {
+      const checkNotice = (...args) => execFileSync(exe, ['notice', ...args], {
+        timeout: 15_000, encoding: 'utf8', windowsHide: true, cwd: root,
+      }).trim();
+      assert.equal(checkNotice('ok', '2613', '2613', '-'), 'fresh|ready|none');
+      assert.equal(checkNotice('expiring', '2612', '2612', '-'), 'fresh|ready|none');
+      assert.equal(
+        checkNotice('expired', '2612', '2613', '-'),
+        'stale|not-ready|NAVDATA OUT OF DATE|Loaded cycle 2612, latest is 2613. Update it on the settings page.|warn',
+      );
+      assert.match(
+        checkNotice('expired', '2612', '2612', '-'),
+        /^stale\|not-ready\|NAVDATA METADATA INCONSISTENT\|.*\|err$/,
+      );
+      assert.match(
+        checkNotice('invalid', '-', '2612', 'Corrupt metadata'),
+        /^fresh\|not-ready\|NAVDATA INVALID\|Corrupt metadata\|err$/,
+      );
+      assert.match(
+        checkNotice('missing', '-', '2612', '-'),
+        /^fresh\|not-ready\|NAVDATA MISSING\|.*\|err$/,
+      );
+      assert.match(
+        checkNotice('unknown', '2612', '-', 'Navdata status needs the Node runtime.'),
+        /^fresh\|not-ready\|NAVDATA STATUS UNAVAILABLE\|Navdata status needs the Node runtime\.\|warn$/,
+      );
     });
   });

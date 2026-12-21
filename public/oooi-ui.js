@@ -1,5 +1,5 @@
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
-import { delayText, liveFlightKey, oooiTimes } from '/live-ui.js';
+import { delayText, liveFlightKey, oooiTimes, otpDeviationSeconds } from '/live-ui.js';
 import { checkOooiChecklistPrerequisites } from '/checklist-ui.js';
 import { createDetectionLog } from '/oooi-diagnostics.js';
 
@@ -64,7 +64,7 @@ function observe() {
     $('oooi-detection').textContent = reason;
     $('oooi-export').disabled = false;
   }
-  for (const [label, event, scheduled] of times) {
+  for (const [label, event, estimated] of times) {
     const record = snapshot.live.events[event];
     if (!record) continue;
     const id = identity(event, record);
@@ -72,7 +72,7 @@ function observe() {
     seen.add(id);
     if (document.hidden) continue;
     const actual = record.unix;
-    const difference = Number.isFinite(scheduled) && Number.isFinite(actual) ? scheduled - actual : null;
+    const difference = otpDeviationSeconds(estimated, actual);
     queue.push({ event, label, actual, difference });
   }
   showNext();

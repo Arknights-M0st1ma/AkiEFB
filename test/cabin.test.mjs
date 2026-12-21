@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setImmediate as settle } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { Cabin, boardingMusicBoostGain, cabinMusic, createBridgeAudioPlayer, finnairMusic, jalMusicPacks, musicGain, musicGainFor, playOnPc, validBridgeAudioConfig } from '../src/cabin.mjs';
+import { AUTO_START_DELAY_MS, Cabin, boardingMusicBoostGain, cabinMusic, createBridgeAudioPlayer, finnairMusic, jalMusicPacks, musicGain, musicGainFor, playOnPc, validBridgeAudioConfig } from '../src/cabin.mjs';
 import { CabinRules, cabinRules } from '../src/cabin-rules.mjs';
 import { cabinSettings } from '../public/cabin-status.js';
 
@@ -38,22 +38,55 @@ async function autoFixture(t, pack = 'jal-domestic') {
   await mkdir(audio, { recursive: true });
   for (const [id] of cabinRules[pack]) await writeFile(join(audio, id + '.mp3'), '');
   const plays = [];
-  const makeCabin = () => new Cabin({ root, async play(file) { plays.push(basename(file, '.mp3')); } });
+  let clock = 1_000_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const setTimer = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, due: clock + delay });
+    return id;
+  };
+  const clearTimer = id => timers.delete(id);
+  const advance = ms => {
+    clock += ms;
+    for (const [id, entry] of [...timers]) {
+      if (entry.due <= clock) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  };
+  const makeCabin = () => new Cabin({
+    root,
+    now: () => clock,
+    setTimer,
+    clearTimer,
+    async play(file) { plays.push(basename(file, '.mp3')); },
+  });
   const cabin = makeCabin();
   let time = 0;
-  const tick = (override = {}, state = {}) => ({
-    simulator: 'msfs2024', connection: 'connected', flightId: 'active-ofp',
-    live: { flightKey: 'MU123:1', events: {} },
-    latest: sample(++time, {
-      receivedAtMs: Date.now() - 1000 + time, latitude: 35, longitude: 139, totalMassKg: 75000, ...override,
-    }),
-    ...state,
-  });
-  return { cabin, makeCabin, tick, plays };
+  const tick = (override = {}, state = {}) => {
+    clock += 1000;
+    return {
+      simulator: 'msfs2024', connection: 'connected', flightId: 'active-ofp',
+      live: { flightKey: 'MU123:1', events: {} },
+      latest: sample(++time, {
+        receivedAtMs: clock, latitude: 35, longitude: 139, totalMassKg: 75000, ...override,
+      }),
+      ...state,
+    };
+  };
+  const tickFor = (seconds, override = {}, state = {}) => {
+    for (let i = 0; i < seconds; i++) {
+      cabin.update(tick(override, state));
+      advance(0);
+    }
+  };
+  return { cabin, makeCabin, tick, tickFor, plays, advance, getClock: () => clock };
 }
 
 test('AUTO needs a live EFB, active OFP and advancing valid cockpit samples in either connection order', async t => {
-  const { cabin, tick, plays } = await autoFixture(t, 'china-eastern');
+  const { cabin, tick, tickFor, plays, advance, getClock } = await autoFixture(t, 'china-eastern');
   assert.equal(cabin.state().auto, true);
   cabin.update(tick());
   cabin.update(tick()); // Bridge monitor only
@@ -62,7 +95,7 @@ test('AUTO needs a live EFB, active OFP and advancing valid cockpit samples in e
   for (const [invalid, state] of [
     [{}, { flightId: null }], [{}, { recovery: {} }], [{}, { connection: 'connecting' }],
     [{}, { live: { flightKey: 'MU123:1', events: { in: {} } } }],
-    [{ paused: true }], [{ replay: true }], [{ receivedAtMs: Date.now() - 6000 }],
+    [{ paused: true }], [{ replay: true }], [{ receivedAtMs: getClock() - 6000 }],
     [{ latitude: 0, longitude: 0 }], [{ longitude: 200 }], [{ totalMassKg: 0 }],
     [{ simTimeSec: NaN }], [{ groundSpeedMps: NaN }], [{ onGround: undefined }],
   ]) {
@@ -80,21 +113,31 @@ test('AUTO needs a live EFB, active OFP and advancing valid cockpit samples in e
   assert.deepEqual(plays, []);
   cabin.update(tick());
   assert.equal(cabin.state().pack, 'china-eastern', 'first available pack on a fresh install');
-  assert.equal(cabin.state().flight, 'started');
+  assert.equal(cabin.state().flight, 'ready', 'must wait 15s before AUTO starts');
+  assert.deepEqual(plays, []);
+  tickFor(14);
+  assert.equal(cabin.state().flight, 'ready', 'must not auto-start at 14s');
+  assert.deepEqual(plays, []);
+  advance(999);
+  assert.equal(cabin.state().flight, 'ready', 'must not auto-start at 14.999s');
+  assert.deepEqual(plays, []);
+  advance(1);
+  assert.equal(cabin.state().flight, 'started', 'auto-starts once at 15.000s');
   assert.deepEqual(plays, ['boarding_started']);
   await settle();
   cabin.command({ action: 'start' });
   cabin.setEfbConnected(false);
   cabin.update(tick({}, { connection: 'error', latest: null }));
   cabin.setEfbConnected(true);
-  cabin.update(tick());
-  cabin.update(tick());
+  tickFor(16);
   assert.deepEqual(plays, ['boarding_started']);
   cabin.update(tick({}, { flightId: null, live: null }));
   cabin.update(tick({}, { flightId: null, live: null }));
   const newPlan = { flightId: 'next', live: { flightKey: 'MU456:2', events: {} } };
   cabin.update(tick({}, newPlan));
   cabin.update(tick({}, newPlan));
+  assert.equal(cabin.state().flight, 'ready');
+  tickFor(15, {}, newPlan);
   assert.deepEqual(plays, ['boarding_started', 'boarding_started']);
 });
 
@@ -129,17 +172,20 @@ test('MAN and explicit pack selection survive new flights and restore, and manua
 });
 
 test('joining after pushback or in the air skips prior cues and does not reset AUTO on pack change', async t => {
-  const { cabin, tick, plays } = await autoFixture(t);
+  const { cabin, tick, tickFor, plays } = await autoFixture(t);
   cabin.setEfbConnected(true);
   const taxi = { live: { flightKey: 'JL123:2', events: { out: {} } } };
   cabin.update(tick({}, taxi));
   cabin.update(tick({}, taxi));
+  assert.equal(cabin.state().flight, 'ready');
+  tickFor(15, {}, taxi);
   assert.equal(cabin.state().flight, 'started');
   assert.deepEqual(plays, []);
   const cruise = { live: { flightKey: 'JL123:3', events: { out: {}, off: {} } } };
   const airborne = { onGround: false, aglM: 9000, elevationM: 9000 };
   cabin.update(tick(airborne, cruise));
   cabin.update(tick(airborne, cruise));
+  tickFor(15, airborne, cruise);
   cabin.command({ action: 'pack', pack: 'ana-domestic' });
   cabin.command({ action: 'pack', pack: 'jal-domestic' });
   cabin.update(tick(airborne, cruise));
@@ -147,6 +193,175 @@ test('joining after pushback or in the air skips prior cues and does not reset A
   assert.deepEqual(plays, []);
   cabin.update(tick({ ...airborne, elevationM: 5000 }, cruise));
   assert.deepEqual(plays, ['arrival_30min']);
+});
+
+test('AUTO start 15s countdown cancels cleanly on flight change, manual mode, or manual playback during the delay', async t => {
+  // 1. Switching to MAN during the 15s wait cancels the countdown.
+  {
+    const { cabin, tick, tickFor, plays } = await autoFixture(t);
+    cabin.setEfbConnected(true);
+    cabin.update(tick());
+    cabin.update(tick());
+    tickFor(10);
+    assert.deepEqual(plays, []);
+    cabin.command({ action: 'auto', enabled: false });
+    tickFor(10);
+    assert.equal(cabin.state().flight, 'ready');
+    assert.deepEqual(plays, []);
+  }
+  // 2. Changing flights during the 15s wait drops the stale countdown; the new flight gets its own full 15s wait.
+  {
+    const { cabin, tick, tickFor, plays, advance } = await autoFixture(t);
+    cabin.setEfbConnected(true);
+    const flightA = { flightId: 'a', live: { flightKey: 'JL100:1', events: {} } };
+    const flightB = { flightId: 'b', live: { flightKey: 'JL200:2', events: {} } };
+    cabin.update(tick({}, flightA));
+    cabin.update(tick({}, flightA));
+    tickFor(10, {}, flightA);
+    cabin.update(tick({}, flightB)); // Switches flight & resets stale countdown.
+    cabin.update(tick({}, flightB)); // 2nd valid sample for flight B arms its fresh 15s countdown.
+    tickFor(6, {}, flightB); // Past flight A's original 15s deadline — must not fire early.
+    assert.equal(cabin.state().flight, 'ready');
+    assert.deepEqual(plays, []);
+    tickFor(8, {}, flightB); // 14s total on flight B — still waiting.
+    assert.equal(cabin.state().flight, 'ready');
+    assert.deepEqual(plays, []);
+    advance(1000); // 15s total on flight B with fresh sample (< 5s old) -> starts once.
+    assert.equal(cabin.state().flight, 'started');
+    assert.deepEqual(plays, ['boarding_started']);
+  }
+  // 3. Starting manually with Start flight during the 15s delay starts immediately and never restarts at 15s or after EFB refresh.
+  {
+    const { cabin, tick, tickFor, plays } = await autoFixture(t);
+    cabin.setEfbConnected(true);
+    cabin.update(tick());
+    cabin.update(tick());
+    tickFor(5);
+    cabin.command({ action: 'start' }); // Immediate, no 15s delay.
+    assert.equal(cabin.state().flight, 'started');
+    assert.deepEqual(plays, ['boarding_started']);
+    await settle();
+    tickFor(15);
+    cabin.setEfbConnected(false);
+    cabin.setEfbConnected(true);
+    tickFor(16);
+    assert.deepEqual(plays, ['boarding_started']);
+  }
+  // 4. Playing a manual announcement during the 15s delay suppresses a second AUTO start even after EFB refresh/reconnect.
+  {
+    const { cabin, tick, tickFor, plays } = await autoFixture(t);
+    cabin.setEfbConnected(true);
+    cabin.update(tick());
+    cabin.update(tick());
+    tickFor(4);
+    cabin.command({ action: 'play', id: 'boarding_started' });
+    assert.deepEqual(plays, ['boarding_started']);
+    await settle();
+    tickFor(15);
+    cabin.setEfbConnected(false);
+    cabin.update(tick({}, { connection: 'error', latest: null }));
+    cabin.setEfbConnected(true);
+    tickFor(17);
+    assert.deepEqual(plays, ['boarding_started']);
+  }
+});
+
+test('after OOOI IN, manual voice and music controls remain usable without restarting AUTO', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'aki-cabin-after-in-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [pack, files] of [
+    ['china-eastern', ['music_yulanfu', 'music_arrival', 'landed', 'gate_arrival']],
+    ['cathay-pacific', ['music_boarding_song_of_cathay', 'cabin_check', 'gate_arrival']],
+  ]) {
+    const audio = join(root, pack, 'audio');
+    await mkdir(audio, { recursive: true });
+    for (const id of files) await writeFile(join(audio, id + '.mp3'), '');
+  }
+  const plays = [];
+  const pauseCalls = [];
+  const makeCabin = () => new Cabin({
+    root,
+    random: () => 0,
+    play: (file, signal, options) => new Promise(resolve => {
+      const entry = { id: basename(file, '.mp3'), signal, resolve, duck: [] };
+      options.setDuck?.(d => entry.duck.push(d));
+      options.setPause?.(async paused => { pauseCalls.push(paused); });
+      plays.push(entry);
+      signal.addEventListener('abort', resolve, { once: true });
+    }),
+  });
+  const now = Date.now();
+  const snap = (sec, events, onGround = true, key = 'MU100:1', connected = true) => ({
+    simulator: 'msfs2024',
+    connection: connected ? 'connected' : 'idle',
+    flightId: 'active-ofp',
+    live: { flightKey: key, events },
+    latest: connected ? sample(sec, { receivedAtMs: now + sec * 1000, onGround, groundSpeedMps: 0, engineN1: [0, 0] }) : null,
+  });
+
+  // Case 1: Started flight -> airborne -> ON -> IN stops auto arrival music, then manual music + voice (with pause/resume) + stop all work.
+  const cabin = makeCabin();
+  cabin.command({ action: 'pack', pack: 'china-eastern' });
+  cabin.update(snap(0, {}, true));
+  cabin.command({ action: 'start' });
+  cabin.update(snap(10, { out: { unix: 10 }, off: { unix: 20 } }, false));
+  await settle();
+  const onEvents = { out: { unix: 10 }, off: { unix: 20 }, on: { unix: 30 } };
+  cabin.update(snap(30, onEvents, true));
+  // Record IN: flight becomes complete and auto arrival music stops.
+  const inEvents = { ...onEvents, in: { unix: 40 } };
+  cabin.update(snap(40, inEvents, true));
+  assert.equal(cabin.state().flight, 'complete');
+  assert.equal(cabin.state().music, null);
+  assert.equal(cabin.state().musicReady, true);
+
+  // Even after telemetry disconnects at the gate, manual music and voice controls stay usable.
+  cabin.update(snap(41, inEvents, true, 'MU100:1', false));
+  cabin.command({ action: 'music', enabled: true });
+  assert.equal(cabin.state().music, 'arrival');
+  const postInMusic = plays.at(-1);
+  assert.equal(postInMusic.id, 'music_arrival');
+
+  // Playing a manual voice announcement pauses exclusive arrival music and resumes it once finished.
+  cabin.command({ action: 'play', id: 'gate_arrival' });
+  await settle();
+  assert.equal(pauseCalls.at(-1), true);
+  const voice = plays.at(-1);
+  assert.equal(voice.id, 'gate_arrival');
+  voice.resolve();
+  await settle();
+  assert.equal(pauseCalls.at(-1), false);
+  assert.equal(postInMusic.signal.aborted, false);
+
+  // Stopping and restarting manual music works after IN.
+  cabin.command({ action: 'music', enabled: false });
+  assert.equal(postInMusic.signal.aborted, true);
+  assert.equal(cabin.state().music, null);
+  cabin.command({ action: 'music', enabled: true });
+  assert.equal(cabin.state().music, 'arrival');
+  cabin.command({ action: 'stop' });
+  assert.equal(cabin.state().music, null);
+
+  // Case 2: Boarding-only pack (Cathay Pacific) still allows manual music after IN, and IN never restarts AUTO.
+  const cx = makeCabin();
+  cx.command({ action: 'pack', pack: 'cathay-pacific' });
+  cx.command({ action: 'auto', enabled: false });
+  cx.setEfbConnected(true);
+  // Pilot never clicked Start flight; IN is recorded directly.
+  cx.update(snap(50, { in: { unix: 50 } }, true, 'CX100:2'));
+  assert.equal(cx.state().flight, 'ready');
+  assert.equal(cx.state().musicReady, true);
+  assert.equal(cx.state().auto, false);
+  cx.command({ action: 'music', enabled: true });
+  assert.equal(cx.state().music, 'boarding');
+  assert.equal(plays.at(-1).id, 'music_boarding_song_of_cathay');
+  cx.command({ action: 'play', id: 'gate_arrival' });
+  assert.equal(cx.state().current, 'gate_arrival');
+  cx.command({ action: 'stop' });
+  await settle();
+  assert.equal(cx.state().current, null);
+  assert.equal(cx.state().music, null);
+  assert.equal(cx.state().auto, false, 'IN must not restart AUTO');
 });
 
 test('cabin rules wait for completed audio and use observed telemetry, once per flight',()=>{

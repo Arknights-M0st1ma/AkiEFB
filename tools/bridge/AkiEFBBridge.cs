@@ -2803,12 +2803,11 @@ namespace AkiEFB.Bridge
             public int Height;
         }
 
-        // Red when nothing usable is loaded, amber when the package is out of date.
-        NavdataInfo NavdataNotice()
+        // Red when navdata is missing/invalid, amber when expired or status is unavailable.
+        // A valid current cycle ("ok" or "expiring" before rollover) shows no warning banner.
+        NavdataNoticeContent NavdataNotice()
         {
-            if (_navdata == null) return null;
-            if (_navdata.Failed || _navdata.Stale) return _navdata;
-            return null;
+            return _navdata == null ? null : _navdata.Notice();
         }
 
         StatusLayout StatusRects()
@@ -2832,18 +2831,15 @@ namespace AkiEFB.Bridge
             return l;
         }
 
-        void DrawNavdataNotice(Graphics g, Rectangle card, NavdataInfo info)
+        void DrawNavdataNotice(Graphics g, Rectangle card, NavdataNoticeContent notice)
         {
-            if (info == null) return;
-            Color tone = info.Failed ? Cred : Camber;
+            if (notice == null) return;
+            Color tone = notice.IsError ? Cred : Camber;
             float hot = _hot[13];
             Fill(g, card, Mix(Ccard, CcardLit, hot), Mix(Cline, tone, 0.4f), CardRadius);
-            DrawText(g, info.Failed ? "NAVDATA MISSING" : "NAVDATA OUT OF DATE", _fLabel, tone, card.X + 20, card.Y + 12);
-            string body = info.Failed
-                ? "Please update and load the navdata package on the settings page."
-                : "Loaded cycle " + OrDash(info.Cycle) + ", latest is " + OrDash(info.Latest) + ". Update it on the settings page.";
-            TextWrapped(g, body, _fMsg, Ctext, card.X + 20, card.Y + 32, card.Width - 40, 15, 2);
-            TextClipped(g, info.Failed ? "Navigation data is required for departure and arrival pages." : "Tap to open Settings.", _fMsg, Cmuted, card.X + 20, card.Y + 64, card.Width - 40);
+            DrawText(g, notice.Title, _fLabel, tone, card.X + 20, card.Y + 12);
+            TextWrapped(g, notice.Body, _fMsg, Ctext, card.X + 20, card.Y + 32, card.Width - 40, 15, 2);
+            TextClipped(g, notice.Footer, _fMsg, Cmuted, card.X + 20, card.Y + 64, card.Width - 40);
         }
 
         void DrawStatus(Graphics g)
@@ -3772,15 +3768,24 @@ namespace AkiEFB.Bridge
             }
             else if (info.State == "expired")
             {
-                state = "AIRAC " + OrDash(info.Cycle) + " loaded, latest is " + OrDash(info.Latest);
-                detail = "The loaded cycle ended " + OrDash(info.ValidTo) + ".";
-                tone = Camber;
+                if (String.IsNullOrEmpty(info.Cycle) || String.IsNullOrEmpty(info.Latest) || info.Cycle == info.Latest)
+                {
+                    state = "AIRAC metadata inconsistent";
+                    detail = "Could not confirm the active cycle. Check or reload the package.";
+                    tone = Cred;
+                }
+                else
+                {
+                    state = "AIRAC " + info.Cycle + " loaded, latest is " + info.Latest;
+                    detail = "The loaded cycle ended " + OrDash(info.ValidTo) + ".";
+                    tone = Camber;
+                }
             }
             else if (info.State == "expiring")
             {
-                state = "AIRAC " + OrDash(info.Cycle) + " expires " + OrDash(info.ValidTo);
-                detail = "Cycle " + OrDash(info.Next) + " starts " + OrDash(info.NextValidFrom) + ".";
-                tone = Camber;
+                state = "AIRAC " + OrDash(info.Cycle) + " loaded";
+                detail = "Valid until " + OrDash(info.ValidTo) + " · Cycle " + OrDash(info.Next) + " starts " + OrDash(info.NextValidFrom) + ".";
+                tone = Cgreen;
             }
             else
             {

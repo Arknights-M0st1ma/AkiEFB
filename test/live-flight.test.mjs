@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveFlight, FlightClock } from '../src/live-flight.mjs';
-import { delayText, flightPhase, weightMargin, marginAlert } from '../public/live-ui.js';
+import { delayText, flightPhase, weightMargin, marginAlert, oooiTimes, otpDeviationSeconds } from '../public/live-ui.js';
 import { zoneOffset } from '../public/local-time.js';
 const plan=()=>({flight:{airline:{callsign:'TEST'},originLatitude:0,originLongitude:0,destinationLatitude:0,destinationLongitude:10},planned:{times:{offBlockUnix:1000,estimatedOffBlockUnix:1100,onBlockUnix:2500,estimatedOnBlockUnix:2300,enrouteSeconds:1000,taxiInSeconds:100},fuel:{ramp:5000},weightUnit:'kg'}});
 const sample=(t,extra={})=>({simTimeSec:t,zuluTimeSec:t,latitude:0,longitude:0,onGround:true,groundSpeedMps:0,parkingBrake:1,fuelKg:5000,totalMassKg:15000,paused:false,replay:false,...extra});
@@ -87,6 +87,61 @@ test('OTP offset labels follow airport DST and fractional timezones',()=>{
   assert.deepEqual(zoneOffset(Date.parse('2026-11-03T12:00Z')/1000,'Asia/Tokyo'),{minutes:540,label:'+0900'});
   assert.equal(zoneOffset(Date.parse('2026-07-03T12:00Z')/1000,'America/Los_Angeles').label,'-0700');
   assert.equal(zoneOffset(Date.parse('2026-11-03T12:00Z')/1000,'Asia/Kathmandu').label,'+0545');
+});
+test('DASH OTP baseline uses OFP ESTIMATED TIME and leaves missing estimates unavailable instead of SKED TIME', () => {
+  const ofp = {
+    flight: { originTimeZone: 'Asia/Tokyo', destinationTimeZone: 'Europe/Berlin' },
+    planned: {
+      times: {
+        offBlockUnix: 1797600000,          // SKED OUT 13:20Z
+        estimatedOffBlockUnix: 1797601200, // EST OUT  13:40Z (+20 min later than SKED)
+        takeoffUnix: 1797600900,           // SKED OFF 13:35Z
+        estimatedTakeoffUnix: 1797602100,  // EST OFF  13:55Z
+        landingUnix: 1797640000,           // SKED ON
+        estimatedLandingUnix: 1797641800,  // EST ON  (+30 min later than SKED)
+        onBlockUnix: 1797640600,           // SKED IN
+        estimatedOnBlockUnix: 1797642400,  // EST IN  (+30 min later than SKED)
+      },
+    },
+  };
+  const rows = oooiTimes(ofp);
+  assert.deepEqual(rows, [
+    ['OUT', 'out', 1797601200, 'Asia/Tokyo'],
+    ['OFF', 'off', 1797602100, 'Asia/Tokyo'],
+    ['ON', 'on', 1797641800, 'Europe/Berlin'],
+    ['IN', 'in', 1797642400, 'Europe/Berlin'],
+  ]);
+  // Deviation compares actual against ESTIMATED TIME (1797601200), NOT SKED TIME (1797600000).
+  assert.equal(otpDeviationSeconds(rows[0][2], 1797601500), -300); // 5 min late vs EST (would be -25 min vs SKED)
+  assert.equal(delayText(otpDeviationSeconds(rows[0][2], 1797601500)), '-00:05');
+  assert.equal(otpDeviationSeconds(rows[3][2], 1797641800), 600);  // 10 min early vs EST (would be -20 min vs SKED)
+  assert.equal(delayText(otpDeviationSeconds(rows[3][2], 1797641800)), '+00:10');
+
+  // Missing estimates must return null (unavailable), never silently fall back to SKED TIME.
+  const partial = {
+    flight: { originTimeZone: 'Asia/Tokyo', destinationTimeZone: 'Europe/Berlin' },
+    planned: {
+      times: {
+        offBlockUnix: 1797600000,
+        estimatedOffBlockUnix: null,
+        takeoffUnix: 1797600900,
+        estimatedTakeoffUnix: undefined,
+        landingUnix: 1797640000,
+        estimatedLandingUnix: 1797641800,
+        onBlockUnix: 1797640600,
+        estimatedOnBlockUnix: null,
+      },
+    },
+  };
+  const partialRows = oooiTimes(partial);
+  assert.deepEqual(partialRows.map(([, event, unix]) => [event, unix]), [
+    ['out', null],
+    ['off', null],
+    ['on', 1797641800],
+    ['in', null],
+  ]);
+  assert.equal(otpDeviationSeconds(partialRows[0][2], 1797600300), null);
+  assert.equal(delayText(otpDeviationSeconds(partialRows[0][2], 1797600300)), '—');
 });
 test('OUT requires Beacon ON, dynamic parking brake ON -> OFF transition, and 2-frame roll gate > 0.75 kt',()=>{
   const kt=v=>v*1852/3600;

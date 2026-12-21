@@ -308,10 +308,10 @@ function renderComm({ force = false } = {}) {
       ['Cruise', finite(flight?.cruiseAltitudeFt) ? 'FL' + Math.round(flight.cruiseAltitudeFt / 100) : null],
     ]],
     ioc: ['Flight status', [
-      ['OUT', timeLabel(events?.out?.unix ?? times?.offBlockUnix), events?.out ? 'ACT' : 'OFP', 'out', events?.out ?? null, times?.offBlockUnix],
-      ['OFF', timeLabel(events?.off?.unix ?? times?.takeoffUnix), events?.off ? 'ACT' : 'OFP', 'off', events?.off ?? null, times?.takeoffUnix],
-      ['ON', timeLabel(events?.on?.unix ?? times?.landingUnix), events?.on ? 'ACT' : 'OFP', 'on', events?.on ?? null, times?.landingUnix ?? times?.estimatedLandingUnix],
-      ['IN', timeLabel(events?.in?.unix ?? times?.onBlockUnix), events?.in ? 'ACT' : 'OFP', 'in', events?.in ?? null, times?.onBlockUnix ?? times?.estimatedOnBlockUnix],
+      ['OUT', timeLabel(events?.out?.unix ?? (finite(times?.estimatedOffBlockUnix) ? times.estimatedOffBlockUnix : null)), events?.out ? 'ACT' : 'OFP', 'out', events?.out ?? null, finite(times?.estimatedOffBlockUnix) ? times.estimatedOffBlockUnix : null],
+      ['OFF', timeLabel(events?.off?.unix ?? (finite(times?.estimatedTakeoffUnix) ? times.estimatedTakeoffUnix : null)), events?.off ? 'ACT' : 'OFP', 'off', events?.off ?? null, finite(times?.estimatedTakeoffUnix) ? times.estimatedTakeoffUnix : null],
+      ['ON', timeLabel(events?.on?.unix ?? (finite(times?.estimatedLandingUnix) ? times.estimatedLandingUnix : null)), events?.on ? 'ACT' : 'OFP', 'on', events?.on ?? null, finite(times?.estimatedLandingUnix) ? times.estimatedLandingUnix : null],
+      ['IN', timeLabel(events?.in?.unix ?? (finite(times?.estimatedOnBlockUnix) ? times.estimatedOnBlockUnix : null)), events?.in ? 'ACT' : 'OFP', 'in', events?.in ?? null, finite(times?.estimatedOnBlockUnix) ? times.estimatedOnBlockUnix : null],
       ['ETA', timeLabel(eta), status ? 'EST' : 'OFP', null, null, null],
     ]],
   };
