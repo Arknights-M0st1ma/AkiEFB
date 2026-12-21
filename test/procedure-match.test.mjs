@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { procedureSuggestions } from '../public/procedure-match.js';
+import {
+  procedureSuggestions,
+  corridorAnchor,
+  matchReason,
+  matchApproachVias,
+  routeGeometryFromPlan,
+} from '../public/procedure-match.js';
 
 const fix = (ident, lat = 40) => ({ ident, lat, lon: 110 });
 const point = (ident, viaAirway = 'DCT', latitude = 40) => ({ ident, viaAirway, latitude, longitude: 110 });
@@ -105,4 +111,38 @@ test('a vector transition never borrows the main exit and ambiguous duplicate en
     sid('B', fix('LUMEN')), sid('B', fix('LUMEN', 45)), sid('C', null),
   ]);
   assert.deepEqual(items.map(p => [p.name, p.match, p.exit]), [['A', false, ''], ['B', false, ''], ['C', false, '']]);
+});
+
+test('corridorAnchor, matchReason, matchApproachVias and routeGeometryFromPlan expose map-comparison metadata', () => {
+  const ofp = plan({
+    route: 'AAAA/07R OLD1 LUMEN Y1 NIVOR WEST3 BBBB/18',
+    sid: 'OLD1',
+    star: 'WEST3',
+  }, [
+    point('AAAA', 'DCT', 39.9),
+    point('LUMEN', 'OLD1', 40.2),
+    point('NIVOR', 'Y1', 41.0),
+    point('BBBB', 'WEST3', 41.5),
+  ]);
+  const depAnchor = corridorAnchor(ofp, 'departure');
+  assert.deepEqual(depAnchor, { ident: 'LUMEN', lat: 40.2, lon: 110, role: 'exit' });
+  const arrAnchor = corridorAnchor(ofp, 'arrival');
+  assert.deepEqual(arrAnchor, { ident: 'NIVOR', lat: 41.0, lon: 110, role: 'entry' });
+  assert.equal(corridorAnchor(plan({ route: 'VECTOR LUMEN' }, [point('LUMEN')]), 'departure'), null);
+
+  assert.equal(matchReason({ ofp: true, match: true, transitions: [] }, 'departure', 'LUMEN'), 'OFP · exit LUMEN');
+  assert.equal(matchReason({ ofp: false, match: true, transitions: [{ name: 'EAST', match: true }] }, 'arrival', 'NIVOR'), 'Matches NIVOR via EAST');
+  assert.equal(matchReason({ ofp: false, match: false, transitions: [] }, 'departure', 'LUMEN'), '');
+
+  const vias = matchApproachVias([
+    { label: 'ILS Z 34L', transitions: ['CREAM', 'KAIHO'], vias: { CREAM: [{ ident: 'CREAM', at: [139.8, 35.4] }] } },
+    { label: 'RNAV Z 34L', transitions: ['OTHER'], vias: { OTHER: [{ ident: 'CREAM', at: [139.8, 35.4] }] } },
+  ], { ident: 'CREAM', lat: 35.4, lon: 139.8 });
+  assert.equal(vias.starExitIdent, 'CREAM');
+  assert.deepEqual(vias.byApproach.get('ILS Z 34L'), ['CREAM']);
+  assert.deepEqual(vias.byApproach.get('RNAV Z 34L'), ['OTHER']);
+
+  const routePts = routeGeometryFromPlan(ofp);
+  assert.equal(routePts.length, 4);
+  assert.equal(routePts[1].ident, 'LUMEN');
 });

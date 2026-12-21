@@ -12,8 +12,8 @@ import { XPlaneService } from '../src/xplane.mjs';
 import { MsfsService } from '../src/msfs.mjs';
 import { subscribe } from '../src/telemetry-stream.mjs';
 import {
-  chartProcedureQuery, chartQuery, chartRouteQuery, readAirportNavdata, readArrivalNavdata,
-  readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata,
+  chartProcedureQuery, chartQuery, chartRouteQuery, procedurePreviewQuery, readAirportNavdata, readArrivalNavdata,
+  readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata, readProcedureCatalog,
 } from '../src/navdata.mjs';
 import { createDepartureData } from '../src/departure-data.mjs';
 import { Cabin, cabinPackNames, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
@@ -1135,6 +1135,14 @@ const server = createServer(async (req, res) => {
       const result = enrouteAirports({latitude,longitude,aircraft});
       res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
       res.end(JSON.stringify(result)); return;
+    }
+    if (url.pathname === '/api/airport-procedure-preview') {
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      const query = procedurePreviewQuery(url.searchParams);
+      if (!query) {
+        res.writeHead(400, headers); res.end(JSON.stringify({ error: 'Invalid procedure preview query' })); return;
+      }
+      res.writeHead(200, headers); res.end(JSON.stringify(readProcedureCatalog(query))); return;
     }
     if (['/api/airport-runways', '/api/airport-arrival', '/api/airport-atis', '/api/airport-weather'].includes(url.pathname)) {
       const icao = url.searchParams.get('icao')?.trim().toUpperCase();

@@ -7,6 +7,7 @@ import { navlogKey, navlogSignature, navlogRows, navlogEstimates, kgToPlan } fro
 import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from '/wx-model.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
+import { resolveExpectedRunways } from '/runway-context.js';
 import {
   arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
   diversionRows, arrivalAtisOrder, runwayApproaches, arrivalChecks,
@@ -26,6 +27,12 @@ let key = null, airport = '', plan = null, flight = null, saved = {}, airportDat
 const picker = setupProcedurePicker({
   side: 'arrival', form, getPlan: () => plan, getAirport: () => airportData,
   save: persist, refresh: updateSelection,
+  getAtis: () => atis,
+  getWind: () => ({
+    wind: currentWind(),
+    label: windSource === 'eta' ? 'TAF ETA est.' : liveWeather?.metar ? 'Wind est.' : ofpWeather?.metar ? 'OFP wind est.' : 'Wind est.',
+  }),
+  getClearance: arrivalClearance,
 });
 let dataRequest, atisRequest, weatherRequest, ofpWeather, liveWeather, atis = [];
 let windSource = 'metar';
@@ -124,6 +131,25 @@ function runwayLines(runway, detail) {
 
 function renderRunways() {
   const runways = airportData?.runways ?? [];
+  const wind = currentWind();
+  const expected = resolveExpectedRunways({
+    side: 'arrival',
+    atisReports: atis,
+    wind,
+    windSourceLabel: windSource === 'eta' ? 'TAF ETA est.' : 'Wind est.',
+    runwayDetails: airportData?.runwayDetails ?? {},
+    publishedRunways: runways,
+  });
+  const expPill = $('arr-expected-rwy');
+  if (expPill) {
+    expPill.hidden = !airport;
+    expPill.dataset.source = expected.source;
+    expPill.textContent = expected.runways.length
+      ? `EXP ${expected.runways.join('/')} · ${expected.badge}`
+      : `EXP — · ${expected.badge}`;
+  }
+  const compareBtn = $('arr-compare-open');
+  if (compareBtn) compareBtn.disabled = !plan;
   const status = {
     missing: 'Install Little Navmap navdata',
     'airport-missing': 'Airport absent from navdata',
@@ -133,7 +159,6 @@ function renderRunways() {
     ? [airportData.airac && `Navigraph · AIRAC ${airportData.airac}`, status[airportData.status]].filter(Boolean).join(' · ')
     : airport ? 'Loading…' : '—';
   options('arr-rwy-options', runways);
-  const wind = currentWind();
   $('arr-runway-list').replaceChildren(...runways.map(runway => {
     const detail = airportData.runwayDetails?.[runway];
     const button = document.createElement('button');
@@ -141,6 +166,12 @@ function renderRunways() {
     button.className = 'dep-runway arr-runway';
     button.value = runway;
     button.append(runway);
+    if (expected.runways.includes(runway)) {
+      const expBadge = document.createElement('small');
+      expBadge.className = 'rwy-exp-tag';
+      expBadge.textContent = expected.source === 'atis' ? 'ATIS' : 'WIND';
+      button.append(expBadge);
+    }
     if (runway === flight?.arrivalRunway) {
       const badge = document.createElement('small');
       badge.textContent = 'OFP';
@@ -165,6 +196,7 @@ function renderRunways() {
   for (const button of document.querySelectorAll('[data-wind]')) button.setAttribute('aria-pressed', String(button.dataset.wind === windSource));
   $('arr-wind-note').textContent = wind ? `Wind ${windLabel({ wdir: wind.direction, wspd: wind.speed, wgst: wind.gust })} kt · ${label}` : `No ${label} wind`;
   updateSelection();
+  picker.refreshContext();
 }
 
 function renderApproaches(runway) {
@@ -385,6 +417,7 @@ async function loadAtis() {
       atisRequest = null;
       refreshButton.disabled = false;
       renderAtis();
+      renderRunways();
     }
   }
 }
@@ -479,6 +512,10 @@ for (const button of document.querySelectorAll('[data-wind]')) {
   });
 }
 refreshButton.addEventListener('click', refreshArrival);
+$('arr-compare-open')?.addEventListener('click', () => {
+  const rwy = field('rwy').value.trim().toUpperCase() || flight?.arrivalRunway || airportData?.runways?.[0] || '';
+  picker.open({ rwy });
+});
 setInterval(refreshArrival, 60_000);
 // Telemetry and LOG checks move the EFOB and ETA; repaint them without refetching airport data.
 setInterval(() => { if (!$('arrival-view').hidden && plan) renderDiversion(); }, 5_000);

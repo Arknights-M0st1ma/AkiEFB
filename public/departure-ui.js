@@ -3,6 +3,8 @@ import { japanPressure } from '/weather-pressure.js';
 import { setupDepartureOptions } from '/departure-options.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
+import { reportWind } from '/arrival-model.js';
+import { resolveExpectedRunways } from '/runway-context.js';
 
 const $ = id => document.getElementById(id);
 const form = $('dep-clearance-form');
@@ -13,10 +15,16 @@ const sidField = form.elements.sid;
 const atisStatus = $('dep-atis-status');
 const atisReports = $('dep-atis-reports');
 const refreshButton = $('dep-atis-refresh');
-let key = null, airport = '', flight = null, saved = {}, airportData = null, departurePlan;
+let key = null, airport = '', flight = null, saved = {}, airportData = null, departurePlan, atis = [];
 const picker = setupProcedurePicker({
   side: 'departure', form, getPlan: () => departurePlan, getAirport: () => airportData,
   save: persist, refresh: updateRunwaySelection,
+  getAtis: () => atis,
+  getWind: () => ({
+    wind: reportWind(liveWeather?.metar?.data, liveWeather?.metar?.text || ofpWeather?.metar),
+    label: liveWeather?.metar ? 'Wind est.' : ofpWeather?.metar ? 'OFP wind est.' : 'Wind est.',
+  }),
+  getClearance: departureClearance,
 });
 let runwayRequest, atisRequest, weatherRequest, ofpWeather, liveWeather;
 const feet = value => value == null ? '—' : `${Math.round(value).toLocaleString('en-US')} ft`;
@@ -98,6 +106,24 @@ function updateRunwaySelection() {
 function renderRunways() {
   const planned = flight?.departureRunway;
   const runways = airportData?.runways ?? [];
+  const expected = resolveExpectedRunways({
+    side: 'departure',
+    atisReports: atis,
+    wind: reportWind(liveWeather?.metar?.data, liveWeather?.metar?.text || ofpWeather?.metar),
+    windSourceLabel: liveWeather?.metar ? 'Wind est.' : ofpWeather?.metar ? 'OFP wind est.' : 'Wind est.',
+    runwayDetails: airportData?.runwayDetails ?? {},
+    publishedRunways: runways,
+  });
+  const expPill = $('dep-expected-rwy');
+  if (expPill) {
+    expPill.hidden = !airport;
+    expPill.dataset.source = expected.source;
+    expPill.textContent = expected.runways.length
+      ? `EXP ${expected.runways.join('/')} · ${expected.badge}`
+      : `EXP — · ${expected.badge}`;
+  }
+  const compareBtn = $('dep-compare-open');
+  if (compareBtn) compareBtn.disabled = !departurePlan;
   options('dep-rwy-options', runways);
   const status = {
     missing: 'Install Little Navmap navdata',
@@ -113,6 +139,12 @@ function renderRunways() {
     button.className = 'dep-runway';
     button.value = runway;
     button.textContent = runway;
+    if (expected.runways.includes(runway)) {
+      const expBadge = document.createElement('small');
+      expBadge.className = 'rwy-exp-tag';
+      expBadge.textContent = expected.source === 'atis' ? 'ATIS' : 'WIND';
+      button.append(expBadge);
+    }
     if (runway === planned) {
       const badge = document.createElement('small');
       badge.textContent = 'OFP';
@@ -125,6 +157,7 @@ function renderRunways() {
     return button;
   }));
   updateRunwaySelection();
+  picker.refreshContext();
   const brief = airportData?.brief;
   $('dep-elevation').textContent = feet(brief?.elevationFt);
   $('dep-transition-altitude').textContent = feet(brief?.transitionAltitudeFt);
@@ -173,7 +206,8 @@ async function loadAtis() {
     if (atisRequest !== request) return;
     const source = data.source === 'VATSIM' ? 'VATSIM · Simulation' : data.source;
     atisStatus.textContent = source ? `${airport} · ${source}` : `No live ATIS available for ${airport}`;
-    atisReports.replaceChildren(...data.reports.map(report => {
+    atis = data.reports ?? [];
+    atisReports.replaceChildren(...atis.map(report => {
       const article = document.createElement('article');
       const heading = document.createElement('small');
       const message = document.createElement('pre');
@@ -184,12 +218,14 @@ async function loadAtis() {
     }));
   } catch {
     if (atisRequest !== request) return;
+    atis = [];
     atisReports.replaceChildren();
     atisStatus.textContent = 'Live ATIS could not be loaded';
   } finally {
     if (atisRequest === request) {
       atisRequest = null;
       refreshButton.disabled = false;
+      renderRunways();
     }
   }
 }
@@ -219,6 +255,7 @@ async function loadWeather() {
     if (weatherRequest === request) {
       weatherRequest = null;
       renderWeather();
+      renderRunways();
     }
   }
 }
@@ -263,6 +300,7 @@ export function setDeparturePlan(plan, pilotId) {
     weatherRequest?.abort();
     weatherRequest = liveWeather = null;
     runwayRequest = atisRequest = airportData = null;
+    atis = [];
     airport = nextAirport;
     atisReports.replaceChildren();
     atisStatus.textContent = airport ? '' : 'Load a flight plan to check ATIS';
@@ -286,4 +324,8 @@ document.addEventListener('pointerdown', event => {
   if (active !== event.target) save(active);
 }, true);
 refreshButton.addEventListener('click', refreshDeparture);
+$('dep-compare-open')?.addEventListener('click', () => {
+  const rwy = runwayField.value.trim().toUpperCase() || flight?.departureRunway || airportData?.runways?.[0] || '';
+  picker.open({ rwy });
+});
 setInterval(refreshDeparture, 60_000);
