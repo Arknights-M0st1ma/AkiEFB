@@ -1,5 +1,7 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
+  { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
+    text: 'Open CHECKLIST on DASH. Check the matched aircraft or use the menu to switch variants, including 747 freighters.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS',
     text: 'On DEP, choose Real-world under Airport ATIS. Paste a report if the feed is unavailable.' },
   { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS',
@@ -72,7 +74,12 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
   function start(auto = false) {
     pending = false;
     automatic = auto;
-    steps = items.map(step => ({ ...step, control: document.querySelector(step.selector) }))
+    steps = items.map(step => {
+      // When replaying from another page, spotlight the route back to DASH.
+      const selector = step.action === 'checklist' && $('workspace').hidden
+        ? '.bottom-nav [data-view="overview"]' : step.selector;
+      return { ...step, control: document.querySelector(selector) };
+    })
       .filter(({ control }) => control && !control.disabled && control.getClientRects().length);
     if (!steps.length) return;
     progress.replaceChildren(...steps.map(() => document.createElement('i')));
@@ -122,6 +129,7 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     close(true);
     control.focus({ preventScroll: true });
     control.click();
+    if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open').click();
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);

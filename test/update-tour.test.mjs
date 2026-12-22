@@ -79,6 +79,19 @@ for (const action of ['simulator', 'backup']) test(`the tour opens ${action} set
   assert.equal(el('settings-tab-' + action).clicked, true);
 });
 
+test('a checklist tour replay from a different page opens DASH and then the checklist once', t => {
+  const { el, load, dialog } = fixture(t);
+  const calls = [];
+  el('workspace').hidden = true;
+  el('.bottom-nav [data-view="overview"]').click = () => calls.push('DASH');
+  el('checklist-open').click = () => calls.push('CHECKLIST');
+  load('2.0.0', [{ selector: '#checklist-open', action: 'checklist', label: 'Checklist', text: 'Choose a variant.' }]);
+  el('settings-tour').onclick();
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.deepEqual(calls, ['DASH', 'CHECKLIST']);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);

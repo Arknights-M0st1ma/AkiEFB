@@ -57,6 +57,7 @@
   min-width: 0;
 }
 .checklist-family-select {
+  min-width: 0;
   min-height: 34px;
   padding: 0 10px;
   border-radius: 6px;
@@ -66,6 +67,9 @@
   font: 600 13px/1 'EFB Sans', Arial, sans-serif;
 }
 .checklist-variant-pill {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 4px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -136,6 +140,7 @@
 }
 
 .checklist-phase-btn {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
@@ -194,9 +199,7 @@
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .checklist-phase-label small {
   font-size: 11px;
@@ -511,6 +514,16 @@
   padding: 0 14px;
   border-radius: 6px;
   font: 600 13px/1 'EFB Sans', Arial, sans-serif;
+}
+
+/* Keep the selected variant and Auto-Match clear of both reset buttons on a portrait tablet. */
+@media (max-width: 940px) {
+  .checklist-header { flex-wrap: wrap; }
+  .checklist-family-bar {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 720px) {

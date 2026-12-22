@@ -156,13 +156,17 @@ function syncFamilySelector() {
     for (const pack of listChecklistPacks()) {
       const opt = document.createElement('option');
       opt.value = pack.id;
-      opt.textContent = `${pack.family} (${pack.source})`;
+      opt.textContent = pack.family;
+      opt.title = pack.source;
       select.append(opt);
     }
   }
-  if (select) select.value = state.pack.id;
-  const ac = activePlan?.flight?.aircraft?.trim();
-  const matched = ac ? resolveChecklistFamily(ac) : null;
+  if (select) {
+    select.value = state.pack.id;
+    select.title = `${state.pack.source} · For flight simulation only`;
+  }
+  const ac = activePlan?.flight?.aircraft?.trim() || activePlan?.flight?.aircraftName?.trim();
+  const matched = resolveChecklistFamily(activePlan?.flight);
   const isMatchedPack = Boolean(matched && (matched.id === state.pack.id || state.pack.familyGroup === matched.id));
   if (pill) {
     if (state.manualPackOverride) {
@@ -278,6 +282,7 @@ function renderPhaseItems({ scrollToActive = false } = {}) {
       card.dataset.item = item.id;
       card.dataset.state = itemState;
       card.setAttribute('aria-pressed', String(done));
+      if (item.note) card.title = item.note;
 
       const check = document.createElement('span');
       check.className = 'checklist-check';
@@ -382,7 +387,7 @@ function bindChecklistUi() {
   }
   if (autoBtn) {
     autoBtn.onclick = () => {
-      state.resetToAutoMatch(activePlan?.flight?.aircraft);
+      state.resetToAutoMatch(activePlan?.flight);
       saveState();
       renderAll({ scrollToActive: false });
       const main = $('checklist-main');
@@ -411,10 +416,10 @@ export function setChecklistPlan(plan) {
   const isNewFlight = nextKey !== storageKey;
   if (isNewFlight) {
     storageKey = nextKey;
-    state.syncPlanAircraft(plan?.flight?.aircraft, { isNewFlight: true });
+    state.syncPlanAircraft(plan?.flight, { isNewFlight: true });
     loadState();
   } else {
-    state.syncPlanAircraft(plan?.flight?.aircraft, { isNewFlight: false });
+    state.syncPlanAircraft(plan?.flight, { isNewFlight: false });
   }
   if (uiBound) renderAll({ scrollToActive: false });
 }
@@ -435,7 +440,7 @@ export function refreshChecklist() {
  */
 export function checkOooiChecklistPrerequisites(event) {
   return evaluateGatedOooiChecklistWarning(event, state, {
-    aircraft: activePlan?.flight?.aircraft,
+    aircraft: activePlan?.flight,
     remindersEnabled: checklistRemindersEnabled,
   });
 }
