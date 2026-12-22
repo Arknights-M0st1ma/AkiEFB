@@ -3,12 +3,13 @@ import { windComponents } from './arrival-model.js';
 
 const NEGATIVE_CLAUSE = /\b(?:CLSD|CLOSED|CLOSE|NOT\s+AVBL|UNAVAILABLE|UNSERVICEABLE|U\/S|OUT\s+OF\s+SERVICE|WIP|WORK\s+IN\s+PROGRESS|MAINTENANCE|CONSTRUCTION|RVR|TDZ|MIDPOINT|ROLLOUT|BRAKING|BA\s+(?:GOOD|MEDIUM|POOR|NIL)|RSC|RWYCC|FICON|SNOW|SLUSH|ICE|STANDING\s+WATER|CONTAMINATED|NOTAM|CAUTION|BIRD|LASER|CRANE|GLIDESLOPE|LOCALIZER|PAPI|ALS|LIGHTING|REDUCED|SHORTENED|TWY|TAXIWAY|APRON|STAND|GATE)\b/iu;
 
-const DEP_CUE = /\b(?:DEP|DEPS|DEPARTURE|DEPARTURES|DEPARTING|TKOF|TAKEOFF|TAKE-OFF)\b/iu;
-const ARR_CUE = /\b(?:ARR|ARRS|ARRIVAL|ARRIVALS|ARRIVING|LDG|LANDING|LAND|APCH|APPROACH|APPROACHES|ILS|RNAV|RNP|LOC|VOR|GLS|VISUAL)\b/iu;
+const DEP_CUE = /\b(?:DEP|DEPS|DEPG|DEPARTURE|DEPARTURES|DEPARTING|TKOF|TAKEOFF|TAKE-OFF)\b/iu;
+const ARR_CUE = /\b(?:ARR|ARRS|ARRVG|ARRIVAL|ARRIVALS|ARRIVING|LDG|LNDG|LANDING|LAND|APCH|APPROACH|APPROACHES|ILS|RNAV|RNP|LOC|VOR|GLS|VISUAL)\b/iu;
 const GENERAL_ACTIVE_CUE = /\b(?:IN\s+USE|ACTIVE|OPERATING|EXPECT)\b/iu;
+const RUNWAY_MENTION = /\b(?:RW?YS?|RUNWAYS?)\b/iu;
 
 export function normalizeRunwayIdent(value) {
-  const raw = String(value ?? '').trim().toUpperCase().replace(/^RWY?\s*/u, '');
+  const raw = String(value ?? '').trim().toUpperCase().replace(/^(?:RWY?|RY)\s*/u, '');
   const match = raw.match(/^(\d{1,2})([LCR]?)$/u);
   if (!match) return '';
   const num = Number(match[1]);
@@ -19,8 +20,11 @@ export function normalizeRunwayIdent(value) {
 function extractRunwaysFromText(text, publishedSet) {
   const found = [];
   const seen = new Set();
-  // Match RWY/RUNWAY/RWYS/RUNWAYS followed by one or more runway tokens separated by spaces, /, &, AND, OR, commas.
-  const regex = /\b(?:RWYS?|RUNWAYS?)\s+([0-3]?\d[LCR]?(?:(?:\s*(?:,|\/|&|\bAND\b|\bOR\b)\s*|\s+)[0-3]?\d[LCR]?)*)/giu;
+  // Some D-ATIS reports give the runway number only once, e.g. "RWYS 07C/R".
+  text = text.replace(/\b([0-3]?\d)([LCR])\s*\/\s*([LCR])(?:\s*\/\s*([LCR]))?\b/giu,
+    (_, number, first, second, third) => number + first + '/' + number + second + (third ? '/' + number + third : ''));
+  // US D-ATIS may use RY or RYS in place of RWY or RWYS.
+  const regex = /\b(?:RW?YS?|RUNWAYS?)\s+([0-3]?\d[LCR]?(?:(?:\s*(?:,|\/|&|\bAND\b|\bOR\b)\s*|\s+)[0-3]?\d[LCR]?)*)/giu;
   for (const match of text.matchAll(regex)) {
     const tokens = match[1].split(/[\s,/&]+/u);
     for (const token of tokens) {
@@ -50,7 +54,7 @@ function extractRunwaysFromText(text, publishedSet) {
 
 function splitRoleSegments(clause) {
   // Split combined clauses like "ARR RWY 34L 34R DEP RWY 34R 05" so each side stays isolated.
-  const markers = /\b(?=(?:ARR(?:IVAL|IVALS|IVING|S)?|LDG|LANDING|DEP(?:ARTURE|ARTURES|ARTING|S)?|TKOF|TAKEOFF|TAKE-OFF)\b)/giu;
+  const markers = /\b(?=(?:ARR(?:IVAL|IVALS|IVING|VG|S)?|LDG|LNDG|LANDING|DEP(?:ARTURE|ARTURES|ARTING|G|S)?|TKOF|TAKEOFF|TAKE-OFF)\b)/giu;
   const parts = clause.split(markers).map(s => s.trim()).filter(Boolean);
   return parts.length > 1 ? parts : [clause];
 }
@@ -109,12 +113,12 @@ export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways =
     let reportMatched = false;
     for (const clause of clauses) {
       if (NEGATIVE_CLAUSE.test(clause)) {
-        if (/\b(?:RWYS?|RUNWAYS?)\b/iu.test(clause)) ignoredClauses.push(clause);
+        if (RUNWAY_MENTION.test(clause)) ignoredClauses.push(clause);
         continue;
       }
       for (const segment of splitRoleSegments(clause)) {
         if (NEGATIVE_CLAUSE.test(segment)) {
-          if (/\b(?:RWYS?|RUNWAYS?)\b/iu.test(segment)) ignoredClauses.push(segment);
+          if (RUNWAY_MENTION.test(segment)) ignoredClauses.push(segment);
           continue;
         }
         if (!matchesSide(segment, side)) continue;

@@ -56,19 +56,24 @@ function cellContent(row,s,target) {
 export function setLogPlan(next) {
   plan=next;rows=navlogRows(plan);selected=-1;lastTarget=-1;nodes=[];
   $('log-rows').replaceChildren();
+  $('log-scroll').scrollTop=0;
   if(!rows.length) {
     const empty=document.createElement('p');empty.className='log-empty';empty.textContent=plan?'No route waypoints':'Load a flight plan';$('log-rows').append(empty);
   }
-  let fir=null;
+  const {rwy,sid,trans}=plan?.departure ?? {};
+  let section;
   for(const row of rows) {
-    if(row.index===0 || row.fir!==fir) {
+    const departure=!row.fir && plan?.departure && (row.stage==='SID' || row.stage==='TRANS');
+    const group=departure?'Departure'+(rwy?' · RWY '+rwy:''):row.fir?`FIR   ${row.fir}${row.firName?'  '+row.firName:''} FIR`:'FIR   —';
+    if(group!==section) {
       const heading=document.createElement('div');heading.className='log-fir';
-      heading.textContent=row.fir?`FIR   ${row.fir}${row.firName?'  '+row.firName:''} FIR`:'FIR   —';$('log-rows').append(heading);fir=row.fir;
+      heading.textContent=group;$('log-rows').append(heading);section=group;
     }
     const node=document.createElement('div');node.className='log-columns log-row';node.dataset.index=row.index;
     node.setAttribute('role','listitem');node.tabIndex=0;nodes.push(node);$('log-rows').append(node);
   }
-  $('log-route').textContent=plan?`${plan.flight.origin}  →  ${plan.flight.destination}`:'—';
+  const via=[sid==='NONE'?'NO SID':sid,trans!=='NONE' && trans].filter(Boolean).join(' ');
+  $('log-route').textContent=plan?[plan.flight.origin,via,plan.flight.destination].filter(Boolean).join(' → '):'—';
   $('log-unit').textContent=plan?.planned.weightUnit==='kg'?'NM · KT · T':plan?.planned.weightUnit==='lb'?'NM · KT · klb':'NM · KT';
   if($('log-record-dialog').open)$('log-record-dialog').close();editing=null;
   if($('log-direct-dialog').open)$('log-direct-dialog').close();
@@ -89,12 +94,12 @@ function render() {
     node.classList.toggle('is-skipped',row.skipped);
   }
   $('log-edit').setAttribute('aria-pressed',String(edit));$('log-follow').setAttribute('aria-pressed',String(follow));
-  $('log-state').textContent=s.fresh?`${simulatorLabel(s.snapshot,true)} LIVE · ${s.source==='real'?'REAL':'SIM'}`:'OFP';
+  $('log-state').textContent=s.fresh?`${simulatorLabel(s.snapshot,true)} LIVE · ${s.source==='real'?'REAL':'SIM'}`:plan?.departure?'DEP':'OFP';
   $('log-state').dataset.live=String(s.fresh);
   const direct=s.route.direct;
   $('log-direct-status').hidden=!direct;
   $('log-direct-status').textContent=direct?`DCT ${rows[direct.targetIndex]?.ident ?? '—'} ×`:'';
-  $('log-direct-status').title='Cancel direct-to; resume the OFP route';
+  $('log-direct-status').title='Cancel direct-to and resume the route';
   const moras=rows.map(row=>row.moraFt).filter(finite);
   $('log-mora').textContent=moras.length?`${number(Math.max(...moras)/100)}00 ft`:'—';
   const checks=rows.map(row=>({row,record:effectiveRecord(s.records[row.index])})).filter(check=>finite(check.record?.fuelKg));

@@ -47,6 +47,8 @@ test('portable preferences preserve the real per-control storage formats includi
       'akiefb-checklist-reminders': 'true',
       'akiefb-icing-popup': 'false',
       'akiefb-arr-wind-v1': 'eta',
+      'akiefb-dep-atis-source': 'real',
+      'akiefb-arr-atis-source': 'vatsim',
     },
     bookmarks: { [manual]: JSON.stringify([climb]), [another]: '[]' },
   };

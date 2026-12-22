@@ -5,14 +5,15 @@ import { setEnroutePlan, refreshEnroute } from '/enroute-ui.js';
 import { refreshAircraft } from '/aircraft-ui.js';
 import { cabinSettings } from '/cabin-status.js';
 import { setLogPlan, refreshLog } from '/log-ui.js';
+import { createNavlogSync } from '/navlog-sync.js';
 import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
-import { setArrivalPlan, refreshArrival, arrivalClearance } from '/arrival-ui.js';
+import { setArrivalPlan, setArrivalNavlog, refreshArrival, arrivalClearance } from '/arrival-ui.js';
 import { setGroundPlan, refreshGround, suspendGround } from '/ground-ui.js';
 import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
-import { currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
+import { applyLiveSnapshot, currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createTakeoffDetector } from '/chart-flight.js';
 import { createMapArrival } from '/map-arrival.js';
 import { liveFlightKey } from '/live-ui.js';
@@ -198,9 +199,26 @@ function renderFmc() {
   $('fmc-grid').innerHTML = fmcFields;
   $('fmc-grid-detail').innerHTML = fmcFields;
 }
-document.addEventListener(CLEARANCE_EVENT, () => {
+const logSync = createNavlogSync({
+  apply: applyLiveSnapshot,
+  show(active) {
+    setLogPlan(active);
+    setOtpPlan(active);
+    setEnroutePlan(active, plan);
+    setArrivalNavlog(active);
+  },
+  warn(message) {
+    for (const id of ['dep-log-warning', 'log-departure-warning']) {
+      $(id).hidden = !message;
+      $(id).textContent = message;
+    }
+  },
+});
+document.addEventListener(TELEMETRY_EVENT, () => logSync.observe(currentLive().snapshot));
+document.addEventListener(CLEARANCE_EVENT, ({ detail }) => {
   if (plan) renderFmc();
   setChartClearances(departureClearance(), arrivalClearance());
+  if (detail.page === 'departure' && detail.edited) logSync.select(departureClearance());
 });
 function render(p) {
   p=restorePlanUnits(p);
@@ -237,7 +255,6 @@ function render(p) {
   const alternateEfob=fuel.landing!=null && fuel.alternate!=null ? fuel.landing-fuel.alternate : null;
   $('airport-rows').innerHTML=`<tr class="alternate"><td>${esc(f.alternate)}</td><td>${mass(alternateEfob)}</td><td>${esc(p.weather[2]?.runway)}</td><td>—</td><td>—</td></tr>`;
   text('route-text',f.route);
-  setLogPlan(p);setEnroutePlan(p);
   setWxPlan(p);setNotamPlan(p);
   setDeparturePlan(p,pilotId);
   setArrivalPlan(p,pilotId);
@@ -245,7 +262,7 @@ function render(p) {
   setChartPlan(p, departureClearance(), arrivalClearance());
   setChecklistPlan(p);
   $('notepad').value=safeRead(noteKey()) || '';
-  brand();setEfficiencyPlan(p,pilotId);setOtpPlan(p,pilotId);
+  brand();setEfficiencyPlan(p,pilotId);
   deice.setPlan(p);
 }
 function clearPlan() {
@@ -254,8 +271,7 @@ function clearPlan() {
   setEfficiencyPlan(null,pilotId);
   setDeparturePlan(null,pilotId);
   setArrivalPlan(null,pilotId);
-  setOtpPlan(null,pilotId);
-  setLogPlan(null);setEnroutePlan(null);setWxPlan(null);setNotamPlan(null);setGroundPlan(null);setChartPlan(null);setChecklistPlan(null);
+  setWxPlan(null);setNotamPlan(null);setGroundPlan(null);setChartPlan(null);setChecklistPlan(null);
   for(const id of ['callsign','day','month','from','to','from-iata','to-iata','offblock','onblock','departure-local','arrival-local','duration','block-header','final-fuel','final-fuel-unit','alternate','cruise','airac','load-zfw','load-zfw-unit','release','load-aircraft','passengers','cost-index','route-text','unit-label','unit-full','airport-destination','airport-efob'])text(id,'—');
   for(const id of ['fmc-grid','fmc-grid-detail','fuel-rows','weight-rows','load-rows','airport-rows'])$(id).replaceChildren();
   $('ats-plan').textContent='—';text('ats-state','—');
@@ -269,6 +285,7 @@ const flightSetup = bindFlightSetup({
     mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
     if (flight) render(flight.plan);
     else clearPlan();
+    logSync.setFlight(plan, flight?.id, departureClearance(), currentLive().snapshot);
     setOooiFlight(flight, seenEvents);
     queueMicrotask(syncMapArrival);
   },

@@ -37,6 +37,8 @@ const fields = {
     'akiefb-checklist-reminders': flag,
     'akiefb-icing-popup': flag,
     'akiefb-arr-wind-v1': oneOf('metar', 'eta'),
+    'akiefb-dep-atis-source': oneOf('auto', 'vatsim', 'real'),
+    'akiefb-arr-atis-source': oneOf('auto', 'vatsim', 'real'),
   },
 };
 export const BROWSER_GROUPS = Object.freeze([...Object.keys(fields), 'bookmarks']);

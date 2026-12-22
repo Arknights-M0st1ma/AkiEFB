@@ -19,7 +19,16 @@ Hoppie credentials may be stored in settings for future work, but this does not 
 
 ## Real-world ATIS
 
-VATSIM simulation ATIS is enabled by default. Real-world ATIS connectors are inactive unless explicitly configured on the Windows host by an authorized operator. Set `AKIEFB_HK_ATIS=1` or `AKIEFB_US_ATIS=1` in the environment before starting the bridge only if the relevant provider permits that use; restart the bridge after changing the setting. These flags do not confer permission and must not be enabled for public redistribution without appropriate authorization. CAD contact: enquiry@cad.gov.hk. Weather (METAR/TAF/SIGMET) is unaffected.
+The Windows bridge enables VATSIM simulation ATIS by default. An authorized operator can set the relevant environment variable on the Windows host and restart the bridge.
+
+| Provider | Coverage | Setting |
+| --- | --- | --- |
+| Hong Kong CAD | VHHH | `AKIEFB_HK_ATIS=1` |
+| ATIS.info | Covered US airports | `AKIEFB_US_ATIS=1` |
+
+Enable a connector only if the relevant provider permits that use. These settings do not confer permission for public redistribution. Contact CAD at enquiry@cad.gov.hk.
+
+Choosing **Real-world** on [DEP or ARR](reference.md#atis-sources) respects these host settings and never falls back to VATSIM. Pasted reports remain in the browser's memory. METAR, TAF and SIGMET sources are unaffected.
 
 ## Release checks
 

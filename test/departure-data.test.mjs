@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createDepartureData } from '../src/departure-data.mjs';
+import { pastedAtis } from '../public/airport-atis.js';
+import { parseAtisExpectedRunways } from '../public/runway-context.js';
 
 test('live departure weather selects the newest exact airport report and tolerates missing TAF', async () => {
   const data = createDepartureData({ fetcher: async url => url.includes('/taf?') ? new Response(null, { status: 204 })
@@ -83,4 +85,52 @@ test('authorized US ATIS can be enabled independently', async () => {
     return Response.json([{ airport: 'KJFK', type: 'combined', code: 'A', time: '1200', datis: 'Test report' }]);
   } });
   assert.equal((await data.atis('KJFK')).source, 'ATIS.info · Real D-ATIS');
+});
+
+test('switching ATIS sources isolates reports and shares in-flight provider requests with Auto', async () => {
+  const requests = [];
+  const data = createDepartureData({ usAtis: true, fetcher: async url => {
+    requests.push(url);
+    if (url.includes('atis.info')) return Response.json([
+      { airport: 'KJFK', type: 'arrival', code: 'A', time: '1130', datis: 'ARR RWY 04R' },
+      { airport: 'KJFK', type: 'departure', code: 'C', time: '1145', datis: 'DEP RWY 04L' },
+      { airport: 'KORD', type: 'combined', code: 'X', datis: 'Wrong airport' },
+    ]);
+    return Response.json({ general: { update_timestamp: new Date().toISOString() },
+      atis: [{ callsign: 'KJFK_ATIS', text_atis: ['DEP RWY 22L'] }] });
+  } });
+  assert.equal((await data.atis('KJFK', 'vatsim')).source, 'VATSIM');
+  assert.equal(requests.length, 1);
+  const [real, auto] = await Promise.all([data.atis('KJFK', 'real'), data.atis('KJFK')]);
+  assert.deepEqual(real.reports.map(r => [r.kind, r.code, r.time]), [['DEP', 'C', '1145Z'], ['ARR', 'A', '1130Z']]);
+  assert.deepEqual(auto.reports, real.reports);
+  assert.equal((await data.atis('KJFK', 'vatsim')).reports[0].text, 'DEP RWY 22L');
+  assert.equal(requests.length, 2);
+});
+
+test('real mode explains provider availability without ever requesting simulation data', async () => {
+  const requests = [];
+  const data = createDepartureData({ usAtis: true, hongKongAtis: false, fetcher: async url => {
+    requests.push(url);
+    return url.endsWith('KJFK') ? Response.json([]) : new Response('', { status: 503 });
+  } });
+  const disabled = await data.atis('VHHH', 'real');
+  assert.equal(disabled.reason, 'disabled');
+  assert.equal(disabled.setting, 'AKIEFB_HK_ATIS');
+  for (const [icao, reason] of [['EGLL', 'unsupported'], ['KJFK', 'empty'], ['KSFO', 'offline']]) {
+    const result = await data.atis(icao, 'real');
+    assert.equal(result.source, null);
+    assert.equal(result.reason, reason);
+    assert.deepEqual(result.reports, []);
+  }
+  assert.deepEqual(requests, ['https://atis.info/api/KJFK', 'https://atis.info/api/KSFO']);
+});
+
+test('pasted real-world reports preserve the text and supply the correct runway and information code', () => {
+  const dep = pastedAtis('  VHHH DEP ATIS H 1301Z.\nDEPARTURES, RWY 07R.  ', 'DEP');
+  assert.deepEqual(dep, { kind: 'DEP', time: '1301Z', code: 'H', text: 'VHHH DEP ATIS H 1301Z.\nDEPARTURES, RWY 07R.' });
+  assert.deepEqual(parseAtisExpectedRunways([dep], 'departure').runways, ['07R']);
+  const arr = pastedAtis('JFK ATIS INFO M 1115Z. ARR RWY 22L. DEP RWY 22R.', 'ARR');
+  assert.equal(arr.code, 'M');
+  assert.deepEqual(parseAtisExpectedRunways([arr], 'arrival').runways, ['22L']);
 });

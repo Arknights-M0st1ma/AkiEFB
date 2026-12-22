@@ -1,11 +1,11 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '.bottom-nav [data-view="departure"]', label: 'DEP procedure map',
-    text: 'Tap a departure runway or Compare map on DEP to preview SIDs and transitions on the basemap. Hover on desktop or use Preview on iPad, then tap DONE.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'ARR procedure map',
-    text: 'On ARR, compare approaches, STARs, ILS feathers and VIAs against your OFP entry fix before applying. Tap EXP to inspect ATIS runways.' },
-  { selector: '#aircraft-open', label: 'Cabin PA music',
-    text: 'Boarding and deboarding music stays ready across active and completed flights. Open Cabin PA to toggle music or switch voice packs.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS',
+    text: 'On DEP, choose Real-world under Airport ATIS. Paste a report if the feed is unavailable.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS',
+    text: 'On ARR, choose the ATIS source separately. Check EXP for the expected runway.' },
+  { selector: '.bottom-nav [data-view="plan"]', label: 'Departure in LOG',
+    text: 'Select a SID and transition on DEP, then open LOG to check the updated waypoints.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.

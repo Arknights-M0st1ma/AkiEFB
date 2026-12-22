@@ -494,9 +494,9 @@ async function mapReply(req, res, value) {
   } else res.writeHead(200, headers).end(body);
 }
 simulator.connect(...xplaneTarget);
-async function jsonBody(req) {
+async function jsonBody(req, limit = 8192) {
   let body='';
-  for await (const chunk of req) { body+=chunk; if(Buffer.byteLength(body)>8192) throw new Error('Request is too large'); }
+  for await (const chunk of req) { body+=chunk; if(Buffer.byteLength(body)>limit) throw new Error('Request is too large'); }
   return JSON.parse(body || '{}');
 }
 const server = createServer(async (req, res) => {
@@ -668,10 +668,14 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/xplane/') && req.method === 'POST') {
       try {
         if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) throw new Error('Use the EFB page for this action');
-        const b=await jsonBody(req);
+        // A long-haul LOG edit carries the coordinates of every fix in its route signature.
+        const b=await jsonBody(req, url.pathname==='/api/xplane/navlog' ? 65536 : undefined);
         if(url.pathname!=='/api/xplane/source' && b.simulator && b.simulator!==simulator.simulator)throw new Error('The simulator changed. Try again.');
         switch(url.pathname) {
           case '/api/xplane/navlog':
+            if (b.action === 'departure' && (!activeFlight || b.flightId !== activeFlight.id)) {
+              throw new Error('The active flight changed. Refresh LOG.');
+            }
             simulator.editNavlog(b);await navlogSave;break;
           case '/api/xplane/settings':
             if(!['simulator','real'].includes(b.timeSource))throw new Error('Invalid time source');
@@ -1150,9 +1154,13 @@ const server = createServer(async (req, res) => {
       if (!/^[A-Z0-9]{4}$/u.test(icao ?? '')) {
         res.writeHead(400, headers); res.end(JSON.stringify({ error: 'Invalid airport ICAO' })); return;
       }
+      const source = url.searchParams.get('source') ?? 'auto';
+      if (url.pathname === '/api/airport-atis' && !['auto', 'real', 'vatsim'].includes(source)) {
+        res.writeHead(400, headers); res.end(JSON.stringify({ error: 'Invalid ATIS source' })); return;
+      }
       const result = url.pathname === '/api/airport-runways' ? readAirportNavdata(icao)
         : url.pathname === '/api/airport-arrival' ? readArrivalNavdata(icao)
-        : url.pathname === '/api/airport-atis' ? await departureData.atis(icao) : await departureData.weather(icao);
+        : url.pathname === '/api/airport-atis' ? await departureData.atis(icao, source) : await departureData.weather(icao);
       res.writeHead(200, headers); res.end(JSON.stringify(result)); return;
     }
     const logo = url.pathname.match(/^\/api\/logo\/([A-Z]{3})$/u);

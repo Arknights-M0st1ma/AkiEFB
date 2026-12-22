@@ -43,7 +43,7 @@ export function navlogRows(plan) {
   const rows=fixes.map((fix,index)=>{
     const distance=finite(fix.distanceNm)?fix.distanceNm:distanceNm(previous,fix);
     const priorTime=index?fixes[index-1].timeTotalSeconds:0;
-    const legSeconds=finite(fix.timeLegSeconds)?fix.timeLegSeconds:finite(fix.timeTotalSeconds) && finite(priorTime)?Math.max(0,fix.timeTotalSeconds-priorTime):null;
+    const legSeconds=finite(fix.timeLegSeconds)?fix.timeLegSeconds:!fix.revisedLeg && finite(fix.timeTotalSeconds) && finite(priorTime)?Math.max(0,fix.timeTotalSeconds-priorTime):null;
     previous=fix;
     return {...fix,index,distanceNm:distance,timeLegSeconds:legSeconds};
   });

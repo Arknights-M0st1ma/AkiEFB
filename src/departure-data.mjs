@@ -57,7 +57,7 @@ export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher,
   }
 
   const vatsimIndex = cacheFor(30_000, async () => vatsimReports(await read(VATSIM_URL, 'json')));
-  const atisByAirport = new Map();
+  const realByAirport = new Map();
   const weatherByAirport = new Map();
   async function loadWeather(icao) {
     async function report(kind, field, timeField) {
@@ -89,24 +89,38 @@ export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher,
     }
     return result;
   }
-  async function loadAtis(icao) {
-    let reports = [], source = null;
+  async function realAtis(icao) {
+    const hk = icao === 'VHHH';
+    if (!hk && !/^(?:K[A-Z0-9]{3}|P[AGH][A-Z0-9]{2}|TJ[A-Z0-9]{2}|TIS[A-Z0-9])$/u.test(icao)) {
+      return { reason: 'unsupported' };
+    }
+    if (!(hk ? hongKongAtis : usAtis)) {
+      return { reason: 'disabled', setting: hk ? 'AKIEFB_HK_ATIS' : 'AKIEFB_US_ATIS' };
+    }
+    // Auto and Real-world share a provider request, never a VATSIM fallback.
+    if (!realByAirport.has(icao)) {
+      if (realByAirport.size >= 50) realByAirport.delete(realByAirport.keys().next().value);
+      realByAirport.set(icao, cacheFor(45_000, async () => {
+        const reports = hk ? hongKongReports(await read(HK_ATIS_URL, 'text'))
+          : usReports(await read(US_ATIS_URL + icao, 'json'), icao);
+        return reports.length ? { source: hk ? 'Hong Kong CAD' : 'ATIS.info · Real D-ATIS', reports } : { reason: 'empty' };
+      }));
+    }
     try {
-      if (hongKongAtis && icao === 'VHHH') {
-        reports = hongKongReports(await read(HK_ATIS_URL, 'text'));
-        if (reports.length) source = 'Hong Kong CAD';
-      } else if (usAtis && /^(?:K[A-Z0-9]{3}|P[AGH][A-Z0-9]{2}|TJ[A-Z0-9]{2}|TIS[A-Z0-9])$/u.test(icao)) {
-        reports = usReports(await read(`${US_ATIS_URL}${icao}`, 'json'), icao);
-        if (reports.length) source = 'ATIS.info · Real D-ATIS';
-      }
-    } catch { /* Try the simulation network when the real source is unavailable. */ }
-    if (!reports.length) {
+      return await realByAirport.get(icao)();
+    } catch { return { reason: 'offline' }; }
+  }
+
+  async function atis(icao, source = 'auto') {
+    let result = source === 'vatsim' ? {} : await realAtis(icao);
+    if (source !== 'real' && !result.reports?.length) {
       const index = await vatsimIndex().catch(() => null);
-      reports = index?.get(icao) ?? [];
-      if (reports.length) source = 'VATSIM';
+      const reports = index?.get(icao);
+      result = reports?.length ? { source: 'VATSIM', reports } : { reason: index ? 'empty' : 'offline' };
     }
     const order = { DEP: 0, ATIS: 1, ARR: 2 };
-    return { source, checkedAt: new Date().toISOString(), reports: [...reports].sort((a, b) => order[a.kind] - order[b.kind]) };
+    return { source: null, ...result, checkedAt: new Date().toISOString(),
+      reports: [...(result.reports ?? [])].sort((a, b) => order[a.kind] - order[b.kind]) };
   }
 
   return {
@@ -117,12 +131,6 @@ export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher,
       }
       return weatherByAirport.get(icao)();
     },
-    atis(icao) {
-      if (!atisByAirport.has(icao)) {
-        if (atisByAirport.size >= 50) atisByAirport.delete(atisByAirport.keys().next().value);
-        atisByAirport.set(icao, cacheFor(45_000, () => loadAtis(icao)));
-      }
-      return atisByAirport.get(icao)();
-    },
+    atis,
   };
 }

@@ -8,9 +8,10 @@ import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from 
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
 import { resolveExpectedRunways } from '/runway-context.js';
+import { bindAirportAtis } from '/airport-atis.js';
 import {
   arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
-  diversionRows, arrivalAtisOrder, runwayApproaches, arrivalChecks,
+  diversionRows, runwayApproaches, arrivalChecks,
 } from '/arrival-model.js';
 
 const $ = id => document.getElementById(id);
@@ -19,9 +20,10 @@ const form = $('arr-clearance-form');
 const controls = [...form.elements];
 setupDepartureOptions(form, 'arr');
 const field = name => form.elements[name];
-const atisStatus = $('arr-atis-status');
-const atisReports = $('arr-atis-reports');
-const refreshButton = $('arr-atis-refresh');
+const atisPanel = bindAirportAtis('arr', reports => {
+  atis = reports;
+  renderRunways();
+}, refreshArrival);
 const WIND_KEY = 'akiefb-arr-wind-v1';
 let key = null, airport = '', plan = null, flight = null, saved = {}, airportData = null, rows = [];
 const picker = setupProcedurePicker({
@@ -34,7 +36,7 @@ const picker = setupProcedurePicker({
   }),
   getClearance: arrivalClearance,
 });
-let dataRequest, atisRequest, weatherRequest, ofpWeather, liveWeather, atis = [];
+let dataRequest, weatherRequest, ofpWeather, liveWeather, atis = [];
 let windSource = 'metar';
 try { if (localStorage.getItem(WIND_KEY) === 'eta') windSource = 'eta'; } catch { /* Default to METAR. */ }
 
@@ -92,12 +94,19 @@ function options(id, values) {
   $(id).replaceChildren(...values.map(value => new Option(value, value)));
 }
 
+// The procedure picker still compares against the imported OFP.
+let logPlan;
+export function setArrivalNavlog(next) {
+  logPlan = next;
+  rows = navlogRows(next);
+}
+
 // LOG records and simulator telemetry correct the planned EFOB and landing time.
 function liveEstimate() {
   if (!plan) return {};
   const { snapshot } = currentLive(), navKey = navlogKey(plan);
   const live = snapshot?.live?.flightKey === navKey ? snapshot.live : null;
-  const matches = navKey && snapshot?.navlog?.flightKey === navKey && snapshot.navlog.signature === navlogSignature(plan);
+  const matches = navKey && snapshot?.navlog?.flightKey === navKey && snapshot.navlog.signature === navlogSignature(logPlan);
   if (!matches) return { live };
   const estimate = navlogEstimates(plan, rows, snapshot.navlog.records, live, snapshot.timeSource ?? 'simulator', snapshot.navlog.route ?? {});
   return { efob: estimate.efob, landingUnix: estimate.landingUnix, live };
@@ -353,11 +362,6 @@ function renderDiversion() {
   markXp('arr-landing-weight', finite(recorded));
 }
 
-function renderAtis() {
-  const arrival = atis.find(report => report.kind === 'ARR') ?? atis.find(report => report.kind === 'ATIS');
-  field('atis').placeholder = arrival?.code ?? '';
-}
-
 async function fetchAirport(endpoint, signal) {
   const response = await fetch(`/api/airport-${endpoint}?icao=${encodeURIComponent(airport)}`, { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -387,41 +391,6 @@ async function loadAirport() {
   }
 }
 
-async function loadAtis() {
-  if (!airport || atisRequest) return;
-  const request = atisRequest = new AbortController();
-  refreshButton.disabled = true;
-  if (!atisReports.childElementCount) atisStatus.textContent = 'Checking live sources…';
-  try {
-    const data = await fetchAirport('atis', request.signal);
-    if (atisRequest !== request) return;
-    const source = data.source === 'VATSIM' ? 'VATSIM · Simulation' : data.source;
-    atisStatus.textContent = source ? `${airport} · ${source}` : `No live ATIS available for ${airport}`;
-    atis = arrivalAtisOrder(data.reports);
-    atisReports.replaceChildren(...atis.map(report => {
-      const article = document.createElement('article');
-      const heading = document.createElement('small');
-      const message = document.createElement('pre');
-      heading.textContent = [report.kind, report.code, report.time].filter(Boolean).join(' · ');
-      message.textContent = report.text;
-      article.append(heading, message);
-      return article;
-    }));
-  } catch {
-    if (atisRequest !== request) return;
-    atis = [];
-    atisReports.replaceChildren();
-    atisStatus.textContent = 'Live ATIS could not be loaded';
-  } finally {
-    if (atisRequest === request) {
-      atisRequest = null;
-      refreshButton.disabled = false;
-      renderAtis();
-      renderRunways();
-    }
-  }
-}
-
 async function loadWeather() {
   if (weatherRequest) return;
   const request = weatherRequest = new AbortController();
@@ -443,14 +412,14 @@ export function refreshArrival() {
   if ($('arrival-view').hidden || !airport) return;
   renderDiversion();
   loadAirport();
-  loadAtis();
+  atisPanel.load();
   loadWeather();
 }
 
 export function setArrivalPlan(next, pilotId) {
   plan = next;
   flight = next?.flight ?? null;
-  rows = navlogRows(next);
+  setArrivalNavlog(next);
   const nextKey = arrivalKey(next, pilotId);
   if (key !== nextKey) {
     save(document.activeElement);
@@ -475,21 +444,16 @@ export function setArrivalPlan(next, pilotId) {
   $('arr-airport-map').disabled = !nextAirport;
   if (airport !== nextAirport) {
     dataRequest?.abort();
-    atisRequest?.abort();
     weatherRequest?.abort();
-    dataRequest = atisRequest = weatherRequest = null;
+    dataRequest = weatherRequest = null;
     airportData = liveWeather = null;
-    atis = [];
     airport = nextAirport;
-    atisReports.replaceChildren();
-    atisStatus.textContent = airport ? '' : 'Load a flight plan to check ATIS';
-    refreshButton.disabled = !airport;
   }
+  atisPanel.setFlight(airport, key);
   renderRunways();
   renderBrief();
   renderWeather();
   renderDiversion();
-  renderAtis();
   refreshArrival();
 }
 
@@ -511,7 +475,6 @@ for (const button of document.querySelectorAll('[data-wind]')) {
     renderRunways();
   });
 }
-refreshButton.addEventListener('click', refreshArrival);
 $('arr-compare-open')?.addEventListener('click', () => {
   const rwy = field('rwy').value.trim().toUpperCase() || flight?.arrivalRunway || airportData?.runways?.[0] || '';
   picker.open({ rwy });

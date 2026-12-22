@@ -52,6 +52,51 @@
 #ofp-feedback:not([hidden]) { position: absolute; inset: 45% 12px auto; text-align: center }
 #ofp-status { color: var(--text); margin: 0 0 12px; font-size: 15px }
 
+/* Airport ATIS */
+.atis-source {
+  display: flex;
+  margin: 8px 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.atis-source button, .atis-entry button {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.dep-atis .atis-source button[aria-pressed="true"], .dep-atis .atis-entry button {
+  background: var(--brand-accent, var(--green));
+  color: var(--brand-on-accent, var(--bg));
+}
+.atis-source button:disabled { opacity: .6 }
+@media (pointer: coarse) {
+  .atis-source button, .atis-entry button { min-height: 42px }
+}
+.atis-entry { display: grid; gap: 6px; margin-bottom: 10px }
+.atis-entry textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.35 'EFB Mono', monospace;
+}
+.atis-entry textarea::placeholder, #dep-field-atis::placeholder, #arr-field-atis::placeholder { color: var(--muted) }
+.dep-atis [role="status"] { overflow-wrap: anywhere }
+.dep-atis :is(#dep-atis-status, #arr-atis-status)[data-error="true"], .log-departure-warning {
+  color: var(--brand-danger, #ff9090);
+}
+.log-departure-warning { display: block; padding-block: 6px; overflow-wrap: anywhere }
+
 /* Keep the selected runway visible while comparing procedures in Option B workspace. */
 .dep-runways {
   display: flex;

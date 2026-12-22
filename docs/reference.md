@@ -43,8 +43,13 @@ Clearance fields remain editable when no navigation database is installed.
 
 ## ATIS sources
 
-- **VATSIM** simulation ATIS is enabled by default.
-- Real-world ATIS connectors (`AKIEFB_HK_ATIS=1` for Hong Kong CAD, `AKIEFB_US_ATIS=1` for ATIS.info) are disabled by default and require explicit host-level opt-in within applicable provider terms. See [external API terms](third-party-apis.md).
+Choose a source under **Airport ATIS** on DEP and ARR. Each page remembers its own choice.
+
+- **Auto** tries an enabled real-world feed first, then VATSIM.
+- **VATSIM** shows simulation reports only.
+- **Real-world** uses Hong Kong CAD for VHHH or ATIS.info for covered US airports. The Windows host must [enable the relevant feed](third-party-apis.md#real-world-atis) with the provider's permission. If no applicable report is available, paste one and select **Use report**. **Clear** checks the feed again.
+
+The report supplies the suggested ATIS letter and expected runways. Your typed clearance stays intact. A pasted report stays on this page until you clear it, change source or flight, or reload the page.
 
 ## Pending / roadmap items
 

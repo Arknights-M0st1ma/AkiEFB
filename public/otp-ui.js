@@ -508,7 +508,7 @@ function tick() {
       view = { lat: live.latitude, lon: live.longitude, zoom: view?.zoom ?? 7 };
     }
   }
-  $('otp-map-source').textContent = live ? `${simulatorLabel(state.snapshot,true)} LIVE` : 'OFP';
+  $('otp-map-source').textContent = live ? `${simulatorLabel(state.snapshot,true)} LIVE` : plan?.departure ? 'DEP' : 'OFP';
   if (live && matchesPlan) {
     const status=state.snapshot.live;
     timeSource=state.snapshot.timeSource ?? 'simulator';
@@ -567,7 +567,7 @@ export function setOtpPlan(next) {
     });
   stamp = plan ? `${flight?.airline?.callsign ?? flight?.number}:${times?.offBlockUnix}` : null;
   const saved = safeRead(TRACK_KEY);
-  legacyCrossed = saved && saved.stamp === stamp && saved.crossed ? saved.crossed : {};
+  legacyCrossed = !plan?.departure && saved && saved.stamp === stamp && saved.crossed ? saved.crossed : {};
   crossed = {...legacyCrossed};
   progress = null;
   routeState = {};

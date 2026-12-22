@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { resolveDeparture } from '../src/navlog-departure.mjs';
 import {
   chartProcedureQuery, chartQuery, chartRouteQuery, procedurePreviewQuery,
   readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readProcedureCatalog,
@@ -187,6 +188,9 @@ test('chart joins an approach via the STAR exit and keeps procedure restrictions
   const departure = readChartProcedures({ icao: 'TEST', side: 'departure', runway: '07L', procedure: 'SID1' }, path);
   assert.deepEqual(departure.runwayLink, { to: [114.1, 22.2], approximate: true });
   assert.deepEqual(departure.paths[0].legs[1].speed, ['-', 210]);
+  const log = resolveDeparture({ origin: 'TEST', departureRunway: '07L' }, { sid: 'SID1' },
+    query => readChartProcedures(query, path));
+  assert.deepEqual(log.fixes, [{ ident: 'EXIT', latitude: 22.2, longitude: 114.1, viaAirway: 'SID1', stage: 'SID' }]);
   const vector = new DatabaseSync(path);
   vector.exec("UPDATE approach_leg SET type = 'VM' WHERE approach_id = 1");
   vector.close();

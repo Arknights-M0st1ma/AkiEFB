@@ -327,10 +327,10 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .dep-runway[aria-pressed="true"]{background:#124b4d;color:#d3fffb}
 .dep-runway small{color:#acc9c8}
 .dep-runway .dep-runway-detail{flex-basis:100%;font-weight:400;line-height:1.4}
-#dep-atis-refresh{padding:4px 8px;border-radius:3px;background:#303030}
-#dep-atis-status{margin:4px 0 10px;color:#acc9c8}
-#dep-atis-reports article+article{border-top:1px solid #444;padding-top:14px}
-#dep-atis-reports small{font-size:13px;color:#acc9c8}
+#dep-atis-refresh,.arr-refresh{padding:4px 8px;border-radius:3px;background:var(--brand-raised,var(--line))}
+#dep-atis-status,.arr-atis-status{margin:4px 0 10px;color:var(--muted)}
+#dep-atis-reports article+article,.arr-atis-reports article+article{border-top:1px solid var(--line);padding-top:14px}
+#dep-atis-reports small,.arr-atis-reports small{font-size:13px;color:var(--muted)}
 #dep-atis-reports pre,.dep-weather pre,.dep-atc-plan pre{font:14px/1.5 'EFB Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .dep-weather h3{margin:10px 0 4px;color:#acc9c8;font-size:inherit}
 .dep-weather h3:has(.report-qnh:not(:empty)){display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}
@@ -493,15 +493,15 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .otp-pts { display: flex; align-items: baseline; gap: 10px; color: #d5d5d5; font-size: clamp(13px, 1.12vw, 20px); }
 .otp-pts small { color: #bcbcbc; font-size: clamp(10px, .8vw, 14px); }
 .otp-axis { display: block; width: 100%; height: 100%; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
-.otp-axis-line { stroke: #aaa; stroke-width: 2; fill: none; }
-.otp-axis-tick { stroke: #aaa; stroke-width: 1.5; }
+.otp-axis-line { stroke: var(--muted); stroke-width: 2; fill: none; }
+.otp-axis-tick { stroke: var(--muted); stroke-width: 1.5; }
 .otp-axis-time, .otp-axis-name, .otp-axis-clock { font-size: clamp(12px, .99vw, 17px); text-anchor: middle; }
 .otp-axis-empty { font-size: 12px; }
-.otp-axis-time, .otp-axis-empty { fill: #aaa; }
-.otp-axis-name { fill: #dadada; }
-.otp-axis .is-passed { fill: #969696; }
-.otp-axis .is-selected { fill: #a7ecea; }
-.otp-axis-cursor { stroke: #fff; stroke-width: 2; }
+.otp-axis-time, .otp-axis-empty { fill: var(--muted); }
+.otp-axis-name { fill: var(--text); }
+.otp-axis .is-passed { fill: var(--muted); }
+.otp-axis .is-selected { fill: var(--brand-accent, var(--green)); }
+.otp-axis-cursor { stroke: var(--text); stroke-width: 2; }
 .otp-axis-clock { fill: #fff; }
 @media (max-width: 650px) {
   .otp-view { --otp-gutter: 46px; overflow: auto; grid-template-rows: auto auto 125px; padding-left: 12px; }
@@ -524,8 +524,8 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .log-toggle{padding:5px 14px;border-radius:16px;background:#303338;font-size:12px;color:#b5bbc0;min-height:30px}
 .log-toggle[aria-pressed=true]{background:#e3e7e9;color:#202629}
 #log-route{font:12px 'EFB Mono',monospace;color:#adb5bc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#log-unit{margin-left:auto;white-space:nowrap;color:#89939d;font:11px 'EFB Mono',monospace}
-#log-state{white-space:nowrap;font-size:11px;color:#919aa2}#log-state[data-live=true]{color:#9fdfe8}
+#log-unit{margin-left:auto;white-space:nowrap;color:var(--muted);font:11px 'EFB Mono',monospace}
+#log-state{white-space:nowrap;font-size:11px;color:var(--muted)}#log-state[data-live=true]{color:#9fdfe8}
 .log-scroll{position:relative;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#62676d #16191c;padding:0 12px;scroll-padding-top:65px}
 .log-columns{display:grid;grid-template-columns:var(--log-columns);column-gap:clamp(10px,1.8vw,28px);align-items:start;min-width:800px}
 .log-column-head{position:sticky;top:0;z-index:2;background:#181c20;min-height:57px;padding:12px 10px 10px;border-bottom:1px solid #49515b;font:600 clamp(11px,1.05vw,15px)/1.2 var(--log-font);color:#d2d8de}
@@ -535,7 +535,7 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .log-fuel-group,.log-time-group{text-align:right}
 .log-performance{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
 .log-performance>span{display:flex;flex-direction:column;gap:3px;white-space:nowrap}
-.log-fir{min-width:800px;background:#b7bdc4;color:#202730;font:500 clamp(14px,1.2vw,18px) 'EFB Sans',sans-serif;letter-spacing:normal;padding:7px 12px}
+.log-fir{min-width:800px;background:var(--brand-raised,var(--line));color:var(--text);font:500 clamp(14px,1.2vw,18px) 'EFB Sans',sans-serif;letter-spacing:normal;padding:7px 12px}
 .log-row{position:relative;padding:7px 10px 18px;min-height:87px;border-bottom:1px solid #242a30;color:#edf2f8;font:650 clamp(12px,1.15vw,17px)/1.22 var(--log-font);letter-spacing:normal;font-variant-numeric:tabular-nums;outline-offset:-2px}
 .log-row.is-selected{box-shadow:inset 0 0 0 2px #b5d6f2;background:#12171e}
 .log-row.is-current:before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:#91c7ee}
@@ -650,7 +650,7 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 #enroute-steps b{font-size:23px;font-weight:600;font-variant-numeric:tabular-nums}
 #enroute-steps span{font-size:11px;color:#9eafb8}
 #enroute-fuel-chart{width:100%;height:auto;max-height:160px;margin-top:10px;overflow:visible}
-#enroute-fuel-chart text{fill:#9eafb8;font:11px system-ui,sans-serif}
+#enroute-fuel-chart text{fill:var(--muted);font:11px system-ui,sans-serif}
 #enroute-fuel-chart .enroute-fuel-value{fill:var(--xp-accent)}
 .enroute-fuel-baseline{stroke:#738f98;stroke-width:1.5}
 .enroute-fuel-line{stroke:#4fc8cb;stroke-width:2;fill:none}
@@ -791,10 +791,6 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .arr-eta-periods b{font-weight:500;color:#d3fffb}
 .arr-eta-periods small{justify-self:end;color:#8fa9a8}
 .arr-eta-periods span{grid-column:1/-1;overflow-wrap:anywhere}
-.arr-refresh{padding:4px 8px;border-radius:3px;background:#303030}
-.arr-atis-status{margin:4px 0 10px;color:#acc9c8}
-.arr-atis-reports article+article{border-top:1px solid #444;padding-top:14px}
-.arr-atis-reports small{font-size:13px;color:#acc9c8}
 .arr-atis-reports pre{font:14px/1.5 'EFB Mono',monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .arr-sidebar>.arr-airport-brief{overflow:auto;overscroll-behavior:contain}
 .arr-diversion .panel-heading{margin-bottom:4px}

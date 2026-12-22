@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { EfficiencyTracker } from './efficiency.mjs';
 import { LiveFlight } from './live-flight.mjs';
 import { NavlogRecorder } from './navlog.mjs';
+import { resolveDeparture } from './navlog-departure.mjs';
 import { FlightTrack } from './flight-track.mjs';
 import { IcingDetector } from './icing-detector.mjs';
 import { navlogSignature } from '../public/navlog-model.js';
@@ -22,8 +23,8 @@ export class SimulatorService extends EventEmitter {
   }
   setPlan(plan) {
     const key=`${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`;
-    if(this.live?.key===key && this.navlog?.signature===navlogSignature(plan)){
-      this.plan=plan;this.live.plan=plan;this.navlog.plan=plan;this.navlog.fixes=plan.planned.navlog ?? [];return;
+    if(this.live?.key===key && this.navlog?.ofpSignature===navlogSignature(plan)){
+      this.plan=plan;this.live.plan=plan;this.navlog.plan=plan;this.navlog.setRoute(this.navlog.departure);return;
     }
     this.plan=plan;this.live=new LiveFlight(plan,this.timeSource,this.simulator);this.tracker=null;
     this.track.reset(key);
@@ -104,8 +105,13 @@ export class SimulatorService extends EventEmitter {
   publish() { this.emit('state',this.state()); }
   editNavlog(body) {
     if(!this.navlog || body.flightKey!==this.navlog.key)throw new Error('The flight plan changed. Refresh LOG.');
-    if(body.routeSignature!==this.navlog.signature)throw new Error('The route changed. Refresh LOG.');
-    if(body.action==='direct') {
+    // A departure always replaces the original OFP prefix, even after another SID was selected.
+    const signature=body.action==='departure'?this.navlog.ofpSignature:this.navlog.signature;
+    if(body.routeSignature!==signature)throw new Error('The route changed. Refresh LOG.');
+    if(body.action==='departure') {
+      this.navlog.setRoute(resolveDeparture(this.plan.flight,body.clearance));
+      this.navlog.changed();
+    } else if(body.action==='direct') {
       if(this.connection!=='connected' || !this.latest || Date.now()-this.latest.receivedAtMs>5000)throw new Error('Connect to the simulator first');
       this.navlog.directTo(body.index,this.latest);
     } else if(body.action==='resume')this.navlog.cancelDirect();
