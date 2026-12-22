@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   procedurePage, createPickerPreviewState, buildStageCandidates, formatCardSubtitle,
+  resolveApproachRow, computeNextStep,
 } from '../public/procedure-picker.js';
 import {
-  haversineNm, formatAltitudeConstraint, formatSpeedConstraint,
+  haversineNm, bearingDeg, formatAltitudeConstraint, formatSpeedConstraint,
   collectProcedureGeometry, summarizeConstraints, createLabelPlacer, computeFixLabelLayout,
+  computeProcedureFitView,
 } from '../public/procedure-map.js';
+import { project, wrapNear } from '../public/map-projection.js';
 import { terminalSelection } from '../public/clearance-procedures.js';
 import { arrivalChecks } from '../public/arrival-model.js';
 
@@ -214,6 +217,15 @@ test('procedure-map geometry helpers compute distance, format constraints, and p
   }, { side: 'departure', kind: 'sid', transitionName: 'EXIT1', transitionAltFt: 14000 });
   assert.equal(geom.hasGeometry, true);
   assert.ok(geom.distanceNm > 23 && geom.distanceNm < 25);
+  assert.equal(geom.legRows.length, 3);
+  assert.equal(geom.legRows[0].ident, 'FIXA');
+  assert.equal(geom.legRows[0].altText, '3000A');
+  assert.equal(geom.legRows[0].spdText, 'MAX 210 KT');
+  assert.equal(geom.legRows[1].ident, 'FIXB');
+  assert.equal(geom.legRows[1].trackDeg, 360);
+  assert.ok(geom.legRows[1].distNm > 11.5 && geom.legRows[1].distNm < 12.5);
+  assert.equal(bearingDeg([139.78, 35.60], [139.78, 35.80]), 360);
+  assert.equal(bearingDeg([139.78, 35.60], [139.98, 35.60]), 90);
   assert.match(summarizeConstraints(geom.constraints), /FIXA 3000A\/MAX 210 KT/);
 
   const placer = createLabelPlacer(400, 300, [{ x: 0, y: 0, w: 120, h: 36 }]);
@@ -234,4 +246,158 @@ test('procedure-map geometry helpers compute distance, format constraints, and p
   assert.ok(altOverline - identBottom >= 4, 'fix name must stay clear of altitude overline');
   assert.ok(speedTop - altUnderline >= 5, 'altitude underline must stay clear of speed row');
   assert.ok(callout.height - speedBottom >= 5, 'speed row must stay clear of bottom card border');
+});
+
+test('resolveApproachRow matches full, short, and type-only approach labels per runway', () => {
+  assert.equal(resolveApproachRow(airport, 'ILS Z 24L', '24L')?.label, 'ILS Z 24L');
+  assert.equal(resolveApproachRow(airport, 'ILS Z', '24L')?.label, 'ILS Z 24L');
+  assert.equal(resolveApproachRow(airport, 'ILS', '24R')?.label, 'ILS 24R');
+  assert.equal(resolveApproachRow(airport, 'ILS Z', '24R'), null);
+  assert.equal(resolveApproachRow(airport, 'NONE', '24L'), null);
+  assert.equal(resolveApproachRow(null, 'ILS Z 24L', '24L'), null);
+});
+
+test('buildApplyPatch reconciles cross-runway ARR procedures, normalizes VIA patches, and supports DEP trans stage', () => {
+  const sm = createPickerPreviewState();
+  sm.open({ runway: '24R', stage: 'app' });
+
+  // Switching runway to 24R and picking ILS 24R clears incompatible 24L STAR/TRANS.
+  const appCrossPatch = sm.buildApplyPatch({
+    side: 'arrival', stage: 'app', runway: '24R',
+    candidate: { id: 'ILS 24R', branches: [] },
+    plan, airport,
+    currentValues: { rwy: '24L', app: 'ILS Z 24L', star: 'WEST3', trans: 'NIVOR', via: 'ROSEL' },
+  });
+  assert.deepEqual(appCrossPatch, { rwy: '24R', app: 'ILS 24R', via: '', star: '', trans: '' });
+
+  // Switching runway to 24R and picking EAST3 clears incompatible 24L APP/VIA.
+  const starCrossPatch = sm.buildApplyPatch({
+    side: 'arrival', stage: 'star', runway: '24R',
+    candidate: { id: 'EAST3', branches: [] },
+    plan, airport,
+    currentValues: { rwy: '24L', app: 'ILS Z 24L', star: 'WEST3', trans: 'NIVOR', via: 'ROSEL' },
+  });
+  assert.deepEqual(starCrossPatch, { rwy: '24R', star: 'EAST3', trans: '', app: '', via: '' });
+
+  // Same-runway STAR pick preserves compatible APP on 24L.
+  const starSamePatch = sm.buildApplyPatch({
+    side: 'arrival', stage: 'star', runway: '24L',
+    candidate: { id: 'WEST3', branches: [{ id: 'SOUTH' }] }, branch: 'SOUTH',
+    plan, airport,
+    currentValues: { rwy: '24L', app: 'ILS Z 24L', star: 'WEST3', trans: 'NIVOR', via: 'ROSEL' },
+  });
+  assert.deepEqual(starSamePatch, { rwy: '24L', star: 'WEST3', trans: 'SOUTH' });
+
+  // VIA pick when APP was OFP-inherited (unsaved) or short writes canonical APP + RWY + VIA.
+  const viaInheritedPatch = sm.buildApplyPatch({
+    side: 'arrival', stage: 'via', runway: '24L',
+    candidate: { id: 'ROSEL', branches: [] },
+    plan, airport,
+    currentValues: { rwy: '', app: '', star: '', trans: '', via: '' },
+  });
+  assert.deepEqual(viaInheritedPatch, { rwy: '24L', app: 'ILS Z 24L', via: 'ROSEL' });
+
+  // DEP trans stage builds full { rwy, sid, trans } patch and supports buildStageCandidates('trans').
+  const depTransStage = buildStageCandidates({
+    side: 'departure', stage: 'trans', runway: '34R', plan, airport, catalog: null,
+    current: { rwy: '34R', sid: 'DEPA1', trans: 'LUMEN' },
+  });
+  assert.deepEqual(depTransStage.candidates.map(c => c.id), ['LUMEN', 'SOUTH', 'NONE']);
+  const depTransPatch = sm.buildApplyPatch({
+    side: 'departure', stage: 'trans', runway: '34R',
+    candidate: depTransStage.candidates.find(c => c.id === 'SOUTH'),
+    plan, airport,
+    currentValues: { rwy: '34R', sid: 'DEPA1', trans: 'LUMEN' },
+  });
+  assert.deepEqual(depTransPatch, { rwy: '34R', sid: 'DEPA1', trans: 'SOUTH' });
+
+  // setRunway updates workspace runway and clears ephemeral preview without resetting stage.
+  sm.open({ runway: '24L', stage: 'star' });
+  sm.focus({ id: 'WEST3', branches: [] }, 'NIVOR');
+  sm.setRunway('24R');
+  assert.equal(sm.get().runway, '24R');
+  assert.equal(sm.get().stage, 'star');
+  assert.equal(sm.activePreview(), null);
+});
+
+test('computeNextStep drives contextual Next-step CTA and omits redundant Done button on final stage', () => {
+  // DEP: SID with transitions -> Next: TRANS; without transitions -> no CTA; TRANS -> no CTA.
+  assert.deepEqual(
+    computeNextStep({ side: 'departure', stage: 'sid', effective: { sid: 'DEPA1' }, hasTransitions: true }),
+    { nextStage: 'trans', ctaLabel: 'Next: TRANS →' },
+  );
+  assert.deepEqual(
+    computeNextStep({ side: 'departure', stage: 'sid', effective: { sid: 'DEP3' }, hasTransitions: false }),
+    { nextStage: null, ctaLabel: '' },
+  );
+  assert.deepEqual(
+    computeNextStep({ side: 'departure', stage: 'trans', effective: { sid: 'DEPA1' }, hasTransitions: true }),
+    { nextStage: null, ctaLabel: '' },
+  );
+
+  // ARR: APP -> Next: STAR -> (VIA if app has VIAs, else no CTA) -> no CTA.
+  assert.deepEqual(
+    computeNextStep({ side: 'arrival', stage: 'app', effective: { app: 'ILS Z 24L' }, hasVias: true }),
+    { nextStage: 'star', ctaLabel: 'Next: STAR →' },
+  );
+  assert.deepEqual(
+    computeNextStep({ side: 'arrival', stage: 'star', effective: { app: 'ILS Z 24L', star: 'WEST3' }, hasVias: true }),
+    { nextStage: 'via', ctaLabel: 'Next: VIA →' },
+  );
+  assert.deepEqual(
+    computeNextStep({ side: 'arrival', stage: 'star', effective: { app: 'ILS Y 24L', star: 'WEST3' }, hasVias: false }),
+    { nextStage: null, ctaLabel: '' },
+  );
+  assert.deepEqual(
+    computeNextStep({ side: 'arrival', stage: 'via', effective: { app: 'ILS Z 24L', star: 'WEST3' }, hasVias: true }),
+    { nextStage: null, ctaLabel: '' },
+  );
+});
+
+test('computeProcedureFitView frames previewed procedure tightly, ignores ghosts, clears UI chrome, and clamps short/long spans', () => {
+  const rwy = { ident: '34L', ends: [[139.78, 35.54], [139.77, 35.56]] };
+  const makeGeom = pts => ({
+    hasGeometry: true,
+    segments: [{ pts }],
+    fixes: pts.map((at, i) => ({ ident: `F${i}`, at })),
+    distanceNm: haversineNm(pts[0], pts.at(-1)),
+  });
+  const longActive = makeGeom([[139.78, 35.55], [140.80, 35.55], [141.80, 35.60]]);
+  const northPreview = makeGeom([[139.78, 35.55], [139.80, 35.85], [139.85, 36.10]]);
+  const hugeGhost = makeGeom([[139.78, 35.55], [145.0, 32.0]]);
+  const shortTrans = makeGeom([[139.78, 35.55], [139.80, 35.57]]);
+  const vp = { width: 640, height: 460 };
+
+  const baseState = {
+    side: 'departure', stage: 'sid', airport: { icao: 'RJTT', lon: 139.78, lat: 35.55 },
+    runways: [rwy], selectedRunway: '34L', activeGeom: longActive, previewGeom: northPreview,
+    ghostGeoms: [], showGhosts: false, showCompareDock: true,
+  };
+  const fitPreview = computeProcedureFitView(baseState, vp);
+  const fitWithGhosts = computeProcedureFitView({ ...baseState, ghostGeoms: [hugeGhost], showGhosts: true }, vp);
+  const fitActiveOnly = computeProcedureFitView({ ...baseState, previewGeom: null, showCompareDock: false }, vp);
+
+  // Inactive ghosts never alter framing.
+  assert.deepEqual(fitPreview, fitWithGhosts);
+  // Previewing the shorter north SID frames tighter & further north than the long east active SID.
+  assert.ok(fitPreview.zoom > fitActiveOnly.zoom, 'previewed shorter procedure should zoom in closer');
+  assert.ok(fitPreview.lat > fitActiveOnly.lat, 'previewed north procedure should pan north');
+  assert.ok(fitActiveOnly.lon > fitPreview.lon, 'restoring active east procedure should pan east');
+
+  // Every preview point projects cleanly inside safe viewport margins (clearing top legend and bottom compare dock).
+  const c = project(fitPreview.lat, fitPreview.lon, fitPreview.zoom);
+  for (const [lon, lat] of northPreview.segments[0].pts) {
+    const p = project(lat, wrapNear(lon, fitPreview.lon), fitPreview.zoom);
+    const sx = p.x - c.x + vp.width / 2;
+    const sy = p.y - c.y + vp.height / 2;
+    assert.ok(sx >= 30 && sx <= vp.width - 30, `sx=${sx.toFixed(1)} must stay inside horizontal margins`);
+    assert.ok(sy >= 44 && sy <= vp.height - 82, `sy=${sy.toFixed(1)} must clear top legend and bottom compare dock`);
+  }
+
+  // Short transition / runway-only view is clamped cleanly and never over-zooms.
+  const fitShortProc = computeProcedureFitView({ ...baseState, previewGeom: shortTrans }, vp);
+  const fitShortApp = computeProcedureFitView({ ...baseState, side: 'arrival', stage: 'app', previewGeom: shortTrans }, vp);
+  assert.ok(fitShortProc.zoom <= 10.6, `short proc zoom ${fitShortProc.zoom} must be clamped <= 10.6`);
+  assert.ok(fitShortApp.zoom <= 11.4, `short app zoom ${fitShortApp.zoom} must be clamped <= 11.4`);
+  assert.ok(fitShortProc.zoom >= 4.5 && fitShortApp.zoom >= 4.5);
 });

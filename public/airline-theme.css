@@ -1068,36 +1068,63 @@
 [data-airline-theme] .procedure-picker,
 [data-airline-theme] .proc-header,
 [data-airline-theme] .proc-list-pane,
-[data-airline-theme] .proc-list-footer {
+[data-airline-theme] .proc-list-footer,
+[data-airline-theme] .proc-detail-pane,
+[data-airline-theme] .proc-legs-table thead th {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
+[data-airline-theme] .proc-legs-table thead th {
+  color: var(--brand-muted);
+}
 [data-airline-theme] .proc-atis-drawer,
-[data-airline-theme] .proc-card,
-[data-airline-theme] .proc-stage-tabs,
+[data-airline-theme] .proc-detail-head,
+[data-airline-theme] .proc-step-rwy,
 [data-airline-theme] .proc-expected-pill,
-[data-airline-theme] .proc-rwy-tag,
-[data-airline-theme] .proc-open-btn,
-[data-airline-theme] .proc-btn-close {
+[data-airline-theme] .proc-open-btn {
   background: var(--brand-raised);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
 [data-airline-theme] .proc-open-btn,
-[data-airline-theme] .proc-btn-close,
-[data-airline-theme] .proc-rwy-tag,
-[data-airline-theme] .proc-anchor-chip {
+[data-airline-theme] .proc-step-rwy b,
+[data-airline-theme] .proc-anchor-chip,
+[data-airline-theme] .proc-step-btn.is-done small {
   color: var(--brand-accent);
 }
-[data-airline-theme] .proc-stage-tab[aria-selected="true"],
-[data-airline-theme] .proc-stage-tab[aria-selected="true"]:hover:not(:disabled),
+[data-airline-theme] .proc-step-btn,
+[data-airline-theme] .proc-close-icon,
+[data-airline-theme] .proc-mode-pill {
+  background: transparent;
+  color: var(--brand-text);
+  border-color: var(--brand-border);
+}
+[data-airline-theme] .proc-close-icon,
+[data-airline-theme] .proc-mode-pill {
+  color: var(--brand-muted);
+}
+[data-airline-theme] .proc-step-btn:hover:not(:disabled),
+[data-airline-theme] .proc-close-icon:hover:not(:disabled) {
+  background: var(--brand-raised);
+  color: var(--brand-text);
+  border-color: var(--brand-border);
+}
+[data-airline-theme] .proc-step-btn[aria-selected="true"],
+[data-airline-theme] .proc-step-btn[aria-selected="true"]:hover:not(:disabled),
 [data-airline-theme] .proc-btn-apply,
 [data-airline-theme] .proc-btn-apply:hover:not(:disabled),
-[data-airline-theme] .proc-btn-done,
-[data-airline-theme] .proc-btn-done:hover:not(:disabled) {
+[data-airline-theme] .proc-btn-next:hover:not(:disabled) {
   background: var(--brand-accent);
   border-color: var(--brand-accent);
+  color: var(--brand-on-accent);
+}
+[data-airline-theme] .proc-btn-next {
+  background: color-mix(in srgb, var(--brand-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--brand-accent) 55%, var(--brand-border));
+  color: var(--brand-accent);
+}
+[data-airline-theme] .proc-step-btn[aria-selected="true"] :is(small, b) {
   color: var(--brand-on-accent);
 }
 [data-airline-theme] .dep-runway[aria-pressed="true"]:hover:not(:disabled) {
@@ -1105,15 +1132,58 @@
   border-color: var(--brand-accent);
   color: var(--brand-on-accent);
 }
+[data-airline-theme] .proc-card {
+  background: transparent;
+  color: var(--brand-text);
+  border-bottom-color: var(--brand-border);
+}
 [data-airline-theme] .proc-chip {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
 [data-airline-theme] .proc-preview-btn {
-  background: var(--brand-surface);
+  background: transparent;
   color: var(--brand-muted);
+  border-color: transparent;
+}
+[data-airline-theme] .proc-preview-btn:hover:not(:disabled) {
+  background: var(--brand-raised);
   border-color: var(--brand-border);
+  color: #ffba42;
+}
+[data-airline-theme][data-theme-tone="day"] .proc-preview-btn:hover:not(:disabled) {
+  color: #c2590c;
+}
+[data-airline-theme] .proc-mode-pill[aria-pressed="true"],
+[data-airline-theme] .proc-mode-pill[aria-pressed="true"]:hover:not(:disabled) {
+  background: rgba(255, 186, 66, .16);
+  border-color: #ffba42;
+  color: #ffba42;
+}
+[data-airline-theme][data-theme-tone="day"] .proc-mode-pill[aria-pressed="true"],
+[data-airline-theme][data-theme-tone="day"] .proc-mode-pill[aria-pressed="true"]:hover:not(:disabled) {
+  background: #fff3e6;
+  border-color: #c2590c;
+  color: #9a3412;
+}
+[data-airline-theme] .proc-legend-toggle,
+[data-airline-theme] .proc-legend-toggle:hover:not(:disabled) {
+  background: transparent;
+  border-color: var(--chart-panel-edge);
+  color: var(--chart-ink);
+}
+[data-airline-theme] .proc-legend-toggle[aria-pressed="true"],
+[data-airline-theme] .proc-legend-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: rgba(122, 208, 235, .20);
+  border-color: #7ad0eb;
+  color: #7ad0eb;
+}
+[data-airline-theme][data-theme-tone="day"] .proc-legend-toggle[aria-pressed="true"],
+[data-airline-theme][data-theme-tone="day"] .proc-legend-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: #e0f2fe;
+  border-color: #0f6880;
+  color: #0f6880;
 }
 [data-airline-theme] .proc-chip[aria-pressed="true"],
 [data-airline-theme] .proc-chip[aria-pressed="true"]:hover:not(:disabled) {
@@ -1146,14 +1216,25 @@
   color: #ffffff;
 }
 [data-airline-theme][data-theme-tone="day"] .proc-exp-badge.is-atis,
-[data-airline-theme][data-theme-tone="day"] .proc-pill.is-active {
+[data-airline-theme][data-theme-tone="day"] .proc-tag.is-active {
   background: #e0f2fe;
   color: #0b4b5c;
 }
-[data-airline-theme][data-theme-tone="day"] .proc-exp-badge.is-wind,
-[data-airline-theme][data-theme-tone="day"] .proc-pill.is-match {
+[data-airline-theme][data-theme-tone="day"] .proc-tag.is-preview {
+  background: #fff3e6;
+  color: #9a3412;
+}
+[data-airline-theme][data-theme-tone="day"] .proc-leg-alt { color: #0f6880 }
+[data-airline-theme][data-theme-tone="day"] .proc-leg-spd { color: #8b1e78 }
+[data-airline-theme][data-theme-tone="day"] .proc-detail-stat em.is-shorter { color: #0f6880 }
+[data-airline-theme][data-theme-tone="day"] .proc-detail-stat em.is-longer { color: #c2590c }
+[data-airline-theme][data-theme-tone="day"] .proc-exp-badge.is-wind {
   background: #e0f2fe;
   color: #075985;
+}
+[data-airline-theme][data-theme-tone="day"] .proc-tag.is-match {
+  background: #eef2f6;
+  color: #475569;
 }
 [data-airline-theme][data-theme-tone="day"] .proc-compare-active,
 [data-airline-theme][data-theme-tone="day"] .proc-compare-dist.is-shorter {
@@ -1164,13 +1245,11 @@
   color: #c2590c;
 }
 [data-airline-theme][data-theme-tone="day"] .proc-card.is-active {
-  border-color: #0f6880;
   box-shadow: inset 3px 0 0 #0f6880;
   background: #eff7fa;
 }
 [data-airline-theme][data-theme-tone="day"] .proc-card.is-hovered,
 [data-airline-theme][data-theme-tone="day"] .proc-card.is-focused {
-  border-color: #c2590c;
   box-shadow: inset 3px 0 0 #c2590c;
   background: #fff8f1;
 }

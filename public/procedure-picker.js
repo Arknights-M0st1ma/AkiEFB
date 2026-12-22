@@ -2,14 +2,27 @@ import { procedureName as upper } from './clearance-procedures.js';
 import {
   procedureSuggestions, corridorAnchor, matchReason, matchApproachVias, routeGeometryFromPlan,
 } from './procedure-match.js';
-import { runwayApproaches } from './arrival-model.js';
+import { runwayApproaches, arrivalChecks } from './arrival-model.js';
 import { resolveExpectedRunways } from './runway-context.js';
 import {
   createProcedureMap, collectProcedureGeometry, summarizeConstraints,
 } from './procedure-map.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const appVias = (airport, label) => airport?.approaches?.find(row => row.label === upper(label))?.transitions ?? [];
+
+/** Match an approach row against either a full label ("ILS Y 34L") or short OFP/manual label ("ILS Y" + runway). */
+export function resolveApproachRow(airport, label, runway = '') {
+  const target = upper(label);
+  const rwy = upper(runway);
+  if (!target || target === 'NONE') return null;
+  const rows = airport?.approaches ?? [];
+  return rows.find(row => row.label === target)
+    ?? (rwy ? rows.find(row => row.label === `${target} ${rwy}`) : null)
+    ?? (rwy ? rows.find(row => row.runway === rwy && upper(row.type) === target) : null)
+    ?? null;
+}
+
+const appVias = (airport, label, runway = '') => resolveApproachRow(airport, label, runway)?.transitions ?? [];
 
 // A choice either advances a draft or supplies the complete patch to save, never both.
 export function procedurePage(plan, airport, side, draft) {
@@ -17,7 +30,7 @@ export function procedurePage(plan, airport, side, draft) {
   const proc = arrival ? 'star' : 'sid';
   const { rwy, app } = draft;
   if (draft.editVia) {
-    const choices = appVias(airport, app).map(label => ({ label, patch: { via: label } }));
+    const choices = appVias(airport, app, rwy).map(label => ({ label, patch: { via: label } }));
     choices.push({ label: 'AUTO', patch: { via: '' } }, { label: 'NO VIA', patch: { via: 'NONE' } });
     return { field: 'via', title: 'APP VIA', choices };
   }
@@ -77,16 +90,42 @@ export function formatCardSubtitle(reason, detail) {
 }
 
 /**
- * Pure interactive state manager for Option B desktop hover + click-to-apply,
- * touch/iPad non-committing preview (`Preview` button & `Preview on tap`), and
- * keyboard navigation (testable without DOM).
+ * Compute the contextual next-step CTA for the list footer bar.
+ * Returns empty ctaLabel on the final step (no redundant Done button; top-right ✕ closes).
+ */
+export function computeNextStep({ side, stage, effective = {}, savedValues = {}, hasTransitions = false, hasVias = false }) {
+  if (side === 'departure') {
+    if (stage === 'sid' && hasTransitions && !savedValues.trans) {
+      return { nextStage: 'trans', ctaLabel: 'Next: TRANS →' };
+    }
+    return { nextStage: null, ctaLabel: '' };
+  }
+  if (stage === 'app') {
+    if (!savedValues.star) return { nextStage: 'star', ctaLabel: 'Next: STAR →' };
+    if (hasVias && !savedValues.via && effective.app && effective.app !== 'NONE') {
+      return { nextStage: 'via', ctaLabel: 'Next: VIA →' };
+    }
+    return { nextStage: null, ctaLabel: '' };
+  }
+  if (stage === 'star') {
+    if (hasVias && !savedValues.via && effective.app && effective.app !== 'NONE') {
+      return { nextStage: 'via', ctaLabel: 'Next: VIA →' };
+    }
+    return { nextStage: null, ctaLabel: '' };
+  }
+  return { nextStage: null, ctaLabel: '' };
+}
+
+/**
+ * Pure interactive state manager for Option 2 guided stepper, desktop hover + click-to-apply,
+ * touch/iPad non-committing preview, and keyboard navigation (testable without DOM).
  */
 export function createPickerPreviewState({ previewOnTap = false } = {}) {
   let state = {
-    stage: 'sid', // 'sid' | 'app' | 'star' | 'via'
+    stage: 'sid', // DEP: 'sid' | 'trans'; ARR: 'app' | 'star' | 'via'
     runway: '',
     hovered: null, // { id, branch } — ephemeral mouse hover preview (never commits)
-    focused: null, // { id, branch } — pinned preview (touch Preview button, Preview on tap, or keyboard)
+    focused: null, // { id, branch } — pinned preview (eye icon, Preview on tap, or keyboard)
     previewOnTap: Boolean(previewOnTap),
     showGhosts: false,
     atisOpen: false,
@@ -106,6 +145,10 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
     },
     open({ runway, stage, focused = null }) {
       state = { ...state, runway: upper(runway), stage, hovered: null, focused, atisOpen: false };
+      return state;
+    },
+    setRunway(runway) {
+      state = { ...state, runway: upper(runway), hovered: null, focused: null };
       return state;
     },
     setStage(stage) {
@@ -171,7 +214,6 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
     },
     branchTapAction(candidate, branch) {
       const nextBranch = branch !== undefined ? branch : defaultBranchFor(candidate);
-      // Keep branch switching non-destructive while inspecting a pinned preview or in Preview-on-tap mode.
       if (state.previewOnTap || (state.focused && state.focused.id === candidate.id)) {
         this.focus(candidate, nextBranch);
         return { action: 'preview', preview: state.focused };
@@ -206,40 +248,80 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
       state = { ...state, hovered: null, focused: { id: candidate.id, branch: branches[nextIdx].id } };
       return state;
     },
-    buildApplyPatch({ side, stage, runway, candidate, branch, plan, currentValues = {} }) {
+    buildApplyPatch({ side, stage, runway, candidate, branch, plan, airport = null, currentValues = {} }) {
       if (!candidate) return null;
       const rwy = upper(runway);
+      const flight = plan?.flight ?? {};
+
       if (side === 'departure') {
+        if (stage === 'trans') {
+          const effSid = upper(currentValues.sid) || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
+          const transVal = candidate.id === 'NONE' ? 'NONE' : candidate.id;
+          return { rwy, ...(effSid ? { sid: effSid } : {}), trans: transVal };
+        }
         if (candidate.id === 'RV') return { rwy, sid: 'RV', trans: '' };
         if (candidate.id === 'NONE') return { rwy, sid: 'NONE', trans: '' };
-        const plannedSid = upper(plan?.flight?.sid);
-        const plannedTrans = upper(plan?.flight?.sidTransition);
+        const plannedSid = upper(flight.sid);
+        const plannedTrans = upper(flight.sidTransition);
         let trans = upper(branch ?? defaultBranchFor(candidate));
         if (!trans && candidate.id === plannedSid && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
           trans = 'NONE';
         }
         return { rwy, sid: candidate.id, trans };
       }
+
       if (stage === 'app') {
-        if (candidate.id === 'NONE') return { rwy, app: 'NONE', via: '' };
-        const via = upper(branch ?? defaultBranchFor(candidate));
-        return { rwy, app: candidate.id, via };
+        const patch = candidate.id === 'NONE'
+          ? { rwy, app: 'NONE', via: '' }
+          : { rwy, app: candidate.id, via: upper(branch ?? defaultBranchFor(candidate)) };
+        // Reconcile cross-runway STAR: clear previously saved STAR/TRANS if it does not serve the new runway.
+        const savedStar = upper(currentValues.star);
+        if (savedStar && savedStar !== 'NONE') {
+          const checks = arrivalChecks(airport, { rwy, star: savedStar, app: patch.app });
+          const starRows = (airport?.starProcedures ?? []).filter(row => upper(row.star) === savedStar);
+          const starServesRunway = !starRows.length || starRows.some(row => !row.runways?.length || row.runways.map(upper).includes(rwy));
+          const runwayChanged = Boolean(upper(currentValues.rwy)) && upper(currentValues.rwy) !== rwy;
+          if (checks.starMismatch || !starServesRunway || (!airport && runwayChanged)) {
+            patch.star = '';
+            patch.trans = '';
+          }
+        }
+        return patch;
       }
+
       if (stage === 'via') {
-        return { via: candidate.id === 'AUTO' ? '' : candidate.id };
+        const viaVal = candidate.id === 'AUTO' ? '' : candidate.id;
+        const effAppRaw = upper(currentValues.app) || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
+        const canonicalApp = resolveApproachRow(airport, effAppRaw, rwy)?.label ?? effAppRaw;
+        const patch = { via: viaVal };
+        if (rwy && upper(currentValues.rwy) !== rwy) patch.rwy = rwy;
+        if (canonicalApp && upper(currentValues.app) !== canonicalApp) patch.app = canonicalApp;
+        return patch;
       }
+
       // stage === 'star'
-      if (candidate.id === 'NONE') return { rwy, star: 'NONE', trans: '' };
-      const plannedStar = upper(plan?.flight?.star);
-      const plannedTrans = upper(plan?.flight?.starTransition);
-      let trans = upper(branch ?? defaultBranchFor(candidate));
-      if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
-        trans = 'NONE';
-      }
-      const patch = { rwy, star: candidate.id, trans };
-      if (currentValues.app && upper(currentValues.rwy) && upper(currentValues.rwy) !== rwy) {
-        patch.app = '';
-        patch.via = '';
+      const patch = candidate.id === 'NONE'
+        ? { rwy, star: 'NONE', trans: '' }
+        : (() => {
+          const plannedStar = upper(flight.star);
+          const plannedTrans = upper(flight.starTransition);
+          let trans = upper(branch ?? defaultBranchFor(candidate));
+          if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
+            trans = 'NONE';
+          }
+          return { rwy, star: candidate.id, trans };
+        })();
+      // Reconcile cross-runway APP: clear previously saved APP/VIA if it belongs to another runway.
+      const savedApp = upper(currentValues.app);
+      if (savedApp && savedApp !== 'NONE') {
+        const checks = arrivalChecks(airport, { rwy, star: patch.star, app: savedApp });
+        const savedAppRow = (airport?.approaches ?? []).find(row => upper(row.label) === savedApp);
+        const appWrongRunway = Boolean(savedAppRow?.runway) && upper(savedAppRow.runway) !== rwy;
+        const runwayChanged = Boolean(upper(currentValues.rwy)) && upper(currentValues.rwy) !== rwy;
+        if (checks.approachMismatch || appWrongRunway || (!airport && runwayChanged)) {
+          patch.app = '';
+          patch.via = '';
+        }
       }
       return patch;
     },
@@ -260,7 +342,20 @@ function btn(label, run, className = 'proc-action') {
   return node;
 }
 
-/** Build structured candidates for the current stage (DEP SID, ARR APP, ARR STAR, ARR VIA). */
+function eyeIcon() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'proc-eye-icon');
+  const p1 = document.createElementNS(SVG_NS, 'path');
+  p1.setAttribute('d', 'M2.2 10s3-5.2 7.8-5.2S17.8 10 17.8 10s-3 5.2-7.8 5.2S2.2 10 2.2 10Z');
+  const c = document.createElementNS(SVG_NS, 'circle');
+  c.setAttribute('cx', '10'); c.setAttribute('cy', '10'); c.setAttribute('r', '2.4');
+  svg.append(p1, c);
+  return svg;
+}
+
+/** Build structured candidates for the current stage (DEP: SID / TRANS; ARR: APP / STAR / VIA). */
 export function buildStageCandidates({ side, stage, runway, plan, airport, catalog, current }) {
   const arrival = side === 'arrival';
   const rwy = upper(runway);
@@ -270,12 +365,30 @@ export function buildStageCandidates({ side, stage, runway, plan, airport, catal
     const { fix, items } = procedureSuggestions(plan, 'departure', rwy, airport?.procedures);
     const activeSid = upper(current.sid) || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
     const activeTrans = upper(current.trans) || (activeSid === upper(flight.sid) ? upper(flight.sidTransition) : '');
+
+    if (stage === 'trans') {
+      const selected = items.find(item => item.name === activeSid);
+      const candidates = (selected?.transitions ?? []).map(t => {
+        const active = upper(activeTrans) === upper(t.name);
+        const reason = [t.ofp ? 'OFP' : '', t.match && fix ? `Matches exit ${fix}` : ''].filter(Boolean).join(' · ');
+        const detail = t.exit ? `Exit ${t.exit}` : `${activeSid} transition`;
+        return {
+          id: t.name, label: t.name, kind: 'trans', active, ofp: t.ofp, match: t.match,
+          reason, detail, subtitle: formatCardSubtitle(reason, detail),
+          branches: [], defaultBranch: '',
+        };
+      });
+      candidates.push({
+        id: 'NONE', label: 'NO TRANS', kind: 'trans', active: upper(current.trans) === 'NONE' || !activeTrans,
+        ofp: false, match: false, reason: '', detail: 'Direct / end at SID exit', subtitle: 'Direct / end at SID exit',
+        branches: [], defaultBranch: '',
+      });
+      return { fix, candidates, activeId: activeTrans || 'NONE', activeBranch: '' };
+    }
+
     const candidates = items.map(item => {
       const branches = item.transitions.map(t => ({
-        id: t.name,
-        label: t.name,
-        ofp: t.ofp,
-        match: t.match,
+        id: t.name, label: t.name, ofp: t.ofp, match: t.match,
       }));
       if (branches.length) branches.push({ id: 'NONE', label: 'NO TRANS', ofp: false, match: false });
       const active = item.name === activeSid;
@@ -305,14 +418,16 @@ export function buildStageCandidates({ side, stage, runway, plan, airport, catal
     });
     candidates.push(
       { id: 'RV', label: 'RV', kind: 'special', active: activeSid === 'RV', ofp: false, match: false, reason: '', detail: 'Radar vectors', subtitle: 'Radar vectors', branches: [], defaultBranch: '' },
-      { id: 'NONE', label: 'NO SID', kind: 'special', active: upper(current.sid) === 'NONE', ofp: false, match: false, reason: '', detail: 'Clear departure procedure', subtitle: 'Clear departure procedure', branches: [], defaultBranch: '' },
+      { id: 'NONE', label: 'NO SID', kind: 'special', active: upper(current.sid) === 'NONE', ofp: false, match: false, reason: '', detail: 'No departure procedure', subtitle: 'No departure procedure', branches: [], defaultBranch: '' },
     );
     return { fix, candidates, activeId: activeSid, activeBranch: activeTrans };
   }
 
   const activeStar = upper(current.star) || (rwy === upper(flight.arrivalRunway) ? upper(flight.star) : '');
   const activeStarTrans = upper(current.trans) || (activeStar === upper(flight.star) ? upper(flight.starTransition) : '');
-  const activeApp = upper(current.app) || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
+  const rawActiveApp = upper(current.app) || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
+  const resolvedActiveApp = resolveApproachRow(airport, rawActiveApp, rwy);
+  const activeApp = resolvedActiveApp?.label ?? rawActiveApp;
   const activeVia = upper(current.via);
 
   const starEntry = catalog?.procedures?.find(p => p.name === activeStar);
@@ -366,13 +481,13 @@ export function buildStageCandidates({ side, stage, runway, plan, airport, catal
     });
     candidates.push({
       id: 'NONE', label: 'NO APP', kind: 'special', active: upper(current.app) === 'NONE',
-      ofp: false, match: false, reason: '', detail: 'Visual / clear approach', subtitle: 'Visual / clear approach', branches: [], defaultBranch: '',
+      ofp: false, match: false, reason: '', detail: 'Visual / no approach', subtitle: 'Visual / no approach', branches: [], defaultBranch: '',
     });
     return { fix: viaMatch.starExitIdent, candidates, activeId: activeApp, activeBranch: activeVia };
   }
 
   if (stage === 'via') {
-    const appRow = (airport?.approaches ?? []).find(r => r.label === activeApp || r.label === `${activeApp} ${rwy}`);
+    const appRow = resolvedActiveApp;
     const vias = appRow?.transitions ?? [];
     const viaMatch = appRow
       ? matchApproachVias([{ ...appRow, vias: catalog?.approaches?.find(a => a.label === appRow.label)?.vias }], starExit)
@@ -451,6 +566,7 @@ export function setupProcedurePicker({
     && window.matchMedia('(hover: none), (pointer: coarse)').matches;
   const previewState = createPickerPreviewState({ previewOnTap: isTouchPrimary() });
   const fields = arrival ? ['rwy', 'app', 'star', 'trans', 'via'] : ['rwy', 'sid', 'trans'];
+  const syncedFieldSet = new Set(fields);
   const input = name => form.elements[name];
   const current = name => upper(input(name)?.value);
 
@@ -463,8 +579,8 @@ export function setupProcedurePicker({
   let mapInstance = null;
   let lastCandidates = [];
   let lastTouchAt = 0;
+  let internalWrite = false;
 
-  // Guard against iPad Safari delayed synthetic mouse hover/leave events after a touch tap.
   const markTouch = event => {
     if (!event || event.type === 'touchstart' || event.pointerType === 'touch') {
       lastTouchAt = performance.now();
@@ -476,11 +592,16 @@ export function setupProcedurePicker({
 
   // Persistent header controls on the clearance form (Undo + APP VIA).
   const undo = btn('Undo', () => {
-    if (previous && save(previous)) {
-      previous = null;
-      undo.hidden = true;
-      refresh();
-      if (open) renderAll({ autoFit: false });
+    if (previous) {
+      internalWrite = true;
+      const ok = save(previous);
+      internalWrite = false;
+      if (ok) {
+        previous = null;
+        undo.hidden = true;
+        refresh();
+        if (open) renderAll({ autoFit: true, forceFit: true, animate: true });
+      }
     }
   }, 'proc-action proc-undo');
   undo.hidden = true;
@@ -495,12 +616,9 @@ export function setupProcedurePicker({
   function ensureShell() {
     if (ui) return ui;
     const header = el('div', '', 'proc-header');
-    const headerLeft = el('div', '', 'proc-header-left');
-    const airportTag = el('span', '', 'proc-airport-tag');
-    const rwyTag = el('span', '', 'proc-rwy-tag');
-    const stageTabs = el('div', '', 'proc-stage-tabs');
-    stageTabs.setAttribute('role', 'tablist');
-    headerLeft.append(airportTag, rwyTag, stageTabs);
+    const stepper = el('div', '', 'proc-stepper');
+    stepper.setAttribute('role', 'tablist');
+    stepper.setAttribute('aria-label', 'Procedure steps');
 
     const headerRight = el('div', '', 'proc-header-right');
     const expectedWrap = el('button', '', 'proc-expected-pill');
@@ -509,61 +627,45 @@ export function setupProcedurePicker({
       previewState.toggleAtis();
       renderAtisDrawer();
     };
-    const activeSummary = el('span', '', 'proc-active-summary');
-    const headerUndo = btn('Undo', () => undo.click(), 'proc-btn proc-btn-ghost');
-    headerUndo.hidden = true;
-    const doneBtn = btn('DONE', cancel, 'proc-btn proc-btn-done');
-    headerRight.append(expectedWrap, activeSummary, headerUndo, doneBtn);
-    header.append(headerLeft, headerRight);
+    const closeIcon = btn('✕', cancel, 'proc-close-icon');
+    closeIcon.setAttribute('aria-label', 'Close procedure comparison');
+    headerRight.append(expectedWrap, closeIcon);
+    header.append(stepper, headerRight);
 
     const atisDrawer = el('div', '', 'proc-atis-drawer');
     atisDrawer.hidden = true;
 
     const workspace = el('div', '', 'proc-workspace');
 
-    // Left pane: toolbar + scrollable candidate list + sticky bottom DONE bar.
+    // Left pane: uncluttered toolbar + clean flat list + single sticky contextual footer.
     const listPane = el('div', '', 'proc-list-pane');
     const listToolbar = el('div', '', 'proc-list-toolbar');
     const anchorChip = el('span', '', 'proc-anchor-chip');
-    const toolbarToggles = el('div', '', 'proc-toolbar-toggles');
-
-    const tapPreviewLabel = el('label', '', 'proc-ghost-toggle proc-tap-toggle');
-    const tapPreviewCheck = document.createElement('input');
-    tapPreviewCheck.type = 'checkbox';
-    tapPreviewCheck.onchange = () => {
-      previewState.setPreviewOnTap(tapPreviewCheck.checked);
+    const tapPreviewBtn = btn('Tap to preview', () => {
+      previewState.setPreviewOnTap(!previewState.get().previewOnTap);
       renderAll({ autoFit: false });
-    };
-    tapPreviewLabel.append(tapPreviewCheck, el('span', 'Preview on tap'));
-
-    const ghostLabel = el('label', '', 'proc-ghost-toggle');
-    const ghostCheck = document.createElement('input');
-    ghostCheck.type = 'checkbox';
-    ghostCheck.onchange = () => {
-      previewState.setShowGhosts(ghostCheck.checked);
-      updateMap();
-      renderLegend();
-    };
-    ghostLabel.append(ghostCheck, el('span', 'Show route-matched ghosts'));
-    toolbarToggles.append(tapPreviewLabel, ghostLabel);
-    listToolbar.append(anchorChip, toolbarToggles);
+    }, 'proc-mode-pill');
+    listToolbar.append(anchorChip, tapPreviewBtn);
 
     const cardList = el('div', '', 'proc-card-list');
     cardList.setAttribute('role', 'listbox');
     cardList.setAttribute('aria-label', 'Procedure options');
 
     const listFooter = el('div', '', 'proc-list-footer');
-    const footerActive = el('span', '', 'proc-footer-active');
-    const footerActions = el('div', '', 'proc-footer-actions');
     const footerUndo = btn('Undo', () => undo.click(), 'proc-btn proc-btn-ghost');
     footerUndo.hidden = true;
-    const footerDone = btn('DONE', cancel, 'proc-btn proc-btn-done');
-    footerActions.append(footerUndo, footerDone);
-    listFooter.append(footerActive, footerActions);
+    const footerNext = btn('', () => {}, 'proc-btn proc-btn-next');
+    footerNext.hidden = true;
+    listFooter.append(footerUndo, footerNext);
+    listFooter.hidden = true;
 
     listPane.append(listToolbar, cardList, listFooter);
 
-    // Right pane: map stage (Natural Earth SVG basemap + transparent Canvas) + MAP controls + hover compare dock.
+    // Middle pane: compact Procedure Brief / Legs Inspector.
+    const detailPane = el('div', '', 'proc-detail-pane');
+    detailPane.setAttribute('aria-label', 'Procedure details');
+
+    // Right pane: compact live map stage (Natural Earth SVG basemap + Canvas) + legend + compare dock.
     const mapPane = el('div', '', 'proc-map-pane');
     const mapStage = el('div', '', 'proc-map-stage');
     const baseSvg = document.createElementNS(SVG_NS, 'svg');
@@ -573,7 +675,7 @@ export function setupProcedurePicker({
     canvas.className = 'proc-map-canvas';
     const legend = el('div', '', 'proc-map-legend');
     const tools = el('div', '', 'proc-map-tools');
-    const fitBtn = btn('Fit', () => mapInstance?.fit(true), 'proc-map-tool');
+    const fitBtn = btn('Fit', () => mapInstance?.fit(true, { animate: true }), 'proc-map-tool');
     const zoomInBtn = btn('+', () => mapInstance?.zoomBy(0.55), 'proc-map-tool');
     zoomInBtn.setAttribute('aria-label', 'Zoom in');
     const zoomOutBtn = btn('−', () => mapInstance?.zoomBy(-0.55), 'proc-map-tool');
@@ -589,14 +691,16 @@ export function setupProcedurePicker({
     compareDock.hidden = true;
 
     mapPane.append(mapStage, compareDock);
-    workspace.append(listPane, mapPane);
+    workspace.append(listPane, detailPane, mapPane);
 
     panel.replaceChildren(header, atisDrawer, workspace);
     mapInstance = createProcedureMap(canvas, { baseSvg, container: mapPane });
 
     ui = {
-      header, airportTag, rwyTag, stageTabs, expectedWrap, activeSummary, headerUndo,
-      atisDrawer, listPane, anchorChip, tapPreviewCheck, ghostCheck, cardList, footerActive, footerUndo,
+      header, stepper, expectedWrap, closeIcon,
+      atisDrawer, listPane, anchorChip, tapPreviewBtn, cardList,
+      listFooter, footerUndo, footerNext,
+      detailPane,
       mapPane, mapStage, baseSvg, canvas, legend, mapBanner, compareDock,
     };
     return ui;
@@ -614,6 +718,27 @@ export function setupProcedurePicker({
     };
   }
 
+  function effectiveValues(curVals) {
+    const s = previewState.get();
+    const flight = getPlan()?.flight ?? {};
+    const airport = getAirport();
+    const rwy = s.runway || curVals.rwy || upper(arrival ? flight.arrivalRunway : flight.departureRunway);
+    if (!arrival) {
+      const sid = curVals.sid || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
+      const trans = curVals.trans || (sid === upper(flight.sid) ? upper(flight.sidTransition) : '');
+      const { items } = procedureSuggestions(getPlan(), 'departure', rwy, airport?.procedures);
+      const sidRow = items.find(i => i.name === sid);
+      return { rwy, sid, trans, hasTransitions: Boolean(sidRow?.transitions?.length) };
+    }
+    const rawApp = curVals.app || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
+    const appRow = resolveApproachRow(airport, rawApp, rwy);
+    const app = appRow?.label ?? rawApp;
+    const star = curVals.star || (rwy === upper(flight.arrivalRunway) ? upper(flight.star) : '');
+    const trans = curVals.trans || (star === upper(flight.star) ? upper(flight.starTransition) : '');
+    const via = curVals.via;
+    return { rwy, app, star, trans, via, hasVias: Boolean(appRow?.transitions?.length) };
+  }
+
   function currentAirportIcao() {
     const plan = getPlan();
     return upper(arrival ? plan?.flight?.destination : plan?.flight?.origin);
@@ -625,7 +750,7 @@ export function setupProcedurePicker({
     if (catalogCache.has(cacheKey)) {
       activeCatalog = catalogCache.get(cacheKey);
       catalogLoading = false;
-      renderAll({ autoFit: true });
+      renderAll({ autoFit: true, forceFit: true, animate: false });
       return;
     }
     catalogController?.abort();
@@ -650,7 +775,7 @@ export function setupProcedurePicker({
       if (catalogController === ctrl) {
         catalogController = null;
         catalogLoading = false;
-        if (open) renderAll({ autoFit: true });
+        if (open) renderAll({ autoFit: true, forceFit: true, animate: false });
       }
     }
   }
@@ -691,38 +816,51 @@ export function setupProcedurePicker({
     ui.atisDrawer.replaceChildren(...nodes);
   }
 
-  function renderHeader(exp, curVals, stageData) {
+  function formatStepVal(val, fallback = 'Select…') {
+    if (!val) return fallback;
+    if (val === 'NONE') return 'None';
+    return val;
+  }
+
+  function renderStepperAndFooter(exp, curVals, eff) {
     const s = previewState.get();
-    const icao = currentAirportIcao() || '—';
-    const flight = getPlan()?.flight ?? {};
-    ui.airportTag.textContent = icao;
-    ui.rwyTag.textContent = s.runway ? `RWY ${s.runway}` : 'ALL RWY';
+    const stepNodes = [];
 
-    const effApp = curVals.app || (s.runway === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
-    const effStar = curVals.star || (s.runway === upper(flight.arrivalRunway) ? upper(flight.star) : '');
-    const effStarTrans = curVals.trans || (effStar === upper(flight.star) ? upper(flight.starTransition) : '');
-    const effSid = curVals.sid || (s.runway === upper(flight.departureRunway) ? upper(flight.sid) : '');
-    const effSidTrans = curVals.trans || (effSid === upper(flight.sid) ? upper(flight.sidTransition) : '');
+    // Context runway anchor pill at start of breadcrumb.
+    const rwyChip = el('span', '', 'proc-step-rwy');
+    rwyChip.append(el('small', currentAirportIcao() || 'RWY'), el('b', s.runway ? `RWY ${s.runway}` : 'ALL'));
+    stepNodes.push(rwyChip);
 
-    const stages = arrival
+    const steps = arrival
       ? [
-        { id: 'app', label: 'APP' },
-        { id: 'star', label: 'STAR' },
-        { id: 'via', label: 'VIA', disabled: !effApp || effApp === 'NONE' },
+        { id: 'app', label: 'APP', val: formatStepVal(eff.app), done: Boolean(curVals.app) },
+        { id: 'star', label: 'STAR', val: formatStepVal(eff.star), done: Boolean(curVals.star) },
+        { id: 'via', label: 'VIA', val: eff.via ? formatStepVal(eff.via) : 'AUTO', done: Boolean(curVals.via), disabled: !eff.app || eff.app === 'NONE' || !eff.hasVias },
       ]
-      : [{ id: 'sid', label: 'SID' }];
-    ui.stageTabs.replaceChildren(...stages.map(st => {
-      const tab = btn(st.label, () => {
+      : [
+        { id: 'sid', label: 'SID', val: formatStepVal(eff.sid), done: Boolean(curVals.sid) },
+        ...(eff.hasTransitions ? [{ id: 'trans', label: 'TRANS', val: formatStepVal(eff.trans, 'Direct'), done: Boolean(curVals.trans) }] : []),
+      ];
+
+    steps.forEach(st => {
+      stepNodes.push(el('span', '›', 'proc-step-sep'));
+      const tab = btn('', () => {
         if (st.disabled) return;
         previewState.setStage(st.id);
-        renderAll({ autoFit: true });
-      }, 'proc-stage-tab');
+        renderAll({ autoFit: true, forceFit: true, animate: true });
+      }, 'proc-step-btn');
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(s.stage === st.id));
       tab.disabled = Boolean(st.disabled);
-      return tab;
-    }));
+      if (st.done) tab.classList.add('is-done');
+      const top = el('small', st.done ? `${st.label} ✓` : st.label);
+      const val = el('b', st.val);
+      tab.append(top, val);
+      stepNodes.push(tab);
+    });
+    ui.stepper.replaceChildren(...stepNodes);
 
+    // Expected RWY compact badge.
     const rwysText = exp.runways.length ? exp.runways.join('/') : '—';
     ui.expectedWrap.replaceChildren(
       el('span', `EXP ${rwysText}`, 'proc-exp-rwys'),
@@ -731,29 +869,41 @@ export function setupProcedurePicker({
     ui.expectedWrap.disabled = !exp.atisText && !exp.ignoredClauses.length;
     ui.expectedWrap.title = exp.atisText ? 'Inspect ATIS text & ignored clauses' : (exp.detail || '');
 
-    const activeLabel = arrival
-      ? [
-        effApp && effApp !== 'NONE' && effApp,
-        effStar && effStar !== 'NONE' && effStar,
-        effStarTrans && effStarTrans !== 'NONE' && effStarTrans,
-      ].filter(Boolean).join(' · ')
-      : [
-        (stageData?.activeId || effSid) && (stageData?.activeId || effSid) !== 'NONE' && (stageData?.activeId || effSid),
-        (stageData?.activeBranch || effSidTrans) && (stageData?.activeBranch || effSidTrans) !== 'NONE' && (stageData?.activeBranch || effSidTrans),
-      ].filter(Boolean).join(' · ');
-
-    const summaryText = activeLabel ? `Active: ${activeLabel}` : 'No active procedure';
-    ui.activeSummary.textContent = summaryText;
-    ui.footerActive.textContent = activeLabel || 'Select a procedure';
-    ui.headerUndo.hidden = !previous;
-    ui.footerUndo.hidden = !previous;
+    // Compact footer: only visible when Undo or a contextual Next step is available (no redundant Done button).
+    const next = computeNextStep({
+      side,
+      stage: s.stage,
+      effective: eff,
+      savedValues: curVals,
+      hasTransitions: Boolean(eff.hasTransitions),
+      hasVias: Boolean(eff.hasVias),
+    });
+    const showUndo = Boolean(previous);
+    const showNext = Boolean(next.nextStage);
+    ui.footerUndo.hidden = !showUndo;
+    ui.footerNext.hidden = !showNext;
+    ui.listFooter.hidden = !showUndo && !showNext;
+    if (showNext) {
+      ui.footerNext.textContent = next.ctaLabel;
+      ui.footerNext.onclick = () => {
+        previewState.setStage(next.nextStage);
+        renderAll({ autoFit: true, forceFit: true, animate: true });
+      };
+    }
   }
 
-  function geometryFor(stage, id, branch, curVals) {
+  function geometryFor(stage, id, branch, eff) {
     if (!activeCatalog || activeCatalog.status !== 'ready' || !id || id === 'NONE' || id === 'RV') return null;
     const s = previewState.get();
     const rwyObj = activeCatalog.runways?.find(r => r.ident === s.runway) ?? null;
     const transAlt = activeCatalog.airport?.transitionAltitudeFt ?? 18000;
+    if (stage === 'trans' && !arrival) {
+      const entry = activeCatalog.procedures?.find(p => p.name === eff.sid);
+      if (!entry) return null;
+      return collectProcedureGeometry(entry, {
+        side: 'departure', kind: 'sid', transitionName: id, runwayObj: rwyObj, transitionAltFt: transAlt,
+      });
+    }
     if (stage === 'app') {
       const entry = activeCatalog.approaches?.find(a => a.label === id || a.label === `${id} ${s.runway}`);
       if (!entry) return null;
@@ -762,7 +912,8 @@ export function setupProcedurePicker({
       });
     }
     if (stage === 'via') {
-      const appId = curVals.app;
+      const appId = eff.app;
+      if (!appId || appId === 'NONE') return null;
       const entry = activeCatalog.approaches?.find(a => a.label === appId || a.label === `${appId} ${s.runway}`);
       if (!entry) return null;
       const via = id === 'AUTO' ? '' : id;
@@ -782,18 +933,22 @@ export function setupProcedurePicker({
     const s = previewState.get();
     const curVals = currentClearanceValues();
     const patch = previewState.buildApplyPatch({
-      side, stage: s.stage, runway: s.runway, candidate, branch, plan: getPlan(), currentValues: curVals,
+      side, stage: s.stage, runway: s.runway, candidate, branch,
+      plan: getPlan(), airport: getAirport(), currentValues: curVals,
     });
     if (!patch) return;
     const before = Object.fromEntries(Object.keys(patch).map(name => [name, input(name)?.value ?? '']));
     const changed = Object.keys(before).some(name => before[name] !== patch[name]);
     if (changed) {
-      if (!save(patch)) return;
+      internalWrite = true;
+      const ok = save(patch);
+      internalWrite = false;
+      if (!ok) return;
       previous = before;
     }
     previewState.clearPreview();
     refresh();
-    renderAll({ autoFit: false });
+    renderAll({ autoFit: true, forceFit: true, animate: true });
   }
 
   function renderLegend() {
@@ -803,16 +958,22 @@ export function setupProcedurePicker({
       ['is-active', 'Active'],
       ['is-preview', 'Preview'],
       ['is-ofp', 'OFP'],
-    ];
-    if (s.showGhosts) items.push(['is-ghost', 'Ghosts']);
-    ui.legend.replaceChildren(...items.map(([cls, text]) => {
+    ].map(([cls, text]) => {
       const span = el('span', '', 'proc-legend-item');
       span.append(el('i', '', `proc-legend-swatch ${cls}`), document.createTextNode(text));
       return span;
-    }));
+    });
+    const ghostBtn = btn('Ghosts', () => {
+      previewState.setShowGhosts(!previewState.get().showGhosts);
+      renderLegend();
+      updateMap(undefined, undefined, undefined, { autoFit: false, forceFit: false, animate: false });
+    }, 'proc-legend-toggle');
+    ghostBtn.setAttribute('aria-pressed', String(s.showGhosts));
+    ghostBtn.title = 'Show route-matched ghost tracks';
+    ui.legend.replaceChildren(...items, ghostBtn);
   }
 
-  function renderCompareDock(stageData, curVals, activeGeom, previewGeom) {
+  function renderCompareDock(stageData, activeGeom, previewGeom) {
     const s = previewState.get();
     const activePreview = previewState.activePreview();
     if (!activePreview) {
@@ -865,48 +1026,142 @@ export function setupProcedurePicker({
     const info = el('div', '', 'proc-compare-info');
     const rowTop = el('div', '', 'proc-compare-row');
     rowTop.append(
-      el('span', `Active: ${activeName}`, 'proc-compare-active'),
+      el('span', activeName, 'proc-compare-active'),
       el('span', '→', 'proc-compare-arrow'),
       el('strong', previewName, 'proc-compare-preview'),
       el('span', distText, `proc-compare-dist ${deltaClass}`),
     );
-    const rowMeta = el('div', metaBits.join(' · ') || (isPinned ? 'Tap Apply to commit' : 'Click card to apply immediately'), 'proc-compare-meta');
-    info.append(rowTop, rowMeta);
+    const rowMeta = el('div', metaBits.join(' · '), 'proc-compare-meta');
+    info.append(rowTop);
+    if (rowMeta.textContent) info.append(rowMeta);
 
-    if (isPinned) {
-      const actions = el('div', '', 'proc-compare-actions');
-      const clearBtn = btn('Clear', () => {
-        previewState.clearPreview();
-        renderAll({ autoFit: false });
-      }, 'proc-btn proc-btn-ghost');
-      const applyBtn = btn(isSameAsActive ? 'Active' : 'Apply', () => {
-        applySelection(cand, activePreview.branch);
-      }, 'proc-btn proc-btn-apply');
-      applyBtn.disabled = isSameAsActive;
-      actions.append(clearBtn, applyBtn);
-      ui.compareDock.classList.add('is-interactive');
-      ui.compareDock.replaceChildren(info, actions);
-    } else {
-      ui.compareDock.classList.remove('is-interactive');
-      ui.compareDock.replaceChildren(info);
-    }
+    ui.compareDock.classList.remove('is-interactive');
+    ui.compareDock.replaceChildren(info);
     ui.compareDock.hidden = false;
     return true;
   }
 
-  function updateMap(stageData, curVals) {
+  function renderDetailPane(stageData, eff, activeGeom, previewGeom) {
+    if (!ui) return;
+    const s = previewState.get();
+    const activePreview = previewState.activePreview();
+    const isPreviewing = Boolean(
+      activePreview && !(activePreview.id === stageData.activeId && upper(activePreview.branch) === upper(stageData.activeBranch)),
+    );
+    const targetId = isPreviewing ? activePreview.id : stageData.activeId;
+    const targetBranch = isPreviewing ? activePreview.branch : stageData.activeBranch;
+    const targetCand = stageData.candidates.find(c => c.id === targetId) ?? null;
+    const geom = isPreviewing ? previewGeom : activeGeom;
+
+    const head = el('div', '', 'proc-detail-head');
+    const titleRow = el('div', '', 'proc-detail-title-row');
+    const displayName = targetCand
+      ? [targetCand.label, targetBranch && targetBranch !== 'NONE' && targetBranch !== 'AUTO' ? targetBranch : ''].filter(Boolean).join(' · ')
+      : (targetId || 'No procedure');
+    titleRow.append(el('strong', displayName, 'proc-detail-title'));
+    if (targetCand || targetId) {
+      titleRow.append(el('small', isPreviewing ? 'PREVIEW' : 'ACTIVE', `proc-tag ${isPreviewing ? 'is-preview' : 'is-active'}`));
+    }
+    if (s.runway) titleRow.append(el('span', `RWY ${s.runway}`, 'proc-detail-rwy'));
+    head.append(titleRow);
+
+    const stats = el('div', '', 'proc-detail-stats');
+    const distCell = el('div', '', 'proc-detail-stat');
+    distCell.append(el('small', 'DIST'));
+    const distVal = el('b', geom?.distanceNm != null ? `${geom.distanceNm.toFixed(1)} NM` : '—');
+    if (isPreviewing && geom?.distanceNm != null && activeGeom?.distanceNm != null) {
+      const diff = Math.round((geom.distanceNm - activeGeom.distanceNm) * 10) / 10;
+      if (Math.abs(diff) >= 0.2) {
+        const sign = diff > 0 ? '+' : '−';
+        distVal.append(el('em', ` ${sign}${Math.abs(diff).toFixed(1)}`, diff < 0 ? 'is-shorter' : 'is-longer'));
+      }
+    }
+    distCell.append(distVal);
+
+    const legCount = geom?.legRows?.length ?? 0;
+    const legsCell = el('div', '', 'proc-detail-stat');
+    legsCell.append(el('small', 'LEGS'), el('b', legCount > 0 ? String(legCount) : '—'));
+
+    const metaLabel = s.stage === 'app' || s.stage === 'via' ? 'INFO' : (arrival ? 'ENTRY' : 'EXIT');
+    const metaValue = s.stage === 'app' || s.stage === 'via'
+      ? (targetCand?.detail || '—')
+      : (geom?.endpointIdent || targetCand?.endpoint || targetCand?.detail || '—');
+    const metaCell = el('div', '', 'proc-detail-stat proc-detail-stat-wide');
+    metaCell.append(el('small', metaLabel), el('b', metaValue));
+    stats.append(distCell, legsCell, metaCell);
+    head.append(stats);
+
+    const body = el('div', '', 'proc-detail-body');
+    if (catalogLoading) {
+      body.append(el('p', 'Loading published legs…', 'proc-detail-empty'));
+    } else if (activeCatalog?.status === 'missing') {
+      body.append(el('p', 'Install Navigraph navdata to inspect published legs.', 'proc-detail-empty'));
+    } else if (activeCatalog?.status === 'airport-missing') {
+      body.append(el('p', 'Airport procedures absent from navdata.', 'proc-detail-empty'));
+    } else if (!targetId || targetCand?.kind === 'special' || targetId === 'NONE' || targetId === 'RV') {
+      body.append(el('p', targetCand?.detail || 'Select a published procedure to inspect legs.', 'proc-detail-empty'));
+    } else if (!geom?.legRows?.length) {
+      body.append(el('p', 'No published leg geometry available.', 'proc-detail-empty'));
+    } else {
+      const table = el('table', '', 'proc-legs-table');
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      for (const col of ['FIX', 'TRK', 'DIST', 'ALT / SPD']) hr.append(el('th', col));
+      thead.append(hr);
+      const tbody = document.createElement('tbody');
+      for (const row of geom.legRows) {
+        const tr = document.createElement('tr');
+        const fixTd = el('td', '', 'proc-leg-fix');
+        fixTd.append(document.createTextNode(row.ident));
+        if (row.flyover) {
+          const fo = el('span', 'FO', 'proc-leg-flag');
+          fo.title = 'Flyover waypoint';
+          fixTd.append(fo);
+        } else if (row.curved) {
+          const rf = el('span', row.type || 'ARC', 'proc-leg-flag');
+          rf.title = 'Curved RF/AF leg';
+          fixTd.append(rf);
+        }
+        const trkTd = el('td', row.trackDeg != null ? `${String(row.trackDeg).padStart(3, '0')}°` : '—', 'proc-leg-num');
+        const distTd = el('td', row.distNm != null ? `${row.distNm.toFixed(1)}` : '—', 'proc-leg-num');
+        const restTd = el('td', '', 'proc-leg-rest');
+        if (row.altText || row.spdText) {
+          if (row.altText) restTd.append(el('span', row.altText, 'proc-leg-alt'));
+          if (row.spdText) restTd.append(el('span', row.spdText, 'proc-leg-spd'));
+        } else {
+          restTd.textContent = '—';
+        }
+        tr.append(fixTd, trkTd, distTd, restTd);
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      body.append(table);
+
+      if (geom.missedFixes?.length) {
+        const missedNames = [...new Set(geom.missedFixes.map(f => f.ident).filter(Boolean))];
+        if (missedNames.length) {
+          body.append(el('div', `Missed: ${missedNames.join(' → ')}`, 'proc-detail-missed'));
+        }
+      }
+    }
+
+    ui.detailPane.replaceChildren(head, body);
+  }
+
+  function updateMap(stageData, curVals, eff, fitOpts = {}) {
     if (!mapInstance || !ui) return;
     const s = previewState.get();
     const plan = getPlan();
-    const data = stageData ?? buildStageCandidates({
-      side, stage: s.stage, runway: s.runway, plan, airport: getAirport(), catalog: activeCatalog, current: curVals ?? currentClearanceValues(),
-    });
     const vals = curVals ?? currentClearanceValues();
+    const effective = eff ?? effectiveValues(vals);
+    const data = stageData ?? buildStageCandidates({
+      side, stage: s.stage, runway: s.runway, plan, airport: getAirport(), catalog: activeCatalog, current: vals,
+    });
     const activePreview = previewState.activePreview();
-    const activeGeom = geometryFor(s.stage, data.activeId, data.activeBranch, vals);
+    const activeGeom = geometryFor(s.stage, data.activeId, data.activeBranch, effective);
     const isDifferentPreview = activePreview && !(activePreview.id === data.activeId && upper(activePreview.branch) === upper(data.activeBranch));
     const previewGeom = isDifferentPreview
-      ? geometryFor(s.stage, activePreview.id, activePreview.branch, vals)
+      ? geometryFor(s.stage, activePreview.id, activePreview.branch, effective)
       : null;
 
     const ghostGeoms = [];
@@ -914,18 +1169,19 @@ export function setupProcedurePicker({
       for (const cand of data.candidates) {
         if (!cand.match || cand.kind === 'special') continue;
         if (cand.id === data.activeId || cand.id === activePreview?.id) continue;
-        const g = geometryFor(s.stage, cand.id, cand.defaultBranch, vals);
+        const g = geometryFor(s.stage, cand.id, cand.defaultBranch, effective);
         if (g?.hasGeometry) ghostGeoms.push({ ...g, label: cand.label });
       }
     }
 
-    const showCompareDock = renderCompareDock(data, vals, activeGeom, previewGeom);
+    renderDetailPane(data, effective, activeGeom, previewGeom);
+    const showCompareDock = renderCompareDock(data, activeGeom, previewGeom);
 
     if (catalogLoading) {
       ui.mapBanner.textContent = 'Loading procedure geometry…';
       ui.mapBanner.hidden = false;
     } else if (activeCatalog?.status === 'missing') {
-      ui.mapBanner.textContent = 'Optional navdata not installed — showing OFP route context. Install navdata in Settings to compare published tracks.';
+      ui.mapBanner.textContent = 'Optional navdata not installed — showing OFP route context.';
       ui.mapBanner.hidden = false;
     } else if (activeCatalog?.status === 'airport-missing') {
       ui.mapBanner.textContent = 'Airport procedures not found in navdata — showing OFP route context.';
@@ -953,18 +1209,17 @@ export function setupProcedurePicker({
       showGhosts: s.showGhosts,
       ilsFeather,
       showCompareDock: dockOverCanvas,
-    });
+    }, fitOpts);
   }
 
-  function renderCards(stageData, curVals) {
+  function renderCards(stageData, curVals, eff) {
     const s = previewState.get();
     lastCandidates = stageData.candidates;
 
     ui.anchorChip.textContent = stageData.fix
       ? `${arrival ? (s.stage === 'app' || s.stage === 'via' ? 'STAR EXIT' : 'OFP ENTRY') : 'OFP EXIT'} ${stageData.fix}`
-      : 'No route anchor';
-    ui.tapPreviewCheck.checked = s.previewOnTap;
-    ui.ghostCheck.checked = s.showGhosts;
+      : (arrival ? 'Arrival options' : 'Departure options');
+    ui.tapPreviewBtn.setAttribute('aria-pressed', String(s.previewOnTap));
 
     const cards = stageData.candidates.map(cand => {
       const isFocused = s.focused?.id === cand.id;
@@ -983,37 +1238,39 @@ export function setupProcedurePicker({
       else if (isHovered && !cand.active) card.classList.add('is-hovered');
 
       const topRow = el('div', '', 'proc-card-head');
-      const title = el('b', cand.label, 'proc-card-title');
-      const badges = el('span', '', 'proc-card-badges');
-      if (cand.active) badges.append(el('small', 'ACTIVE', 'proc-pill is-active'));
-      if (cand.ofp) badges.append(el('small', 'OFP', 'proc-pill is-ofp'));
-      else if (cand.match) badges.append(el('small', 'MATCH', 'proc-pill is-match'));
+      const titleWrap = el('span', '', 'proc-card-title-wrap');
+      titleWrap.append(el('b', cand.label, 'proc-card-title'));
+      // Calm, restrained badges (max 2: status + single OFP/MATCH cue).
+      if (cand.active) titleWrap.append(el('small', 'ACTIVE', 'proc-tag is-active'));
+      else if (cand.ofp) titleWrap.append(el('small', 'OFP', 'proc-tag is-ofp'));
+      else if (cand.match) titleWrap.append(el('small', 'MATCH', 'proc-tag is-match'));
+      topRow.append(titleWrap);
 
-      // Explicit thumb-friendly Preview button so touch/iPad users can inspect without committing.
+      // Quiet eye icon button for explicit non-committing preview.
       if (!cand.active || cand.branches.length > 1) {
-        const previewBtn = btn(isFocused ? 'Viewing' : 'Preview', event => {
+        const previewBtn = btn('', event => {
           event.stopPropagation();
           previewState.togglePin(cand, chosenBranch);
-          renderAll({ autoFit: false });
+          renderAll({ autoFit: true, forceFit: true, animate: true });
         }, 'proc-preview-btn');
+        previewBtn.append(eyeIcon());
         previewBtn.setAttribute('aria-pressed', String(isFocused));
         previewBtn.setAttribute('aria-label', `${isFocused ? 'Clear preview of' : 'Preview'} ${cand.label}`);
-        badges.append(previewBtn);
+        previewBtn.title = isFocused ? 'Clear preview' : 'Preview on map';
+        topRow.append(previewBtn);
       }
-
-      topRow.append(title, badges);
       card.append(topRow);
 
       if (cand.subtitle) card.append(el('div', cand.subtitle, 'proc-card-sub'));
 
-      // Inline TRANS / VIA chips: non-destructive preview when inspecting/previewOnTap; immediate apply on active desktop click.
+      // Inline TRANS / VIA chips on active, focused, or hovered cards.
       if (cand.branches.length && (cand.active || isFocused || isHovered)) {
         const chipRow = el('div', '', 'proc-chip-row');
         for (const br of cand.branches) {
           const chip = btn(br.label, event => {
             event.stopPropagation();
             const outcome = previewState.branchTapAction(cand, br.id);
-            if (outcome.action === 'preview') renderAll({ autoFit: false });
+            if (outcome.action === 'preview') renderAll({ autoFit: true, forceFit: true, animate: true });
             else applySelection(cand, outcome.branch);
           }, 'proc-chip');
           const isSelectedChip = isFocused
@@ -1025,18 +1282,39 @@ export function setupProcedurePicker({
           chip.addEventListener('pointerenter', event => {
             if (!isTrueMouseHover(event)) return;
             previewState.hover(cand, br.id);
-            updateMap(stageData, curVals);
+            updateMap(stageData, curVals, eff, { autoFit: true, animate: true });
           });
           chipRow.append(chip);
         }
         card.append(chipRow);
       }
 
-      // Desktop mouse hover previews ephemerally (touch synthetic hovers ignored).
+      // Inline Apply + Cancel directly on the pinned preview card (right under thumb on iPad/touch).
+      if (isFocused) {
+        const isSame = cand.active && upper(chosenBranch) === upper(stageData.activeBranch);
+        const actionRow = el('div', '', 'proc-card-actions');
+        const applyLabel = isSame
+          ? 'Active'
+          : `Apply ${cand.label}${chosenBranch && chosenBranch !== 'NONE' ? ' · ' + chosenBranch : ''}`;
+        const applyBtn = btn(applyLabel, event => {
+          event.stopPropagation();
+          applySelection(cand, chosenBranch);
+        }, 'proc-btn proc-btn-apply');
+        applyBtn.disabled = isSame;
+        const clearBtn = btn('Cancel', event => {
+          event.stopPropagation();
+          previewState.clearPreview();
+          renderAll({ autoFit: true, forceFit: true, animate: true });
+        }, 'proc-btn proc-btn-ghost');
+        actionRow.append(applyBtn, clearBtn);
+        card.append(actionRow);
+      }
+
+      // Desktop mouse hover previews ephemerally and smoothly fits (respecting manual pan/zoom).
       card.addEventListener('pointerenter', event => {
         if (!isTrueMouseHover(event)) return;
         previewState.hover(cand, chosenBranch);
-        updateMap(stageData, curVals);
+        updateMap(stageData, curVals, eff, { autoFit: true, animate: true });
         for (const n of ui.cardList.children) {
           n.classList.toggle('is-hovered', n === card && !n.classList.contains('is-active') && !n.classList.contains('is-focused'));
         }
@@ -1044,12 +1322,12 @@ export function setupProcedurePicker({
       card.addEventListener('pointerleave', event => {
         if (!isTrueMouseHover(event)) return;
         previewState.clearHover();
-        updateMap(stageData, curVals);
+        updateMap(stageData, curVals, eff, { autoFit: true, animate: true });
         card.classList.remove('is-hovered');
       });
       card.addEventListener('click', () => {
         const outcome = previewState.cardTapAction(cand, chosenBranch);
-        if (outcome.action === 'preview') renderAll({ autoFit: false });
+        if (outcome.action === 'preview') renderAll({ autoFit: true, forceFit: true, animate: true });
         else applySelection(cand, outcome.branch);
       });
 
@@ -1061,24 +1339,34 @@ export function setupProcedurePicker({
     if (s.focused) focusEl?.scrollIntoView({ block: 'nearest' });
   }
 
-  function renderAll({ autoFit = false } = {}) {
+  function renderAll({ autoFit = false, forceFit = false, animate = true } = {}) {
     if (!open) return;
     ensureShell();
     const s = previewState.get();
     const curVals = currentClearanceValues();
-    const exp = resolveExpected();
+    const eff = effectiveValues(curVals);
+    // If DEP switched to a SID with no transitions while on 'trans', return cleanly to 'sid'.
+    if (!arrival && s.stage === 'trans' && !eff.hasTransitions) {
+      previewState.setStage('sid');
+    }
     const stageData = buildStageCandidates({
-      side, stage: s.stage, runway: s.runway, plan: getPlan(), airport: getAirport(), catalog: activeCatalog, current: curVals,
+      side, stage: previewState.get().stage, runway: s.runway, plan: getPlan(), airport: getAirport(), catalog: activeCatalog, current: curVals,
     });
-    renderHeader(exp, curVals, stageData);
+    renderStepperAndFooter(resolveExpected(), curVals, eff);
     renderAtisDrawer();
     renderLegend();
-    renderCards(stageData, curVals);
-    updateMap(stageData, curVals);
-    if (autoFit) mapInstance?.fit(false);
+    renderCards(stageData, curVals, eff);
+    updateMap(stageData, curVals, eff, { autoFit, forceFit, animate });
 
+    // Reflect active workspace runway as a non-persisted visual draft on top RWY field if unsaved/different.
+    const rwyParent = input('rwy')?.parentElement;
+    if (rwyParent) {
+      if (s.runway && s.runway !== current('rwy')) rwyParent.dataset.draft = s.runway;
+      else rwyParent.removeAttribute('data-draft');
+    }
     form.querySelector('[data-picking]')?.removeAttribute('data-picking');
-    const fieldName = s.stage === 'via' ? 'via' : s.stage;
+    const stage = previewState.get().stage;
+    const fieldName = stage === 'via' ? 'via' : stage;
     input(fieldName)?.closest('dl > div')?.setAttribute('data-picking', '');
     undo.hidden = true;
   }
@@ -1111,7 +1399,7 @@ export function setupProcedurePicker({
   function start({ rwy, stage, app }) {
     if (!getPlan()) return;
     const targetRunway = upper(rwy);
-    const defaultStage = stage || (arrival ? (app ? 'app' : 'app') : 'sid');
+    const defaultStage = stage || (arrival ? 'app' : 'sid');
     open = true;
     panel.hidden = false;
     layout.classList.add('selecting');
@@ -1121,11 +1409,34 @@ export function setupProcedurePicker({
     if (app && arrival) {
       previewState.focus({ id: upper(app), branches: [] }, '');
     }
-    renderAll({ autoFit: true });
+    renderAll({ autoFit: true, forceFit: true, animate: false });
     refresh();
     fetchCatalog(currentAirportIcao(), targetRunway);
     panel.scrollIntoView({ block: 'nearest' });
     list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Synchronize the open workspace when a user edits RWY/SID/TRANS/APP/STAR/VIA in the top form. */
+  function syncFromForm(changedField) {
+    if (internalWrite) return;
+    if (previous && changedField && syncedFieldSet.has(changedField)) {
+      previous = null;
+      undo.hidden = true;
+    }
+    if (!open || panel.hidden) return;
+    const s = previewState.get();
+    if (changedField === 'rwy') {
+      const nextRwy = current('rwy');
+      if (nextRwy && nextRwy !== s.runway) {
+        previewState.setRunway(nextRwy);
+        refresh();
+        renderAll({ autoFit: true, forceFit: true, animate: false });
+        fetchCatalog(currentAirportIcao(), nextRwy);
+        return;
+      }
+    }
+    previewState.clearPreview();
+    renderAll({ autoFit: true, forceFit: true, animate: true });
   }
 
   list.addEventListener('click', event => {
@@ -1147,7 +1458,7 @@ export function setupProcedurePicker({
       event.preventDefault();
       if (s.focused || s.hovered) {
         previewState.clearPreview();
-        renderAll({ autoFit: false });
+        renderAll({ autoFit: true, forceFit: true, animate: true });
       } else {
         cancel();
       }
@@ -1156,25 +1467,25 @@ export function setupProcedurePicker({
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       previewState.moveCandidate(lastCandidates, 1);
-      renderAll({ autoFit: false });
+      renderAll({ autoFit: true, forceFit: true, animate: true });
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       previewState.moveCandidate(lastCandidates, -1);
-      renderAll({ autoFit: false });
+      renderAll({ autoFit: true, forceFit: true, animate: true });
       return;
     }
     if (event.key === 'ArrowRight') {
       event.preventDefault();
       previewState.cycleBranch(lastCandidates, 1);
-      renderAll({ autoFit: false });
+      renderAll({ autoFit: true, forceFit: true, animate: true });
       return;
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       previewState.cycleBranch(lastCandidates, -1);
-      renderAll({ autoFit: false });
+      renderAll({ autoFit: true, forceFit: true, animate: true });
       return;
     }
     if (event.key === 'Enter' && s.focused) {
@@ -1184,13 +1495,17 @@ export function setupProcedurePicker({
     }
   });
 
+  // Stay open when focusing synced clearance fields (RWY/SID/TRANS/APP/STAR/VIA); close only on unrelated fields.
   form.addEventListener('focusin', event => {
-    if (open && !panel.hidden && event.target.matches('input, textarea, .dep-option-toggle')) cancel();
-  });
-  form.addEventListener('input', event => {
-    if (previous && fields.includes(event.target.name)) {
-      previous = null;
-      undo.hidden = true;
+    if (!open || panel.hidden) return;
+    const target = event.target;
+    if (target.matches('.dep-option-toggle')) {
+      const sibling = target.parentElement?.querySelector('input');
+      if (sibling && syncedFieldSet.has(sibling.name)) return;
+    }
+    if (target.matches('input, textarea')) {
+      if (syncedFieldSet.has(target.name)) return;
+      cancel();
     }
   });
   new MutationObserver(() => { if (view.hidden && open) cancel(); }).observe(view, { attributeFilter: ['hidden'] });
@@ -1198,11 +1513,15 @@ export function setupProcedurePicker({
   return {
     get runway() { return open ? previewState.get().runway : undefined; },
     open: start,
+    syncFromForm,
     refreshContext() {
       if (open) renderAll({ autoFit: false });
     },
     updateVias() {
-      const names = appVias(getAirport(), current('app'));
+      const flight = getPlan()?.flight ?? {};
+      const rwy = (open ? previewState.get().runway : '') || current('rwy') || upper(flight.arrivalRunway);
+      const app = current('app') || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
+      const names = appVias(getAirport(), app, rwy);
       viaBtn.hidden = !names.length || open;
       document.getElementById('arr-via-options')?.replaceChildren(...names.map(value => new Option(value, value)));
     },

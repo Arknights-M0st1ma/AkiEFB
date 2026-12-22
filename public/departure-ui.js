@@ -282,9 +282,33 @@ form.addEventListener('submit', event => {
   save(document.activeElement);
 });
 form.addEventListener('focusout', event => save(event.target));
-form.addEventListener('change', event => save(event.target));
-runwayField.addEventListener('input', updateRunwaySelection);
-sidField.addEventListener('input', updateRunwaySelection);
+form.addEventListener('change', event => {
+  save(event.target);
+  if (event.target.name === 'sid') {
+    const curTrans = form.elements.trans.value.trim().toUpperCase();
+    if (curTrans && curTrans !== 'NONE') {
+      const selected = picker.runway ?? runwayField.value.trim().toUpperCase();
+      const sid = sidField.value.trim().toUpperCase();
+      const valid = (airportData?.procedures ?? [])
+        .filter(row => row.sid === sid && (!selected || row.runways.includes(selected)))
+        .flatMap(row => row.transitions);
+      if (['RV', 'NONE'].includes(sid) || (airportData?.procedures && !valid.includes(curTrans))) {
+        persist({ trans: '' });
+        updateRunwaySelection();
+      }
+    }
+  }
+  if (['rwy', 'sid', 'trans'].includes(event.target.name)) picker.syncFromForm(event.target.name);
+});
+runwayField.addEventListener('input', () => {
+  updateRunwaySelection();
+  picker.syncFromForm('rwy');
+});
+sidField.addEventListener('input', () => {
+  updateRunwaySelection();
+  picker.syncFromForm('sid');
+});
+form.elements.trans.addEventListener('input', () => picker.syncFromForm('trans'));
 document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target) save(active);
