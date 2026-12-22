@@ -23,6 +23,14 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.18.0", "22 Dec 2026", new string[]
+            {
+                "Add 11 Airbus and Boeing checklists (16 fleet packs total)",
+                "Redesign DEP/ARR picker with stepper, Legs Inspector & Undo footer",
+                "Sync top DEP/ARR dropdowns bidirectionally and auto-fit map previews",
+                "Choose Real-world, VATSIM or pasted ATIS on DEP and ARR",
+                "Sync DEP and ARR procedure selections automatically into LOG",
+            }),
             new ReleaseNote("0.17.0", "21 Dec 2026", new string[]
             {
                 "Compare SID, STAR and approach paths on an interactive map",
@@ -57,14 +65,6 @@ namespace AkiEFB
                 "Load airport detail on demand and find VATSIM under Layers",
                 "Read international NOTAM headlines alongside the original text",
                 "Improve OPS recovery, AIRAC imports and MSFS radio tuning",
-            }),
-            new ReleaseNote("0.14.0", "11 Dec 2026", new string[]
-            {
-                "Enlarged bottom-center ENROUTE | AIRPORT MAP pill switcher",
-                "Auto-switch from Airport Map to Enroute on takeoff liftoff",
-                "Altitude & ground-speed dynamic auto-zoom while following",
-                "Navigraph-style Route -> Modify editor with live navdata parse",
-                "Seamless DEP/ARR procedure linkage & revert-to-OFP support",
             }),
         };
     }

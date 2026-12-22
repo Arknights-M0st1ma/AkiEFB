@@ -1,13 +1,13 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
   { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
-    text: 'Open CHECKLIST on DASH. Check the matched aircraft or use the menu to switch variants, including 747 freighters.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS',
-    text: 'On DEP, choose Real-world under Airport ATIS. Paste a report if the feed is unavailable.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival clearance',
-    text: 'Choose your ARR ATIS source, then apply a runway, STAR, transition and approach. Use APP VIA to choose the entry.' },
+    text: 'Open CHECKLIST on DASH. Check the matched aircraft or switch among 16 Airbus, Boeing and E-Jets packs, including 747 freighters.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures and ATIS',
+    text: 'On DEP, choose Real-world or VATSIM ATIS, then tap a runway or Compare map to step through RWY › SID › TRANS with live leg details and map auto-fit.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival procedure workspace',
+    text: 'On ARR, step through RWY › APP › STAR › VIA with bidirectional top-dropdown sync, leg constraints, ±NM preview delta and subtle Undo.' },
   { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
-    text: 'Open LOG to check the updated SID and arrival fixes. Use Undo on DEP or ARR to reverse that selection.' },
+    text: 'Open LOG to verify the updated SID and arrival fixes synced from DEP and ARR. Use Undo on DEP or ARR to revert.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -129,7 +129,7 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     close(true);
     control.focus({ preventScroll: true });
     control.click();
-    if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open').click();
+    if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);

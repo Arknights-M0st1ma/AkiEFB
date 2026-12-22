@@ -168,3 +168,28 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   el('settings-tour').onclick();
   assert.ok(dialog.open);
 });
+
+test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure workspace, ATIS, and LOG sync', t => {
+  const { el, dialog } = fixture(t);
+  const monitor = createVersionMonitor();
+  const stored = new Map();
+  const tour = bindUpdateTour({
+    read: key => stored.get(key),
+    write: (key, value) => stored.set(key, value),
+    currentLive: () => ({}),
+  });
+  tour.observe(monitor.observe({ version: '0.18.0' }));
+  assert.ok(dialog.open);
+  assert.equal(el('tour-version').textContent, 'v0.18.0');
+  const seen = [];
+  for (let i = 0; i < 6 && dialog.open; i++) {
+    seen.push(el('tour-copy').textContent);
+    el('tour-next').onclick();
+  }
+  assert.ok(!dialog.open);
+  assert.equal(seen.length, 4);
+  assert.match(seen[0], /CHECKLIST/i);
+  assert.match(seen[1], /DEP.*ATIS.*RWY › SID › TRANS/i);
+  assert.match(seen[2], /ARR.*RWY › APP › STAR › VIA/i);
+  assert.match(seen[3], /LOG/i);
+});
