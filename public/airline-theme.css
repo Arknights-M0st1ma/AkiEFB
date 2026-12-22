@@ -817,6 +817,7 @@
   .log-actual > button, .log-corrected > button, .log-row .log-fl b) {
   color: var(--brand-text);
 }
+[data-airline-theme] :is(.flight-log, .otp-axis, #enroute-fuel-chart, #arr-efob, #arr-eta) { --xp-accent: var(--brand-sim); }
 [data-airline-theme] #log-state[data-live="true"] { color: var(--brand-sim); }
 [data-airline-theme] :is(#log-direct-open, .log-actual > button em) { color: var(--brand-accent); }
 [data-airline-theme] :is(.log-row .log-delta[data-sign="negative"], .log-summary b[data-sign="negative"]) {

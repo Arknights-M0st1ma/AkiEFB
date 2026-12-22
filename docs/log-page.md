@@ -10,6 +10,14 @@ MTR is magnetic track, MORA is in hundreds of feet, TTR is cumulative planned mi
 
 Actual fuel, GS, TAS and weight come from simulator telemetry. The active target can display live data and a passed point uses its captured snapshot. X-Plane ground speed comes from `sim/flightmodel/position/groundspeed` in m/s and is converted to kt. TAS comes from `sim/cockpit2/gauges/indicators/true_airspeed_kts_pilot`. Fuel and weight are stored in kg. Older records without speed snapshots remain blank. An estimated future fuel value carries `EST`, a sensed actual value `ACT`, and a manual override `MAN`. A positive time delta is late.
 
+## Departure clearance
+
+On DEP, select a runway, SID and transition, then apply the selection. LOG updates as soon as the bridge resolves the departure using local Little Navmap navdata. You can also enter a clearance directly. **RV** and **NO SID** remove the filed departure legs. Use **Undo** after a selection or clear the runway, SID and transition to return to the filed departure.
+
+LOG replaces the leading SID and transition fixes and keeps the remaining route. A shared exit appears once. New fixes show coordinates and calculated distances. Planned time, altitude and fuel remain blank where the OFP supplies no values. The original OFP stays available for comparison.
+
+Checks and Direct to targets follow matching waypoints. If the bridge cannot resolve the procedure or a change would remove a recorded fix or active Direct to target, DEP and LOG show a warning and keep the last valid route. Correct the clearance or cancel the affected Direct to before trying again.
+
 ## Direct to and manual checks
 
 - Use the top **DCT TO** button or a waypoint record to select a future waypoint. Submitting requires fresh airborne telemetry with pause and replay disabled. Direct to changes EFB route tracking and leaves the simulator's FMC alone.
@@ -33,8 +41,10 @@ Time estimates add the remaining OFP timing differences to the latest actual pas
 
 LOG uses the OFP confirmed for the current bridge session. Waypoint records match the flight and route signature. Missing values remain blank, with leg distances and durations derived from coordinates and adjacent cumulative times when available.
 
-`POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. It accepts `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
+`POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. Use `action: 'departure'` with the active `flightId`, the original OFP signature and a `clearance` containing `rwy`, `sid` and `trans`. The bridge returns the resolved departure and active signature in `navlog`.
+
+All other edits use the active signature. Send `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
 
 ## Verification
 
-Automated coverage includes repeated IDs, passage interpolation, invalid sample exclusion, fuel trend, overrides and resets, restoration, route isolation, estimates, units and older plans. A 1024×768 landscape browser verified manual entry, persistence through refresh and service restart, and restoring a sensed value. A physical iPad and a live simulator flight remain to be checked.
+Automated coverage includes SID and transition changes, overlapping fixes, repeated IDs, passage interpolation, invalid samples, fuel trend, overrides and resets, restoration, route isolation, estimates, units and older plans. Browser checks with synthetic navdata verified DEP selection, Undo, LOG, OTP, ENROUTE and arrival fuel estimates in Original, airline day and airline night modes. A bridge restart preserved the selected departure and manual check. A physical iPad and a live simulator flight remain to be checked.

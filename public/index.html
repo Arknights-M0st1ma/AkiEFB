@@ -282,6 +282,7 @@
       <datalist id="dep-sid-options"></datalist>
       <datalist id="dep-trans-options"></datalist>
       <small id="dep-sid-warning" role="status" hidden>SID does not match runway</small>
+      <small id="dep-log-warning" class="log-departure-warning" role="status" hidden></small>
     </form>
   </div>
   <div class="dep-runway-layout">
@@ -298,7 +299,16 @@
     </section>
     <section class="panel dep-detail dep-atis">
       <div class="panel-heading"><h2>Airport ATIS</h2><button type="button" id="dep-atis-refresh" disabled>Refresh</button></div>
+      <div id="dep-atis-source" class="atis-source" role="group" aria-label="Departure ATIS source">
+        <button type="button" value="auto" aria-pressed="true" disabled>Auto</button>
+        <button type="button" value="vatsim" aria-pressed="false" disabled>VATSIM</button>
+        <button type="button" value="real" aria-pressed="false" disabled>Real-world</button>
+      </div>
       <p id="dep-atis-status" role="status"></p>
+      <form class="atis-entry" id="dep-atis-entry" hidden autocomplete="off">
+        <textarea name="report" rows="4" maxlength="5000" aria-label="Paste departure ATIS" placeholder="Paste departure ATIS" spellcheck="false" required></textarea>
+        <button type="submit">Use report</button>
+      </form>
       <div id="dep-atis-reports"></div>
     </section>
     <div class="dep-sidebar">
@@ -381,7 +391,16 @@
     </section>
     <section class="panel dep-detail dep-atis arr-atis">
       <div class="panel-heading"><h2>Airport ATIS</h2><button type="button" id="arr-atis-refresh" class="arr-refresh" disabled>Refresh</button></div>
+      <div id="arr-atis-source" class="atis-source" role="group" aria-label="Arrival ATIS source">
+        <button type="button" value="auto" aria-pressed="true" disabled>Auto</button>
+        <button type="button" value="vatsim" aria-pressed="false" disabled>VATSIM</button>
+        <button type="button" value="real" aria-pressed="false" disabled>Real-world</button>
+      </div>
       <p id="arr-atis-status" class="arr-atis-status" role="status"></p>
+      <form class="atis-entry" id="arr-atis-entry" hidden autocomplete="off">
+        <textarea name="report" rows="4" maxlength="5000" aria-label="Paste arrival ATIS" placeholder="Paste arrival ATIS" spellcheck="false" required></textarea>
+        <button type="submit">Use report</button>
+      </form>
       <div id="arr-atis-reports" class="arr-atis-reports"></div>
     </section>
     <div class="dep-sidebar arr-sidebar">
@@ -723,6 +742,7 @@
       <div class="log-group log-pair log-fuel-group"><div>OFP Fuel<small>Min Fuel</small></div><div>Actual Fuel<small>Δ OFP</small></div></div>
       <div class="log-group log-pair log-time-group"><div>OFP<small>UTC / Local</small></div><div>ATA / EST<small>Δ Time</small></div></div>
     </div>
+    <p id="log-departure-warning" class="log-departure-warning" role="status" hidden></p>
     <div id="log-rows" role="list" aria-label="Waypoints"></div>
   </div>
   <div class="log-summary">

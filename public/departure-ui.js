@@ -5,6 +5,7 @@ import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
 import { reportWind } from '/arrival-model.js';
 import { resolveExpectedRunways } from '/runway-context.js';
+import { bindAirportAtis } from '/airport-atis.js';
 
 const $ = id => document.getElementById(id);
 const form = $('dep-clearance-form');
@@ -12,9 +13,10 @@ const controls = [...form.elements];
 setupDepartureOptions(form);
 const runwayField = form.elements.rwy;
 const sidField = form.elements.sid;
-const atisStatus = $('dep-atis-status');
-const atisReports = $('dep-atis-reports');
-const refreshButton = $('dep-atis-refresh');
+const atisPanel = bindAirportAtis('dep', reports => {
+  atis = reports;
+  renderRunways();
+}, refreshDeparture);
 let key = null, airport = '', flight = null, saved = {}, airportData = null, departurePlan, atis = [];
 const picker = setupProcedurePicker({
   side: 'departure', form, getPlan: () => departurePlan, getAirport: () => airportData,
@@ -26,7 +28,7 @@ const picker = setupProcedurePicker({
   }),
   getClearance: departureClearance,
 });
-let runwayRequest, atisRequest, weatherRequest, ofpWeather, liveWeather;
+let runwayRequest, weatherRequest, ofpWeather, liveWeather;
 const feet = value => value == null ? '—' : `${Math.round(value).toLocaleString('en-US')} ft`;
 
 function readClearance() {
@@ -39,13 +41,15 @@ export function departureClearance() {
   return { rwy: saved.rwy ?? '', sid: saved.sid ?? '', trans: saved.trans ?? '', bay: saved.bay ?? '' };
 }
 
-function announceClearance() {
-  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'departure', ...departureClearance() } }));
+function announceClearance(edited = false) {
+  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'departure', edited, ...departureClearance() } }));
 }
 
 function save(control) {
   if (!key || !controls.includes(control) || control.value === (saved[control.name] ?? '')) return;
-  persist({ [control.name]: control.value });
+  const patch = { [control.name]: control.value };
+  if (control === sidField && control.value.trim().toUpperCase() !== (saved.sid ?? '').trim().toUpperCase()) patch.trans = '';
+  persist(patch);
 }
 
 function persist(patch) {
@@ -60,7 +64,7 @@ function persist(patch) {
     return false;
   }
   for (const [name, value] of Object.entries(patch)) form.elements[name].value = value;
-  if (['rwy', 'sid', 'trans'].some(name => Object.hasOwn(patch, name))) announceClearance();
+  if (['rwy', 'sid', 'trans'].some(name => Object.hasOwn(patch, name))) announceClearance(true);
   return true;
 }
 
@@ -196,40 +200,6 @@ async function loadRunways() {
   }
 }
 
-async function loadAtis() {
-  if (!airport || atisRequest) return;
-  const request = atisRequest = new AbortController();
-  refreshButton.disabled = true;
-  if (!atisReports.childElementCount) atisStatus.textContent = 'Checking live sources…';
-  try {
-    const data = await fetchAirportData('atis', request.signal);
-    if (atisRequest !== request) return;
-    const source = data.source === 'VATSIM' ? 'VATSIM · Simulation' : data.source;
-    atisStatus.textContent = source ? `${airport} · ${source}` : `No live ATIS available for ${airport}`;
-    atis = data.reports ?? [];
-    atisReports.replaceChildren(...atis.map(report => {
-      const article = document.createElement('article');
-      const heading = document.createElement('small');
-      const message = document.createElement('pre');
-      heading.textContent = [report.kind, report.code, report.time].filter(Boolean).join(' · ');
-      message.textContent = report.text;
-      article.append(heading, message);
-      return article;
-    }));
-  } catch {
-    if (atisRequest !== request) return;
-    atis = [];
-    atisReports.replaceChildren();
-    atisStatus.textContent = 'Live ATIS could not be loaded';
-  } finally {
-    if (atisRequest === request) {
-      atisRequest = null;
-      refreshButton.disabled = false;
-      renderRunways();
-    }
-  }
-}
-
 function renderWeather() {
   for (const kind of ['metar', 'taf']) {
     const live = liveWeather?.[kind];
@@ -263,7 +233,7 @@ async function loadWeather() {
 export function refreshDeparture() {
   if ($('departure-view').hidden || !airport) return;
   loadRunways();
-  loadAtis();
+  atisPanel.load();
   loadWeather();
 }
 
@@ -296,16 +266,12 @@ export function setDeparturePlan(plan, pilotId) {
   $('dep-airport-map').disabled = !nextAirport;
   if (airport !== nextAirport) {
     runwayRequest?.abort();
-    atisRequest?.abort();
     weatherRequest?.abort();
     weatherRequest = liveWeather = null;
-    runwayRequest = atisRequest = airportData = null;
-    atis = [];
+    runwayRequest = airportData = null;
     airport = nextAirport;
-    atisReports.replaceChildren();
-    atisStatus.textContent = airport ? '' : 'Load a flight plan to check ATIS';
-    refreshButton.disabled = !airport;
   }
+  atisPanel.setFlight(airport, key);
   renderRunways();
   renderWeather();
   refreshDeparture();
@@ -323,7 +289,6 @@ document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target) save(active);
 }, true);
-refreshButton.addEventListener('click', refreshDeparture);
 $('dep-compare-open')?.addEventListener('click', () => {
   const rwy = runwayField.value.trim().toUpperCase() || flight?.departureRunway || airportData?.runways?.[0] || '';
   picker.open({ rwy });

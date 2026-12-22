@@ -1,5 +1,7 @@
 import { routeProgress } from '../public/route-progress.js';
 import { distanceNm, navlogKey, navlogSignature, nextWaypointIndex } from '../public/navlog-model.js';
+import { withDeparture } from '../public/navlog-departure.js';
+import { remapNavlog } from './navlog-departure.mjs';
 const finite=Number.isFinite;
 const DEG_TO_RAD=Math.PI/180;
 const G_MPS2=9.80665;
@@ -77,21 +79,42 @@ function flybyPassFraction(prevPos, currPos, fix, beforeFix, afterFix, groundSpe
 
 export class NavlogRecorder {
   constructor(plan,saved=null,onChange=()=>{}) {
-    this.plan=plan;this.key=navlogKey(plan);this.fixes=plan.planned.navlog ?? [];
-    this.signature=navlogSignature(plan);
+    this.plan=plan;this.key=navlogKey(plan);
+    this.ofpSignature=navlogSignature(plan);
+    if(saved?.departure) {
+      const {fixes}=saved.departure;
+      if(saved.ofpSignature!==this.ofpSignature || !Array.isArray(fixes) ||
+        !fixes.every(f=>f?.ident && finite(f.latitude) && finite(f.longitude)) ||
+        navlogSignature(withDeparture(plan,saved.departure))!==saved.signature)saved=null;
+    }
+    this.setRoute(saved?.departure ?? null);
     this.records=saved?.signature===this.signature?saved.records ?? {}:{};
     this.route=saved?.signature===this.signature?saved.route ?? {skipped:{}}:{skipped:{}};
     this.revision=0;this.onChange=onChange;this.previous=null;this.samples=[];this.trendKgPerHour=null;this.progress=null;
+  }
+  setRoute(departure) {
+    const plan=withDeparture(this.plan,departure);
+    const fixes=plan.planned.navlog ?? [];
+    const signature=navlogSignature(plan);
+    if(this.fixes && this.signature!==signature) {
+      const {records,route}=remapNavlog(this.fixes,fixes,this.records,this.route);
+      this.records=records;this.route=route;
+      this.previous=null;this.progress=null;this.projectedProgress=null;this.lastObservedIndex=null;
+    }
+    this.departure=departure;this.fixes=fixes;this.signature=signature;
     this.points=this.fixes.map((f,index)=>({lat:f.latitude,lon:f.longitude,index})).filter(p=>[p.lat,p.lon].every(finite));
     const origin={latitude:plan.flight.originLatitude,longitude:plan.flight.originLongitude};
     if(this.points.length && [origin.latitude,origin.longitude].every(finite) && distanceNm(origin,{latitude:this.points[0].lat,longitude:this.points[0].lon})>.001)this.points.unshift({lat:origin.latitude,lon:origin.longitude,index:-1});
   }
-  export() {return {signature:this.signature,records:this.records,route:this.route};}
+  export() {
+    return {signature:this.signature,records:this.records,route:this.route,
+      ...(this.departure && {ofpSignature:this.ofpSignature,departure:this.departure})};
+  }
   changed() {this.revision++;this.onChange(this.export());}
   gap() {this.previous=null;this.samples=[];this.trendKgPerHour=null;this.progress=null;this.lastObservedIndex=null;}
   result() {
     const targetIndex=nextWaypointIndex(this.fixes,this.progress,this.records,this.route);
-    return {flightKey:this.key,signature:this.signature,records:this.records,route:this.route,targetIndex,revision:this.revision,progress:this.progress,trendKgPerHour:this.trendKgPerHour};
+    return {flightKey:this.key,signature:this.signature,departure:this.departure,records:this.records,route:this.route,targetIndex,revision:this.revision,progress:this.progress,trendKgPerHour:this.trendKgPerHour};
   }
   update(s,clock) {
     if(s.replay || ![s.latitude,s.longitude,s.simTimeSec,s.fuelKg].every(finite)) {this.gap();return;}

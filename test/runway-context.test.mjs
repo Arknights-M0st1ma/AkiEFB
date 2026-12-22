@@ -34,6 +34,14 @@ test('parseAtisExpectedRunways isolates ARR vs DEP runways and ignores CLSD/RVR/
   assert.deepEqual(arr.runways, ['34L', '34R']);
 });
 
+test('D-ATIS abbreviated parallel runways stay on their side and respect published runways', () => {
+  const text = 'ARRVG RWYS 25L/R DEPG RWY 07L/C/R. LNDG RWY 25C CLSD.';
+  const published = ['07L', '07C', '25L', '25R', '25C'];
+  assert.deepEqual(parseAtisExpectedRunways(text, 'departure', published).runways, ['07L', '07C']);
+  assert.deepEqual(parseAtisExpectedRunways(text, 'arrival', published).runways, ['25L', '25R']);
+  assert.deepEqual(parseAtisExpectedRunways('DEPARTURES, RWY 07C/R.', 'departure').runways, ['07C', '07R']);
+});
+
 test('parseAtisExpectedRunways never treats closed or RVR-only ATIS clauses as active runways', () => {
   const noisy = [{
     kind: 'ATIS',

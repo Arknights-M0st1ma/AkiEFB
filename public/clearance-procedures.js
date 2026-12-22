@@ -68,7 +68,7 @@ export function terminalSelection(side, clearance, flight) {
   const query = new URLSearchParams({ icao, side, runway, procedure, transition, approach });
   if (via) query.set('via', via);
   return {
-    runway, query: query.toString(),
+    runway, procedure, transition, query: query.toString(),
     summary: [icao, runway && `RWY ${runway}`, procedure, transition, approach, via && via !== 'NONE' && `VIA ${via}`]
       .filter(value => value && value !== 'NONE').join(' · '),
     kind: departure ? 'SID' : 'STAR', plannedProcedure, plannedTransition, plannedApproach,

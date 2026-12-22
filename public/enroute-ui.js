@@ -16,13 +16,13 @@ const svgNode = (name, attrs = {}, text) => {
 };
 let plan, rows = [], points = [], selection = null, nomination = null, result = null;
 let request = null, requestedPosition = null, loadedAt = 0, drag = null, fuelSignature = '';
-let estimateSpeed = null;
+let estimateSpeed = null, nominationStorageKey;
 const axis = $('enroute-axis'), track = $('enroute-track');
 const cards = $('enroute-airports');
 
 function nominate(icao) {
   nomination = nomination === icao ? null : icao;
-  try { localStorage.setItem(nominationKey(plan), JSON.stringify(nomination)); }
+  try { localStorage.setItem(nominationStorageKey, JSON.stringify(nomination)); }
   catch { $('enroute-nomination-state').textContent = 'Save failed'; }
   renderCards();
 }
@@ -150,7 +150,8 @@ export function refreshEnroute() {
   $('enroute-current').setAttribute('aria-pressed', String(selection == null));
   $('enroute-current-time').textContent = live ? utc(snapshot.live.clockUnix) : 'OFP';
   $('enroute-position-label').textContent = point ? `${point.ident} · ${utc(estimates.rows[point.sourceIndex]?.plannedUnix)}`
-    : live && fix ? `${rounded(distanceNm(live, fix))} NM to ${fix.ident}` : fix ? `${fix.ident} · OFP` : 'Load a flight plan';
+    : live && fix ? `${rounded(distanceNm(live, fix))} NM to ${fix.ident}`
+    : fix ? `${fix.ident} · ${plan.departure ? 'DEP' : 'OFP'}` : 'Load a flight plan';
   for (const button of track.querySelectorAll('button')) button.setAttribute('aria-pressed', String(Number(button.dataset.index) === selection));
   if (selection == null && progress != null && !drag) {
     axis.scrollLeft = Math.max(0, 72 + progress * 112 - axis.clientWidth / 2);
@@ -167,7 +168,7 @@ export function refreshEnroute() {
   if (position) loadAirports(position);
 }
 
-export function setEnroutePlan(next) {
+export function setEnroutePlan(next, filed = next) {
   request?.abort();
   request = null;
   requestedPosition = null;
@@ -179,7 +180,9 @@ export function setEnroutePlan(next) {
   selection = null;
   axis.scrollLeft = 0;
   nomination = null;
-  try { nomination = JSON.parse(localStorage.getItem(nominationKey(plan))); } catch { /* No saved nomination. */ }
+  // A clearance changes waypoint indexes, but the diversion nomination belongs to the filed flight.
+  nominationStorageKey = nominationKey(filed);
+  try { nomination = JSON.parse(localStorage.getItem(nominationStorageKey)); } catch { /* No saved nomination. */ }
   track.style.width = Math.max(500, points.length * 112 + 32) + 'px';
   track.querySelectorAll('button').forEach(node => node.remove());
   for (const [index, point] of points.entries()) {
