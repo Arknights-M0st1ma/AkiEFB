@@ -65,7 +65,7 @@ test('resolveChecklistFamily matches Airbus A330, A350, Boeing B777, and Embraer
     assert.equal(pack.id, 'EJETS');
   }
 
-  for (const other of ['A320', 'A321', 'B350', 'C350', 'B737', 'B738', 'B744', 'B763', 'B787', 'B789', 'E135', 'E145', 'ERJ145', 'E55P', 'C172', '', null, undefined]) {
+  for (const other of ['A310', 'A340', 'B350', 'C350', 'B734', 'B735', 'B742', 'B753', 'B787', 'B789', 'E135', 'E145', 'ERJ145', 'E55P', 'C172', '', null, undefined]) {
     assert.equal(resolveChecklistFamily(other), null, `Expected ${String(other)} not to match any checklist`);
   }
 });
@@ -499,9 +499,9 @@ test('Checklist reminder gate defaults OFF, suppresses unmatched aircraft, and r
     ['Before Takeoff Checklist not complete'],
   );
 
-  // 3. Unmatched/unsupported aircraft (B738, A320, B789, null) even with reminders ON -> suppressed,
+  // 3. Unmatched/unsupported aircraft even with reminders ON -> suppressed,
   //    never falling back to default A330 pack!
-  for (const unsupported of ['B738', 'A320', 'B789', 'C172', '', null]) {
+  for (const unsupported of ['B735', 'A340', 'B789', 'C172', '', null]) {
     const unmatchedSession = new ChecklistSessionState(getChecklistPack('A330'));
     unmatchedSession.syncPlanAircraft(unsupported, { isNewFlight: true });
     assert.equal(unmatchedSession.pack.id, 'A330'); // default display pack only
@@ -516,18 +516,18 @@ test('Checklist reminder gate defaults OFF, suppresses unmatched aircraft, and r
     }
   }
 
-  // 4. Unmatched aircraft (B738) where pilot explicitly manually chooses a checklist + reminders ON -> fires!
+  // 4. A manual selection on an unmatched flight still enables the optional reminder.
   const manualSession = new ChecklistSessionState(getChecklistPack('A330'));
-  manualSession.syncPlanAircraft('B738', { isNewFlight: true });
+  manualSession.syncPlanAircraft('B735', { isNewFlight: true });
   manualSession.selectManualPack(getChecklistPack('B777'));
-  assert.equal(isChecklistApplicableForFlight('B738', manualSession), true);
+  assert.equal(isChecklistApplicableForFlight('B735', manualSession), true);
   assert.deepEqual(
-    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B738', remindersEnabled: true }).messages,
+    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B735', remindersEnabled: true }).messages,
     ['Shutdown Checklist not complete'],
   );
   // Still suppressed if reminders are OFF even with manual pack override.
   assert.equal(
-    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B738', remindersEnabled: false }).incomplete,
+    evaluateGatedOooiChecklistWarning('in', manualSession, { aircraft: 'B735', remindersEnabled: false }).incomplete,
     false,
   );
 });

@@ -1,6 +1,8 @@
 // Structured QRH / Normal Checklist data registry, OOOI prerequisite verification,
 // and pure manual progression state machine.
-// Organized by aircraft family so additional fleets (A350, B777, E190/E195, etc.) can plug in cleanly.
+import { A220 } from './checklists/a220.js';
+import { A320_CEO, A320_NEO, A380 } from './checklists/airbus.js';
+import { B737_NG, B737_MAX, B744, B744F, B748, B748F, B767 } from './checklists/boeing.js';
 
 const A330_CHECKLIST = Object.freeze({
   id: 'A330',
@@ -2041,8 +2043,19 @@ const EJETS_CHECKLIST = Object.freeze({
 
 export const AIRCRAFT_CHECKLISTS = Object.freeze([
   A330_CHECKLIST,
+  A220,
+  A320_CEO,
+  A320_NEO,
   A350_CHECKLIST,
   A350_ENHANCED_CHECKLIST,
+  A380,
+  B737_NG,
+  B737_MAX,
+  B744,
+  B744F,
+  B748,
+  B748F,
+  B767,
   B777_CHECKLIST,
   EJETS_CHECKLIST,
 ]);
@@ -2066,14 +2079,35 @@ const A350_VARIANT_RE = /(?:^|[^A-Z0-9])(?:A?35(?:0|9|K|F))(?:[-/A-Z0-9]*)?(?:$|
 const B777_VARIANT_RE = /(?:^|[^A-Z0-9])(?:B?77(?:7|2|3|L|W|F|X|8|9))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
 const EJETS_VARIANT_RE = /(?:^|[^A-Z0-9])(?:(?:ERJ|EMB|EMBRAER)[-\s]?(?:170|175|190|195)|E-?(?:170|175|190|195|290|295|75[LS]))(?:[-/A-Z0-9]*)?(?:$|[^A-Z0-9])/u;
 
-/**
- * Match an aircraft type/variant string (e.g. "A332", "A359", "A35K", "B77W", "E190", "E75L", "E295")
- * to its corresponding checklist family pack, or null if no pack is registered yet.
- */
+// The ICAO codes B744 and B748 do not distinguish passenger aircraft from freighters.
+// Require an explicit designation. A zero passenger count or a cargo weight alone is ambiguous.
+const FREIGHTER = /\b(?:CARGO|FREIGHTER|BCF|BDSF|ERF|F)\b|\bB?(?:744|748|747[- ]?(?:4[A-Z0-9]{2}|8))[- ]?(?:ER|BC|BDS)?F\b/u;
+const A320_NEO_RE = /\b(?:A(?:19|20|21)N|A32NX|A?3(?:19|20|21)(?:-?\d{3})?[- ]?(?:NEO|N[XY]?|X?LR)|NEO|LEAP[- ]?1A\w*|PW11\d\dG\w*)\b/u;
+const B737_MAX_RE = /\b(?:B?3[789X]M|B?737[- ]?(?:MAX\s*\d*|[789]|10|8[- ]?200)|MAX(?:[- ]?\d+)?)\b/u;
+
+/** Accept a type string or a SimBrief flight, using its model name to disambiguate shared codes. */
 export function resolveChecklistFamily(aircraft) {
-  if (typeof aircraft !== 'string') return null;
-  const normalized = aircraft.trim().toUpperCase();
+  const clean = value => typeof value === 'string' ? value.trim().toUpperCase() : '';
+  const name = clean(aircraft?.aircraftName);
+  const normalized = clean(typeof aircraft === 'string' ? aircraft : aircraft?.aircraft) || name;
   if (!normalized) return null;
+  const model = normalized + ' ' + name;
+  if (/\b(?:BCS[13]|CS[- ]?[13]00|A?22[013](?:-?[13]00)?|BD-?500-?1A1[01])\b/u.test(normalized)) return A220;
+  if (/\bA(?:19|20|21)N\b|\bA32NX\b/u.test(normalized)) return A320_NEO;
+  if (/\bA?3(?:18|19|20|21)(?:-?\d{3})?(?:CEO|NEO|N[XY]?|X?LR)?\b/u.test(normalized)) {
+    return A320_NEO_RE.test(model) ? A320_NEO : A320_CEO;
+  }
+  if (/\bA?38(?:0|8)(?:-8\d{2})?\b/u.test(normalized)) return A380;
+  if (/\bB?3[789X]M\b/u.test(normalized)) return B737_MAX;
+  if (/\bB?737(?:[- ]?(?:MAX\d*|NG|[789]|10|8[- ]?200|[6-9][A-Z0-9]{2}(?:ER|F|BCF|BDSF)?))?\b(?![- ](?:\d|CLASSIC))/u.test(normalized)) {
+    return B737_MAX_RE.test(model) ? B737_MAX : B737_NG;
+  }
+  if (/\bB?73[689](?:ER|BCF|F)?\b/u.test(normalized)) return B737_NG;
+  if (/\bB?(?:744|747[- ]?4[A-Z0-9]{2})(?:ERF?|BCF|BDSF|F|M|D)?\b/u.test(normalized)) {
+    return FREIGHTER.test(model) ? B744F : B744;
+  }
+  if (/\bB?(?:748|747[- ]?8)(?:F|I)?\b/u.test(normalized)) return FREIGHTER.test(model) ? B748F : B748;
+  if (/\bB?76(?:[234]|7(?:[- ]?[234][A-Z0-9]{2})?)(?:ERF?|F|BCF|BDSF)?\b/u.test(normalized)) return B767;
   if (A330_VARIANT_RE.test(normalized)) return A330_CHECKLIST;
   if (A350_VARIANT_RE.test(normalized)) return A350_CHECKLIST;
   if (B777_VARIANT_RE.test(normalized)) return B777_CHECKLIST;
@@ -2194,10 +2228,9 @@ export class ChecklistSessionState {
     if (isNewFlight) {
       this.manualPackOverride = false;
       if (matched) this.setPack(matched);
-      else {
-        this.completedIds.clear();
-        this.activePhaseId = this.pack.phases[0]?.id ?? null;
-      }
+      // A new flight of the same type still starts with an empty checklist.
+      this.completedIds.clear();
+      this.activePhaseId = this.pack.phases[0]?.id ?? null;
       return { matched, overridden: false };
     }
     if (this.manualPackOverride) {
@@ -2266,8 +2299,8 @@ export class ChecklistSessionState {
 
   nextPhaseId(phaseId = this.activePhaseId) {
     const idx = this.pack.phases.findIndex(p => p.id === phaseId);
-    if (idx < 0 || idx >= this.pack.phases.length - 1) return null;
-    return this.pack.phases[idx + 1].id;
+    if (idx < 0) return null;
+    return this.pack.phases[idx].next ?? this.pack.phases[idx + 1]?.id ?? null;
   }
 
   toggleItem(itemId) {

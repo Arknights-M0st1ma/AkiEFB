@@ -76,15 +76,26 @@ AkiEFB pairs a lightweight Windows desktop launcher (`AkiEFBBridge.exe`) with a 
 ### 1. Flight Planning & Checklist System
 - **SimBrief OFP Import & Original Reader**: One-click import of routing, navlog, fuel/weight margins, alternates, weather, NOTAMs, and ATC flight plans. Open **View OFP** on the preview or tap **OFP** in the header to read the original SimBrief PDF/HTML untouched by in-app route edits.
 - **Rolling 5-Flight OFP Vault**: Automatically caches the **5 most recent OFPs** in `%LOCALAPPDATA%\AkiEFB\` so active and previous plans remain loadable offline.
-- **Interactive Fleet Normal Checklists**: Launched from the green **`CHECKLIST`** button on **DASH**, featuring a strictly manual, compact `560px` two-column workflow with full-width Below-the-Line dividers, auto-advancing next-item highlights, and bold green `Checklist Complete` banners:
+- **Interactive Fleet Normal Checklists** are available from **DASH**. Open **CHECKLIST**, confirm the matched aircraft and tap each item to check it off. AkiEFB highlights the next item and shows a completion banner at the end of each phase. See [checklist sources and matching rules](docs/checklists.md) for the simulator adaptations and their limits.
 
-| Fleet Pack | Phases | Items | ICAO Auto-Match Scope |
+| Fleet pack | Phases | Items | Auto-Match examples |
 | :--- | :---: | :---: | :--- |
-| **Airbus A330 Family** | 10 | 69 | `A330`, `A332`, `A333`, `A338`, `A339`, variants |
-| **Airbus A350 Family (Classic ECL)** | 9 | 55 | `A350`, `A359`, `A35K`, variants |
-| **Airbus A350 Enhanced (2021)** | 10 | 34 | Selectable via persistent manual override |
-| **Boeing B777 Family** | 10 | 45 | `B777`, `B772`, `B773`, `B77L`, `B77W`, `B77F`, variants |
-| **Embraer E-Jets (`E170`/`E175`/`E190`/`E195`)** | 9 | 61 | `E170`, `E175`, `E75L`, `E75S`, `E190`, `E195`, `E290`, `E295`, `ERJ170`–`ERJ195` |
+| **Airbus A220** | 13 | 87 | `BCS1`, `BCS3`, A220-100/300 |
+| **Airbus A320ceo** | 11 | 51 | `A318`, `A319`, `A320`, `A321` |
+| **Airbus A320neo** | 11 | 44 | `A19N`, `A20N`, `A21N`, A320neo |
+| **Airbus A330 Family** | 10 | 69 | `A330`, `A332`, `A333`, `A338`, `A339` |
+| **Airbus A350 Family (Classic ECL)** | 9 | 55 | `A350`, `A359`, `A35K` |
+| **Airbus A350 Enhanced (2021)** | 10 | 34 | Manual selection |
+| **Airbus A380** | 10 | 33 | `A388`, A380-800 |
+| **Boeing 737 NG** | 10 | 56 | `B736`, `B737`, `B738`, `B739` |
+| **Boeing 737 MAX** | 10 | 57 | `B37M`, `B38M`, `B39M`, `B3XM` |
+| **Boeing 747-400 Passenger** | 10 | 37 | `B744`, 747-400ER |
+| **Boeing 747-400 Freighter** | 10 | 39 | 747-400F, 747-400ERF, 747-400BCF, 747-400BDSF |
+| **Boeing 747-8 Passenger** | 11 | 62 | `B748`, 747-8I |
+| **Boeing 747-8 Freighter** | 11 | 62 | 747-8F or `B748` with a freighter designation |
+| **Boeing 767** | 10 | 41 | `B762`, `B763`, `B764` |
+| **Boeing 777 Family** | 10 | 45 | `B777`, `B772`, `B773`, `B77L`, `B77W`, `B77F` |
+| **Embraer E-Jets** | 9 | 61 | `E170`, `E175`, `E75L`, `E75S`, `E190`, `E195`, `E290`, `E295`, ERJ170–195 |
 
 - **Auto-Match, Persistent Override & Opt-In OOOI Warnings**: Automatically selects the matching checklist for the imported OFP while preserving manual pack overrides (`Auto-Match` reset included). An opt-in **`Enable Checklist Reminders`** toggle (**Settings → Simulator**, default OFF) warns with a pale-yellow `<Phase Name> Checklist not complete` card on `OUT`, `OFF`, `ON`, and `IN` while automatically suppressing alerts for unmatched aircraft types.
 
