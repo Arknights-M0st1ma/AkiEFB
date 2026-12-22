@@ -10,6 +10,7 @@ import {
 test('normalizeRunwayIdent normalizes leading RWY prefix and pads single digits', () => {
   assert.equal(normalizeRunwayIdent('RW5'), '05');
   assert.equal(normalizeRunwayIdent('RWY 34R'), '34R');
+  assert.equal(normalizeRunwayIdent('RY 4L'), '04L');
   assert.equal(normalizeRunwayIdent('07l'), '07L');
   assert.equal(normalizeRunwayIdent('37L'), '');
   assert.equal(normalizeRunwayIdent('00'), '');
@@ -40,6 +41,24 @@ test('D-ATIS abbreviated parallel runways stay on their side and respect publish
   assert.deepEqual(parseAtisExpectedRunways(text, 'departure', published).runways, ['07L', '07C']);
   assert.deepEqual(parseAtisExpectedRunways(text, 'arrival', published).runways, ['25L', '25R']);
   assert.deepEqual(parseAtisExpectedRunways('DEPARTURES, RWY 07C/R.', 'departure').runways, ['07C', '07R']);
+});
+
+test('US D-ATIS RY entries override opposing wind estimates without borrowing other runways', () => {
+  const report = { kind: 'ATIS', code: 'F',
+    text: 'ILS RY 9R, ILS RY 9L. DEPG RY 9L. RY 27L CLSD. RY 27R RVR 1200.' };
+  const runwayDetails = {
+    '09L': { headingTrue: 90 }, '09R': { headingTrue: 90 },
+    '27L': { headingTrue: 270 }, '27R': { headingTrue: 270 },
+  };
+  for (const [side, expected] of [['departure', ['09L']], ['arrival', ['09R', '09L']]]) {
+    const result = resolveExpectedRunways({ side, atisReports: [report], runwayDetails,
+      wind: { direction: 270, speed: 15 } });
+    assert.equal(result.source, 'atis');
+    assert.deepEqual(result.runways, expected);
+    assert.deepEqual(result.ignoredClauses, ['RY 27L CLSD', 'RY 27R RVR 1200']);
+    assert.equal(result.atisText, report.text);
+  }
+  assert.deepEqual(parseAtisExpectedRunways('LNDG RYS 9L/R', 'arrival', ['09L']).runways, ['09L']);
 });
 
 test('parseAtisExpectedRunways never treats closed or RVR-only ATIS clauses as active runways', () => {
