@@ -5,9 +5,9 @@ import { currentLive } from '/efficiency-ui.js';
 import { markXp } from '/data-source.js';
 import { navlogKey, navlogSignature, navlogRows, navlogEstimates, kgToPlan } from '/navlog-model.js';
 import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from '/wx-model.js';
-import { CLEARANCE_EVENT } from '/clearance-procedures.js';
+import { arrivalRunwayPatch, CLEARANCE_EVENT, procedureName } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
-import { resolveExpectedRunways } from '/runway-context.js';
+import { normalizeRunwayIdent, resolveExpectedRunways } from '/runway-context.js';
 import { bindAirportAtis } from '/airport-atis.js';
 import {
   arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
@@ -63,15 +63,17 @@ export function arrivalClearance() {
   return { rwy: saved.rwy ?? '', star: saved.star ?? '', trans: saved.trans ?? '', app: saved.app ?? '', via: saved.via ?? '', bay: saved.bay ?? '' };
 }
 
-function announceClearance() {
-  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'arrival', ...arrivalClearance() } }));
+function announceClearance(edited = false) {
+  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'arrival', edited, ...arrivalClearance() } }));
 }
 
 function save(control) {
   if (!key || !controls.includes(control) || !control.name || control.value === (saved[control.name] ?? '')) return;
-  const patch = { [control.name]: control.value };
-  if (control.name === 'app') patch.via = '';
-  persist(patch);
+  const { name, value } = control;
+  const patch = name === 'rwy' ? arrivalRunwayPatch(normalizeRunwayIdent(value) || value, saved, flight) : { [name]: value };
+  if (name === 'star' && procedureName(value) !== procedureName(saved.star)) patch.trans = '';
+  if (name === 'app' && procedureName(value) !== procedureName(saved.app)) patch.via = '';
+  if (persist(patch) && ['rwy', 'star', 'app'].includes(name)) updateSelection();
 }
 
 function persist(patch) {
@@ -86,7 +88,7 @@ function persist(patch) {
     return false;
   }
   for (const [name, value] of Object.entries(patch)) field(name).value = value;
-  if (['rwy', 'star', 'trans', 'app', 'via'].some(name => Object.hasOwn(patch, name))) announceClearance();
+  if (['rwy', 'star', 'trans', 'app', 'via'].some(name => Object.hasOwn(patch, name))) announceClearance(true);
   return true;
 }
 

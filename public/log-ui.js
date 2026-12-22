@@ -1,7 +1,8 @@
 import { currentLive } from '/efficiency-ui.js';
 import { markXp, simulatorLabel } from '/data-source.js';
 import { formatLocalTime } from '/local-time.js';
-import { navlogKey, navlogSignature, navlogRows, navlogEstimates, actualNavlogValues, effectiveRecord, coordinate, kgToPlan, planToKg } from '/navlog-model.js';
+import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, actualNavlogValues, effectiveRecord, coordinate, kgToPlan, planToKg } from '/navlog-model.js';
+import { arrivalSummary } from '/navlog-procedures.js';
 const $=id=>document.getElementById(id),finite=Number.isFinite;
 const esc=value=>String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number=(value,digits=0)=>finite(value)?value.toFixed(digits):'—';
@@ -61,10 +62,13 @@ export function setLogPlan(next) {
     const empty=document.createElement('p');empty.className='log-empty';empty.textContent=plan?'No route waypoints':'Load a flight plan';$('log-rows').append(empty);
   }
   const {rwy,sid,trans}=plan?.departure ?? {};
+  const arrival=arrivalSummary(plan?.arrival);
   let section;
   for(const row of rows) {
     const departure=!row.fir && plan?.departure && (row.stage==='SID' || row.stage==='TRANS');
-    const group=departure?'Departure'+(rwy?' · RWY '+rwy:''):row.fir?`FIR   ${row.fir}${row.firName?'  '+row.firName:''} FIR`:'FIR   —';
+    const arriving=arrival && ['STAR TRANS','STAR','APP VIA','APP','RWY','ARR'].includes(row.stage);
+    const group=arriving?'Arrival · '+arrival:departure?'Departure'+(rwy?' · RWY '+rwy:''):
+      row.fir?`FIR   ${row.fir}${row.firName?'  '+row.firName:''} FIR`:'FIR   —';
     if(group!==section) {
       const heading=document.createElement('div');heading.className='log-fir';
       heading.textContent=group;$('log-rows').append(heading);section=group;
@@ -73,7 +77,7 @@ export function setLogPlan(next) {
     node.setAttribute('role','listitem');node.tabIndex=0;nodes.push(node);$('log-rows').append(node);
   }
   const via=[sid==='NONE'?'NO SID':sid,trans!=='NONE' && trans].filter(Boolean).join(' ');
-  $('log-route').textContent=plan?[plan.flight.origin,via,plan.flight.destination].filter(Boolean).join(' → '):'—';
+  $('log-route').textContent=plan?[plan.flight.origin,via,arrival,plan.flight.destination].filter(Boolean).join(' → '):'—';
   $('log-unit').textContent=plan?.planned.weightUnit==='kg'?'NM · KT · T':plan?.planned.weightUnit==='lb'?'NM · KT · klb':'NM · KT';
   if($('log-record-dialog').open)$('log-record-dialog').close();editing=null;
   if($('log-direct-dialog').open)$('log-direct-dialog').close();
@@ -94,7 +98,7 @@ function render() {
     node.classList.toggle('is-skipped',row.skipped);
   }
   $('log-edit').setAttribute('aria-pressed',String(edit));$('log-follow').setAttribute('aria-pressed',String(follow));
-  $('log-state').textContent=s.fresh?`${simulatorLabel(s.snapshot,true)} LIVE · ${s.source==='real'?'REAL':'SIM'}`:plan?.departure?'DEP':'OFP';
+  $('log-state').textContent=s.fresh?`${simulatorLabel(s.snapshot,true)} LIVE · ${s.source==='real'?'REAL':'SIM'}`:navlogSource(plan);
   $('log-state').dataset.live=String(s.fresh);
   const direct=s.route.direct;
   $('log-direct-status').hidden=!direct;

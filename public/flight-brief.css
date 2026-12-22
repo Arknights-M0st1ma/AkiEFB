@@ -92,10 +92,10 @@
 }
 .atis-entry textarea::placeholder, #dep-field-atis::placeholder, #arr-field-atis::placeholder { color: var(--muted) }
 .dep-atis [role="status"] { overflow-wrap: anywhere }
-.dep-atis :is(#dep-atis-status, #arr-atis-status)[data-error="true"], .log-departure-warning {
+.dep-atis :is(#dep-atis-status, #arr-atis-status)[data-error="true"], .log-procedure-warning {
   color: var(--brand-danger, #ff9090);
 }
-.log-departure-warning { display: block; padding-block: 6px; overflow-wrap: anywhere }
+.log-procedure-warning { display: block; padding-block: 6px; overflow-wrap: anywhere }
 
 /* Keep the selected runway visible while comparing procedures in Option B workspace. */
 .dep-runways {

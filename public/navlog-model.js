@@ -1,4 +1,5 @@
 const finite=Number.isFinite;
+export const navlogSource=plan=>plan?.arrival?(plan.departure?'DEP + ARR':'ARR'):plan?.departure?'DEP':'OFP';
 export const navlogKey=plan=>plan?`${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`:null;
 export const navlogSignature=plan=>JSON.stringify((plan?.planned.navlog ?? []).map(f=>[f.ident,f.latitude,f.longitude]));
 export const nominationKey=plan=>'akiefb-enroute:'+JSON.stringify([navlogKey(plan),plan?.generatedUnix,navlogSignature(plan)]);
@@ -47,7 +48,7 @@ export function navlogRows(plan) {
     previous=fix;
     return {...fix,index,distanceNm:distance,timeLegSeconds:legSeconds};
   });
-  let remaining=distanceNm(rows.at(-1),plan?.flight?{latitude:plan.flight.destinationLatitude,longitude:plan.flight.destinationLongitude}:null);
+  let remaining=plan?.arrival?.rwy?0:distanceNm(rows.at(-1),plan?.flight?{latitude:plan.flight.destinationLatitude,longitude:plan.flight.destinationLongitude}:null);
   for(let i=rows.length-1;i>=0;i--) {
     rows[i].distanceToGoNm=remaining;
     remaining=finite(remaining) && finite(rows[i].distanceNm)?remaining+rows[i].distanceNm:null;

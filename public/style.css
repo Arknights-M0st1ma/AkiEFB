@@ -523,7 +523,7 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .log-toolbar>strong{font-size:16px;color:#eee;margin-right:3px}
 .log-toggle{padding:5px 14px;border-radius:16px;background:#303338;font-size:12px;color:#b5bbc0;min-height:30px}
 .log-toggle[aria-pressed=true]{background:#e3e7e9;color:#202629}
-#log-route{font:12px 'EFB Mono',monospace;color:#adb5bc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#log-route{font:12px/1.35 'EFB Mono',monospace;color:var(--muted);min-width:0;overflow-wrap:anywhere}
 #log-unit{margin-left:auto;white-space:nowrap;color:var(--muted);font:11px 'EFB Mono',monospace}
 #log-state{white-space:nowrap;font-size:11px;color:var(--muted)}#log-state[data-live=true]{color:#9fdfe8}
 .log-scroll{position:relative;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#62676d #16191c;padding:0 12px;scroll-padding-top:65px}

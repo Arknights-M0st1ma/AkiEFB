@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { resolveDeparture } from '../src/navlog-departure.mjs';
+import { resolveArrival, resolveDeparture } from '../src/navlog-procedures.mjs';
 import {
   chartProcedureQuery, chartQuery, chartRouteQuery, procedurePreviewQuery,
   readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readProcedureCatalog,
@@ -174,6 +174,17 @@ test('chart joins an approach via the STAR exit and keeps procedure restrictions
     icao: 'TEST', side: 'arrival', runway: '07L', procedure: 'STAR1', approach: 'ILS 07L', ...values,
   }, path);
   const labels = values => select(values).paths.map(section => section.label);
+  const arrivalLog = clearance => resolveArrival({ destination: 'TEST', arrivalRunway: '07L' },
+    { star: 'STAR1', trans: 'WEST', app: 'ILS 07L', ...clearance }, query => readChartProcedures(query, path));
+  const automatic = arrivalLog({});
+  assert.equal(automatic.autoVia, 'LIMES');
+  assert.deepEqual(automatic.fixes.map(fix => fix.ident), ['WEST', 'LIMES', 'TUTBA', 'IFIX', 'RW07L']);
+  assert.deepEqual(automatic.fixes.at(-1), { ident: 'RW07L', latitude: 22, longitude: 114, viaAirway: 'ILS 07L', stage: 'RWY' });
+  assert.deepEqual(arrivalLog({ via: 'OTHER' }).fixes.map(fix => fix.ident), ['WEST', 'LIMES', 'OTHER', 'RW07L']);
+  assert.deepEqual(arrivalLog({ trans: 'NONE', via: 'NONE' }).fixes.map(fix => fix.ident), ['LIMES', 'OTHER', 'RW07L']);
+  assert.deepEqual(arrivalLog({ rwy: '25R', star: 'NONE', app: 'NONE' }).fixes,
+    [{ ident: 'RW25R', latitude: 22, longitude: 114.03, viaAirway: 'DCT', stage: 'RWY' }]);
+  assert.throws(() => arrivalLog({ via: 'UNKNOWN' }), /No arrival legs for UNKNOWN/);
   assert.deepEqual(labels({ transition: 'WEST', via: 'OTHER' }), ['WEST', 'STAR1', 'OTHER', 'ILS 07L']);
   assert.deepEqual(labels({ transition: 'NONE', via: 'NONE' }), ['STAR1', 'ILS 07L']);
   const viaOnly = select({ procedure: 'NONE', via: 'LIMES' });

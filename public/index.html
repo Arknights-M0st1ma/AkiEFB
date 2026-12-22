@@ -282,7 +282,7 @@
       <datalist id="dep-sid-options"></datalist>
       <datalist id="dep-trans-options"></datalist>
       <small id="dep-sid-warning" role="status" hidden>SID does not match runway</small>
-      <small id="dep-log-warning" class="log-departure-warning" role="status" hidden></small>
+      <small id="dep-log-warning" class="log-procedure-warning" role="status" hidden></small>
     </form>
   </div>
   <div class="dep-runway-layout">
@@ -364,6 +364,7 @@
       <datalist id="arr-app-options"></datalist>
       <datalist id="arr-via-options"></datalist>
       <small id="arr-check-warning" class="arr-warning" role="status" hidden></small>
+      <small id="arr-log-warning" class="log-procedure-warning" role="status" hidden></small>
     </form>
   </div>
   <div class="dep-runway-layout arr-layout">
@@ -742,7 +743,8 @@
       <div class="log-group log-pair log-fuel-group"><div>OFP Fuel<small>Min Fuel</small></div><div>Actual Fuel<small>Δ OFP</small></div></div>
       <div class="log-group log-pair log-time-group"><div>OFP<small>UTC / Local</small></div><div>ATA / EST<small>Δ Time</small></div></div>
     </div>
-    <p id="log-departure-warning" class="log-departure-warning" role="status" hidden></p>
+    <p id="log-departure-warning" class="log-procedure-warning" role="status" hidden></p>
+    <p id="log-arrival-warning" class="log-procedure-warning" role="status" hidden></p>
     <div id="log-rows" role="list" aria-label="Waypoints"></div>
   </div>
   <div class="log-summary">

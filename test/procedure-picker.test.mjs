@@ -38,6 +38,20 @@ const arr = draft => procedurePage(plan, airport, 'arrival', draft);
 const pick = (page, label) => page.choices.find(choice => choice.label === label);
 const query = (patch, side = 'arrival') => new URLSearchParams(terminalSelection(side, patch, flight).query);
 
+test('changing runway through STAR or NO STAR clears an incompatible APP and VIA in the undoable patch', () => {
+  const picker = createPickerPreviewState();
+  const apply = (id, currentValues) => picker.buildApplyPatch({
+    side: 'arrival', stage: 'star', runway: '24R', candidate: { id }, plan, currentValues,
+  });
+  for (const id of ['EAST3', 'NONE']) {
+    const expected = { rwy: '24R', star: id, trans: '' };
+    assert.deepEqual(apply(id, { app: 'ILS Z 24L', via: 'ROSEL' }), { ...expected, app: '', via: '' });
+    assert.deepEqual(apply(id, { rwy: '24L', via: 'ROSEL' }), { ...expected, app: '', via: '' });
+    assert.deepEqual(apply(id, { rwy: '24L', app: 'ILS 24R' }), expected);
+    assert.deepEqual(apply(id, { rwy: '24R', app: 'ILS 24R' }), expected);
+  }
+});
+
 test('DEP limits choices to the runway and finishes a zero or single branch SID without a confirmation', () => {
   const first = dep({ rwy: '34R' });
   assert.deepEqual(first.choices.map(item => item.label), ['DEPA1', 'DEP2', 'RV', 'NO SID']);

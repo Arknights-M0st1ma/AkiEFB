@@ -18,6 +18,16 @@ LOG replaces the leading SID and transition fixes and keeps the remaining route.
 
 Checks and Direct to targets follow matching waypoints. If the bridge cannot resolve the procedure or a change would remove a recorded fix or active Direct to target, DEP and LOG show a warning and keep the last valid route. Correct the clearance or cancel the affected Direct to before trying again.
 
+## Arrival clearance
+
+On ARR, apply a runway, STAR, STAR TRANS, APP or APP VIA. You can also type a clearance and leave the field to save it. Preview leaves LOG unchanged. **Undo** reverses the last picker selection. Clear the five fields to restore the filed arrival while keeping any changes on DEP.
+
+Blank fields inherit the OFP when applicable. Changing the runway drops the previous runway's approach. A blank VIA lets the bridge match the STAR exit to an approach entry, as on MAP. Choose **NO VIA** to suppress that connection. **NO STAR**, **NO TRANS** and **NO APP** explicitly omit those sections.
+
+LOG replaces the filed arrival legs with the selected fixed waypoints and landing runway end from local Little Navmap navdata. Shared fixes appear once at each join. Vectors and missed approach legs are excluded. New fixes have coordinates and distances, with blank time and fuel where the OFP has no comparison. An existing destination airport row retains its OFP values and checks without adding distance beyond the runway.
+
+If a lookup fails or a change would remove a recorded fix or Direct to target, ARR and LOG show a warning and keep the last valid route. Correct the clearance or cancel the affected Direct to before trying again.
+
 ## Direct to and manual checks
 
 - Use the top **DCT TO** button or a waypoint record to select a future waypoint. Submitting requires fresh airborne telemetry with pause and replay disabled. Direct to changes EFB route tracking and leaves the simulator's FMC alone.
@@ -41,10 +51,10 @@ Time estimates add the remaining OFP timing differences to the latest actual pas
 
 LOG uses the OFP confirmed for the current bridge session. Waypoint records match the flight and route signature. Missing values remain blank, with leg distances and durations derived from coordinates and adjacent cumulative times when available.
 
-`POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. Use `action: 'departure'` with the active `flightId`, the original OFP signature and a `clearance` containing `rwy`, `sid` and `trans`. The bridge returns the resolved departure and active signature in `navlog`.
+`POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. Procedure changes use the active `flightId` and the original OFP signature. Send `action: 'departure'` with a `clearance` containing `rwy`, `sid` and `trans`, or `action: 'arrival'` with `rwy`, `star`, `trans`, `app` and `via`. Each edit replaces only the selected end. The bridge returns both resolved clearances and the active signature in `navlog`.
 
 All other edits use the active signature. Send `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
 
 ## Verification
 
-Automated coverage includes SID and transition changes, overlapping fixes, repeated IDs, passage interpolation, invalid samples, fuel trend, overrides and resets, restoration, route isolation, estimates, units and older plans. Browser checks with synthetic navdata verified DEP selection, Undo, LOG, OTP, ENROUTE and arrival fuel estimates in Original, airline day and airline night modes. A bridge restart preserved the selected departure and manual check. A physical iPad and a live simulator flight remain to be checked.
+Automated coverage includes runway, SID, STAR, transition and approach changes, overlapping fixes, repeated IDs, passage interpolation, invalid samples, fuel trend, overrides and resets, restoration, route isolation, estimates, units and older plans. Browser checks with synthetic navdata verified DEP and ARR selection, Undo, LOG, OTP, ENROUTE and arrival fuel estimates in Original, airline day and airline night modes. A bridge restart preserved both clearances and a manual check. A physical iPad and a live simulator flight remain to be checked.

@@ -207,8 +207,8 @@ const logSync = createNavlogSync({
     setEnroutePlan(active, plan);
     setArrivalNavlog(active);
   },
-  warn(message) {
-    for (const id of ['dep-log-warning', 'log-departure-warning']) {
+  warn(message, side) {
+    for (const id of [side === 'arrival' ? 'arr-log-warning' : 'dep-log-warning', 'log-' + side + '-warning']) {
       $(id).hidden = !message;
       $(id).textContent = message;
     }
@@ -218,7 +218,7 @@ document.addEventListener(TELEMETRY_EVENT, () => logSync.observe(currentLive().s
 document.addEventListener(CLEARANCE_EVENT, ({ detail }) => {
   if (plan) renderFmc();
   setChartClearances(departureClearance(), arrivalClearance());
-  if (detail.page === 'departure' && detail.edited) logSync.select(departureClearance());
+  if (detail.edited) logSync.select(detail.page, detail.page === 'arrival' ? arrivalClearance() : departureClearance());
 });
 function render(p) {
   p=restorePlanUnits(p);
@@ -285,7 +285,7 @@ const flightSetup = bindFlightSetup({
     mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
     if (flight) render(flight.plan);
     else clearPlan();
-    logSync.setFlight(plan, flight?.id, departureClearance(), currentLive().snapshot);
+    logSync.setFlight(plan, flight?.id, { departure: departureClearance(), arrival: arrivalClearance() }, currentLive().snapshot);
     setOooiFlight(flight, seenEvents);
     queueMicrotask(syncMapArrival);
   },

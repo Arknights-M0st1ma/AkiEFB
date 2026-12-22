@@ -5,7 +5,7 @@ Open **ARR** from the bottom navigation or select the **Airport** heading on DAS
 | Section | Content | Source |
 |---|---|---|
 | Arrive at | Destination ICAO and IATA codes, name, time zone, ETA and estimated on-block time, in UTC and local time | OFP. A LOG fuel or time check can revise the ETA, shown in blue. |
-| Arrival | STAR, TRANS, RWY, APP, LEVEL, QNH, COMS, BAY, ATIS, MINIMA and OTHER | Crew entries are saved for the current plan in this browser when a field loses focus. |
+| Arrival | RWY, APP, STAR, STAR TRANS, APP VIA, LEVEL, QNH, COMS, BAY, ATIS, MINIMA and OTHER | Crew entries are saved for the current plan in this browser when a field loses focus. |
 | Procedure choices | STAR and approach choices filtered by runway and transitions filtered by STAR and runway. A mismatch displays a warning. | Little Navmap Navigraph database |
 | Form hints | OFP STAR and runway, METAR QNH and the latest arrival ATIS code | Reference values displayed in gray. |
 | Runways | Landing runway ends and wind components. Select a runway for LDA, width, true heading, threshold elevation, displacement and ILS details. | Navigraph database and METAR or TAF |
@@ -14,6 +14,8 @@ Open **ARR** from the bottom navigation or select the **Airport** heading on DAS
 | Airport ATIS | Arrival first, then combined and departure broadcasts | [Choose Auto, VATSIM or Real-world](reference.md#atis-sources) separately from DEP. Paste a report when a real-world feed is unavailable. |
 | Diversion | Destination EFOB, MDF, Hold, Time and ETA for each alternate, final reserve, landing weight and margin to MLW | OFP, with EFOB and Hold revised when LOG checks are available |
 | Airport Brief | Elevation, transition altitude and level, magnetic variation, and ATIS, APP, DIR, TWR and GND frequencies | Navigraph database |
+
+Apply a selection or finish editing a procedure field to [update LOG](log-page.md#arrival-clearance). Preview leaves the route unchanged. **Undo** restores the previous selection, including any approach and VIA cleared by a runway change.
 
 ## Calculations
 

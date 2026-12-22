@@ -1,4 +1,4 @@
-import { procedureName as upper } from './clearance-procedures.js';
+import { arrivalRunwayPatch, procedureName as upper } from './clearance-procedures.js';
 import {
   procedureSuggestions, corridorAnchor, matchReason, matchApproachVias, routeGeometryFromPlan,
 } from './procedure-match.js';
@@ -229,19 +229,13 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
         return { via: candidate.id === 'AUTO' ? '' : candidate.id };
       }
       // stage === 'star'
-      if (candidate.id === 'NONE') return { rwy, star: 'NONE', trans: '' };
       const plannedStar = upper(plan?.flight?.star);
       const plannedTrans = upper(plan?.flight?.starTransition);
-      let trans = upper(branch ?? defaultBranchFor(candidate));
+      let trans = candidate.id === 'NONE' ? '' : upper(branch ?? defaultBranchFor(candidate));
       if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
         trans = 'NONE';
       }
-      const patch = { rwy, star: candidate.id, trans };
-      if (currentValues.app && upper(currentValues.rwy) && upper(currentValues.rwy) !== rwy) {
-        patch.app = '';
-        patch.via = '';
-      }
-      return patch;
+      return { ...arrivalRunwayPatch(rwy, currentValues, plan?.flight), star: candidate.id, trans };
     },
   };
 }

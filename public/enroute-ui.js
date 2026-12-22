@@ -1,5 +1,5 @@
 import { currentLive } from '/efficiency-ui.js';
-import { navlogKey, navlogSignature, navlogRows, navlogEstimates, nominationKey, distanceNm } from '/navlog-model.js';
+import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, nominationKey, distanceNm } from '/navlog-model.js';
 import { routeProgress } from '/route-progress.js';
 
 const $ = id => document.getElementById(id);
@@ -151,7 +151,7 @@ export function refreshEnroute() {
   $('enroute-current-time').textContent = live ? utc(snapshot.live.clockUnix) : 'OFP';
   $('enroute-position-label').textContent = point ? `${point.ident} · ${utc(estimates.rows[point.sourceIndex]?.plannedUnix)}`
     : live && fix ? `${rounded(distanceNm(live, fix))} NM to ${fix.ident}`
-    : fix ? `${fix.ident} · ${plan.departure ? 'DEP' : 'OFP'}` : 'Load a flight plan';
+    : fix ? `${fix.ident} · ${navlogSource(plan)}` : 'Load a flight plan';
   for (const button of track.querySelectorAll('button')) button.setAttribute('aria-pressed', String(Number(button.dataset.index) === selection));
   if (selection == null && progress != null && !drag) {
     axis.scrollLeft = Math.max(0, 72 + progress * 112 - axis.clientWidth / 2);
