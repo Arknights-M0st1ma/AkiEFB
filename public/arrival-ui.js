@@ -5,9 +5,9 @@ import { currentLive } from '/efficiency-ui.js';
 import { markXp } from '/data-source.js';
 import { navlogKey, navlogSignature, navlogRows, navlogEstimates, kgToPlan } from '/navlog-model.js';
 import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from '/wx-model.js';
-import { CLEARANCE_EVENT } from '/clearance-procedures.js';
+import { arrivalRunwayPatch, CLEARANCE_EVENT, procedureName } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
-import { resolveExpectedRunways } from '/runway-context.js';
+import { normalizeRunwayIdent, resolveExpectedRunways } from '/runway-context.js';
 import { bindAirportAtis } from '/airport-atis.js';
 import {
   arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
@@ -63,15 +63,21 @@ export function arrivalClearance() {
   return { rwy: saved.rwy ?? '', star: saved.star ?? '', trans: saved.trans ?? '', app: saved.app ?? '', via: saved.via ?? '', bay: saved.bay ?? '' };
 }
 
-function announceClearance() {
-  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'arrival', ...arrivalClearance() } }));
+function announceClearance(edited = false) {
+  document.dispatchEvent(new CustomEvent(CLEARANCE_EVENT, { detail: { page: 'arrival', edited, ...arrivalClearance() } }));
 }
 
 function save(control) {
   if (!key || !controls.includes(control) || !control.name || control.value === (saved[control.name] ?? '')) return;
-  const patch = { [control.name]: control.value };
-  if (control.name === 'app') patch.via = '';
-  persist(patch);
+  const { name, value } = control;
+  const patch = name === 'rwy' ? arrivalRunwayPatch(normalizeRunwayIdent(value) || value, saved, flight) : { [name]: value };
+  if (name === 'star' && procedureName(value) !== procedureName(saved.star)) {
+    const rwy = picker.runway || field('rwy').value || flight?.arrivalRunway;
+    const { transitions } = arrivalChecks(airportData, { rwy, star: value, app: field('app').value });
+    if (!transitions.includes(procedureName(saved.trans))) patch.trans = '';
+  }
+  if (name === 'app' && procedureName(value) !== procedureName(saved.app)) patch.via = '';
+  if (persist(patch) && ['rwy', 'star', 'app'].includes(name)) updateSelection();
 }
 
 function persist(patch) {
@@ -86,7 +92,7 @@ function persist(patch) {
     return false;
   }
   for (const [name, value] of Object.entries(patch)) field(name).value = value;
-  if (['rwy', 'star', 'trans', 'app', 'via'].some(name => Object.hasOwn(patch, name))) announceClearance();
+  if (['rwy', 'star', 'trans', 'app', 'via'].some(name => Object.hasOwn(patch, name))) announceClearance(true);
   return true;
 }
 
@@ -464,18 +470,7 @@ form.addEventListener('submit', event => {
 form.addEventListener('focusout', event => save(event.target));
 form.addEventListener('change', event => {
   save(event.target);
-  if (event.target.name === 'star') {
-    const curTrans = field('trans').value.trim().toUpperCase();
-    if (curTrans && curTrans !== 'NONE') {
-      const rwy = picker.runway ?? field('rwy').value.trim().toUpperCase();
-      const star = field('star').value.trim().toUpperCase();
-      const checks = arrivalChecks(airportData, { rwy, star, app: field('app').value });
-      if (star === 'NONE' || (airportData?.starProcedures && !checks.transitions.includes(curTrans))) {
-        persist({ trans: '' });
-        updateSelection();
-      }
-    }
-  } else if (event.target.name === 'app') {
+  if (event.target.name === 'app') {
     const curVia = field('via').value.trim().toUpperCase();
     if (curVia && curVia !== 'NONE') {
       const app = field('app').value.trim().toUpperCase();

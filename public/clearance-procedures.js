@@ -24,10 +24,23 @@ export function departureProcedures(flight, clearance) {
 }
 
 /** ARR approach labels end with their runway ("ILS Y 26"); the OFP gives only the type ("ILS Y"). */
-function approachType(label, runway) {
+export function approachType(label, runway) {
   const words = procedureName(label).split(/\s+/u).filter(Boolean);
   if (words.length > 1 && runway && words.at(-1) === runway) words.pop();
   return words.join(' ');
+}
+
+// Keep a manually entered approach for the new runway. Clear a stale APP and its VIA
+// in the same edit so the picker can restore both with Undo.
+export function arrivalRunwayPatch(value, current, flight) {
+  const rwy = procedureName(value);
+  const previous = procedureName(current?.rwy) || procedureName(flight?.arrivalRunway);
+  const next = rwy || procedureName(flight?.arrivalRunway);
+  const app = procedureName(current?.app);
+  if (previous !== next && (app || current?.via) && app !== 'NONE' && !(next && app.endsWith(' ' + next))) {
+    return { rwy, app: '', via: '' };
+  }
+  return { rwy };
 }
 
 /**
@@ -68,7 +81,7 @@ export function terminalSelection(side, clearance, flight) {
   const query = new URLSearchParams({ icao, side, runway, procedure, transition, approach });
   if (via) query.set('via', via);
   return {
-    runway, procedure, transition, query: query.toString(),
+    runway, procedure, transition, approach, via, query: query.toString(),
     summary: [icao, runway && `RWY ${runway}`, procedure, transition, approach, via && via !== 'NONE' && `VIA ${via}`]
       .filter(value => value && value !== 'NONE').join(' · '),
     kind: departure ? 'SID' : 'STAR', plannedProcedure, plannedTransition, plannedApproach,

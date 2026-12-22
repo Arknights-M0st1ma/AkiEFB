@@ -1,4 +1,4 @@
-import { procedureName as upper } from './clearance-procedures.js';
+import { arrivalRunwayPatch, procedureName as upper } from './clearance-procedures.js';
 import {
   procedureSuggestions, corridorAnchor, matchReason, matchApproachVias, routeGeometryFromPlan,
 } from './procedure-match.js';
@@ -300,25 +300,18 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
       }
 
       // stage === 'star'
-      const patch = candidate.id === 'NONE'
-        ? { rwy, star: 'NONE', trans: '' }
-        : (() => {
-          const plannedStar = upper(flight.star);
-          const plannedTrans = upper(flight.starTransition);
-          let trans = upper(branch ?? defaultBranchFor(candidate));
-          if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
-            trans = 'NONE';
-          }
-          return { rwy, star: candidate.id, trans };
-        })();
-      // Reconcile cross-runway APP: clear previously saved APP/VIA if it belongs to another runway.
+      const plannedStar = upper(flight.star);
+      const plannedTrans = upper(flight.starTransition);
+      let trans = candidate.id === 'NONE' ? '' : upper(branch ?? defaultBranchFor(candidate));
+      if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
+        trans = 'NONE';
+      }
+      const patch = { ...arrivalRunwayPatch(rwy, currentValues, flight), star: candidate.id, trans };
+      // Also catch a mismatched approach when the runway field was already edited.
       const savedApp = upper(currentValues.app);
       if (savedApp && savedApp !== 'NONE') {
-        const checks = arrivalChecks(airport, { rwy, star: patch.star, app: savedApp });
-        const savedAppRow = (airport?.approaches ?? []).find(row => upper(row.label) === savedApp);
-        const appWrongRunway = Boolean(savedAppRow?.runway) && upper(savedAppRow.runway) !== rwy;
-        const runwayChanged = Boolean(upper(currentValues.rwy)) && upper(currentValues.rwy) !== rwy;
-        if (checks.approachMismatch || appWrongRunway || (!airport && runwayChanged)) {
+        const row = airport?.approaches?.find(item => upper(item.label) === savedApp);
+        if (row?.runway && upper(row.runway) !== rwy) {
           patch.app = '';
           patch.via = '';
         }

@@ -4,10 +4,10 @@ const highlights = [
     text: 'Open CHECKLIST on DASH. Check the matched aircraft or use the menu to switch variants, including 747 freighters.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS',
     text: 'On DEP, choose Real-world under Airport ATIS. Paste a report if the feed is unavailable.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS',
-    text: 'On ARR, choose the ATIS source separately. Check EXP for the expected runway.' },
-  { selector: '.bottom-nav [data-view="plan"]', label: 'Departure in LOG',
-    text: 'Select a SID and transition on DEP, then open LOG to check the updated waypoints.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival clearance',
+    text: 'Choose your ARR ATIS source, then apply a runway, STAR, transition and approach. Use APP VIA to choose the entry.' },
+  { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
+    text: 'Open LOG to check the updated SID and arrival fixes. Use Undo on DEP or ARR to reverse that selection.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.

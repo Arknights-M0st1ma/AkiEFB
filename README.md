@@ -144,7 +144,7 @@ Open **DEP → De-icing** or jump directly from a ground icing alert ([docs/port
 | **CHECKLIST** | Interactive two-column fleet normal checklists with auto-matching, manual overrides, and opt-in OOOI prerequisite verification. |
 | **MAP** | Aero Chart Pro enroute & heading-up Airport Map with Weather Radar, SIGWX, Grid MORA, `Route → Modify`, color-coded VATSIM traffic & legend, `CTR` sectors, runway incursion banner, and flight track. |
 | **DEP & ARR** | Runway-first SID/STAR/Approach & transition selectors with `OFP` / `MATCH` tags, wind components, METAR/TAF (with Japanese QNH `inHg`), separate [ATIS source choices](docs/reference.md#atis-sources) for departure and arrival, Ground De-icing advisor, and diversion fuel. |
-| **LOG** | Waypoint progress along the [SID and transition selected on DEP](docs/log-page.md#departure-clearance), with actual time/fuel checks and OFP-based revised estimates. |
+| **LOG** | Follow the [departure](docs/log-page.md#departure-clearance) and [arrival](docs/log-page.md#arrival-clearance) selected on DEP and ARR, including transitions, approach and runway. Record actual times and fuel for updated OFP-based estimates. |
 | **WX** | Airport METAR/TAF, ETA-linked TAF windows, international SIGMETs, and Open-Meteo GFS cloud/precip/wind route map. |
 | **NOTAM** | Categorized SimBrief departure, arrival, alternate, and FIR notices with local plain-language headlines and raw text expansion. |
 | **ENROUTE** | Real-time diversion airport screening by aircraft/runway suitability and fuel margins. |

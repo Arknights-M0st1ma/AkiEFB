@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { XPlaneService } from '../src/xplane.mjs';
 import { NavlogRecorder } from '../src/navlog.mjs';
-import { resolveDeparture } from '../src/navlog-departure.mjs';
-import { withDeparture } from '../public/navlog-departure.js';
+import { resolveDeparture } from '../src/navlog-procedures.mjs';
+import { withDeparture } from '../public/navlog-procedures.js';
 import { navlogKey, navlogRows, navlogSignature } from '../public/navlog-model.js';
 import { createNavlogSync } from '../public/navlog-sync.js';
 
@@ -195,11 +195,11 @@ test('a saved bridge departure loads once and stale snapshots cannot replace it 
 
 test('a different saved DEP clearance on reload warns without replacing the last valid route', () => {
   const views = [], warnings = [];
-  const sync = createNavlogSync({ show: p => views.push(p), warn: m => warnings.push(m), fetcher: () => assert.fail() });
-  sync.setFlight(plan, 'A', { sid: 'BAD' }, snapshot(selection));
+  const sync = createNavlogSync({ show: p => views.push(p), warn: (m, side) => { if (side === 'departure') warnings.push(m); }, fetcher: () => assert.fail() });
+  sync.setFlight(plan, 'A', { departure: { sid: 'BAD' } }, snapshot(selection));
   assert.match(warnings.at(-1), /LOG still uses NEW2/);
   assert.deepEqual(views, [active]);
-  sync.setFlight(plan, 'A', clearance, snapshot(selection));
+  sync.setFlight(plan, 'A', { departure: clearance }, snapshot(selection));
   assert.equal(warnings.at(-1), '');
 });
 
@@ -217,17 +217,17 @@ test('rapid SID changes and undo apply the latest response only, and never leak 
       return Response.json(snapshot(body.clearance.sid ? selection : null));
     } });
   sync.setFlight(plan, 'A', {}, snapshot());
-  sync.select(clearance);
+  sync.select('departure', clearance);
   await Promise.resolve();
-  sync.select({ sid: 'RV' });
-  const undo = sync.select({ sid: '' });
+  sync.select('departure', { sid: 'RV' });
+  const undo = sync.select('departure', { sid: '' });
   release();
   await undo;
   assert.deepEqual(sent, [clearance.sid, '']);
   assert.deepEqual(applied, [snapshot()]);
-  await sync.select({ sid: 'BAD' });
+  await sync.select('departure', { sid: 'BAD' });
   assert.match(warnings.at(-1), /LOG unchanged.*Missing SID/);
-  const pending = sync.select(clearance);
+  const pending = sync.select('departure', clearance);
   await Promise.resolve();
   sync.setFlight(null);
   release();

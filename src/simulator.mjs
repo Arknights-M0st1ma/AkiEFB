@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { EfficiencyTracker } from './efficiency.mjs';
 import { LiveFlight } from './live-flight.mjs';
 import { NavlogRecorder } from './navlog.mjs';
-import { resolveDeparture } from './navlog-departure.mjs';
+import { resolveArrival, resolveDeparture } from './navlog-procedures.mjs';
 import { FlightTrack } from './flight-track.mjs';
 import { IcingDetector } from './icing-detector.mjs';
 import { navlogSignature } from '../public/navlog-model.js';
@@ -105,11 +105,13 @@ export class SimulatorService extends EventEmitter {
   publish() { this.emit('state',this.state()); }
   editNavlog(body) {
     if(!this.navlog || body.flightKey!==this.navlog.key)throw new Error('The flight plan changed. Refresh LOG.');
-    // A departure always replaces the original OFP prefix, even after another SID was selected.
-    const signature=body.action==='departure'?this.navlog.ofpSignature:this.navlog.signature;
+    // Both clearance edits reference the original OFP. Indexed edits require the displayed route.
+    const procedure=body.action==='departure' || body.action==='arrival';
+    const signature=procedure?this.navlog.ofpSignature:this.navlog.signature;
     if(body.routeSignature!==signature)throw new Error('The route changed. Refresh LOG.');
-    if(body.action==='departure') {
-      this.navlog.setRoute(resolveDeparture(this.plan.flight,body.clearance));
+    if(procedure) {
+      if(body.action==='arrival')this.navlog.setRoute(this.navlog.departure,resolveArrival(this.plan.flight,body.clearance));
+      else this.navlog.setRoute(resolveDeparture(this.plan.flight,body.clearance));
       this.navlog.changed();
     } else if(body.action==='direct') {
       if(this.connection!=='connected' || !this.latest || Date.now()-this.latest.receivedAtMs>5000)throw new Error('Connect to the simulator first');
