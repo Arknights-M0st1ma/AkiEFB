@@ -2,6 +2,23 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.18.0] - 2026-12-22
+
+### Added
+- **11 New Airbus & Boeing Normal Checklist Packs (#50)**:
+  - Expanded fleet coverage to **16 packs** (adding **Airbus A220**, **A320ceo**, **A320neo**, **A380**, **Boeing 737 NG**, **737 MAX**, **767**, and separate passenger and freighter packs for **747-400** and **747-8**), with SimBrief type + model disambiguation, A220 missed-approach phase linking, portrait-tablet header wrapping, and [docs/checklists.md](docs/checklists.md).
+- **Redesigned DEP/ARR Procedure Picker, Legs Inspector & Bidirectional Dropdown Sync (#51)**:
+  - Replaced redundant procedure tabs and the `Done` button with a guided breadcrumb stepper (`RWY › SID › TRANS` / `RWY › APP › STAR › VIA`), a quiet `✕` close icon, a legend-embedded `Ghosts` toggle, and a subtle footer that appears only when `Undo` or a contextual `Next` step applies.
+  - Built a balanced 4-column desktop workspace (`260px` widened `Runways` column with single-line details | `244px` compact Navigraph-style procedure list | `286px` **Procedure Brief & Legs Inspector** with crisp `11px` EFB Mono `FIX | TRK | DIST | ALT / SPD` table, `±NM` preview delta & `Missed:` summary | live map) with thin scrollbars and responsive `<= 1100px` / `<= 860px` tablet stacking.
+  - Added `computeProcedureFitView()` and smooth 240ms pan/zoom auto-fit for previewed procedures without zooming out for inactive ghost routes.
+- **Real-World Airport ATIS & DEP/ARR LOG Synchronization (#48)**:
+  - Added Real-world / VATSIM / manual-paste Airport ATIS selection on **DEP** and **ARR** with US D-ATIS `RY`/`RYS` runway parsing.
+  - Automatically synced departure SID and arrival procedure changes from **DEP** and **ARR** into **LOG** with one-click `Undo` reversal.
+
+### Fixed
+- **Bidirectional DEP/ARR Top-Dropdown Sync (#51)**: Highlighted and scrolled to the active value on dropdown open, kept the workspace open and synchronized on synced clearance edits, cleared stale `TRANS`/`VIA` values on procedure switches, and reconciled cross-runway ARR selections cleanly.
+- **Same-Type Checklist Flight Reset (#50)**: Cleared completed checklist items and active phase when starting a new flight in the same aircraft family while preserving saved marks and manual overrides across refreshes.
+
 ## [0.17.0] - 2026-12-21
 
 ### Added

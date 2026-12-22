@@ -9,7 +9,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/Arknights-M0st1ma/AkiEFB?style=flat-square&label=release)](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/Arknights-M0st1ma/AkiEFB/release.yml?style=flat-square&label=build)](https://github.com/Arknights-M0st1ma/AkiEFB/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-643%20passing-2ea043?style=flat-square)](#testing--contributing)
+[![Tests](https://img.shields.io/badge/tests-684%20passing-2ea043?style=flat-square)](#testing--contributing)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20iPad%20%2F%20Web-4a5568?style=flat-square)](#getting-started--installation)
 [![Simulators](https://img.shields.io/badge/simulators-MSFS%202020%2F2024%20%7C%20X--Plane%2012-2b6cb0?style=flat-square)](#supported-simulators)
 
@@ -168,7 +168,7 @@ The portable `win64` ZIP bundles `AkiEFBBridge.exe`, the Node.js runtime, `AkiEF
 
 - **Prerequisites**: Windows 10/11 (x64), MSFS 2020/2024 or X-Plane 12 (`12.1.1+`), a free [SimBrief](https://www.simbrief.com/) Pilot ID, and an iPad/tablet (Safari recommended) or desktop browser on the same Wi-Fi network.
 
-1. Download **`AkiEFB-0.16.0-win64.zip`** (or latest) from [**GitHub Releases**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest).
+1. Download **`AkiEFB-0.18.0-win64.zip`** (or latest) from [**GitHub Releases**](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest).
 2. Extract the entire archive to a writable folder (keep all subdirectories together).
 3. Double-click **`AkiEFBBridge.exe`** and accept the first-launch User Agreement.
 4. In Bridge **Settings → Accounts**, enter your **SimBrief Pilot ID** (and optional **VATSIM CID** to filter out ownship traffic).
@@ -240,7 +240,7 @@ AkiEFB/
 │   └── release/            # Portable win64 build, internal manifest generator & release planner
 ├── cloud/                  # Optional standalone operator-hosted encrypted Cloud backup service
 ├── docs/                   # Operational, integration & setup guides + UI screenshots
-├── test/                   # Automated test suite (93 test files, 627 passing tests)
+├── test/                   # Automated test suite (98 test files, 684 passing tests)
 └── .github/workflows/      # Windows CI dry-run & automated portable release publishing (release.yml)
 ```
 
@@ -249,7 +249,7 @@ AkiEFB/
 ## Testing & Contributing
 
 ```powershell
-# Run the full test suite (627 tests across 93 test files, including C# Bridge tests)
+# Run the full test suite (684 tests across 98 test files, including C# Bridge tests)
 npm test
 
 # Run a single test file directly
