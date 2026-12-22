@@ -48,19 +48,26 @@ export function setupDepartureOptions(form,prefix='dep') {
   function render() {
     if(!active)return;
     const source=fields.get(active).source;
+    const currentValue=active.value.trim().toUpperCase();
     choices=[...source.options].filter(option=>!option.disabled && (!query || `${option.value} ${option.label}`.toUpperCase().includes(query.toUpperCase())));
+    let matchedIndex=-1;
     popup.replaceChildren(...choices.map((option,index)=>{
+      const isSelected=Boolean(currentValue) && option.value.trim().toUpperCase()===currentValue;
+      if(isSelected && matchedIndex<0)matchedIndex=index;
       const button=document.createElement('button');
       button.type='button';button.tabIndex=-1;button.id=`${prefix}-option-${index}`;
-      button.setAttribute('role','option');button.setAttribute('aria-selected','false');
+      button.setAttribute('role','option');button.setAttribute('aria-selected',String(isSelected));
       button.textContent=option.label===option.value?option.value:`${option.value} · ${option.label}`;
       button.addEventListener('click',()=>choose(index));
       return button;
     }));
     if(!choices.length){const empty=document.createElement('span');empty.textContent='No options';popup.append(empty);}
     popup.hidden=false;active.setAttribute('aria-expanded','true');
-    active.removeAttribute('aria-activedescendant');selected=-1;
+    selected=matchedIndex;
+    if(selected>=0)active.setAttribute('aria-activedescendant',popup.children[selected].id);
+    else active.removeAttribute('aria-activedescendant');
     popup.scrollTop=0;position();
+    if(selected>=0)popup.children[selected]?.scrollIntoView({block:'nearest'});
   }
   function open(field) {
     if(field.disabled)return;

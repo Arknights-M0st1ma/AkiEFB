@@ -17,6 +17,24 @@ const DEG = Math.PI / 180;
 const EARTH_NM = 3440.065;
 const MIN_ZOOM = 4.2;
 const MAX_ZOOM = 13.5;
+const FIT_MIN_ZOOM = 4.5;
+const FIT_MAX_ZOOM_APP = 11.4;
+const FIT_MAX_ZOOM_PROC = 10.6;
+const FIT_ANIM_MS = 240;
+
+/** Initial great-circle true bearing in degrees (1–360) from [lon, lat] a to b. */
+export function bearingDeg(a, b) {
+  if (!a || !b) return null;
+  const [lon1, lat1] = a, [lon2, lat2] = b;
+  if (![lon1, lat1, lon2, lat2].every(Number.isFinite)) return null;
+  if (Math.abs(lon2 - lon1) < 1e-6 && Math.abs(lat2 - lat1) < 1e-6) return null;
+  const phi1 = lat1 * DEG, phi2 = lat2 * DEG;
+  const dLon = (lon2 - lon1) * DEG;
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  const raw = ((Math.atan2(y, x) / DEG) + 360) % 360;
+  return Math.round(raw) || 360;
+}
 
 /** Great-circle distance in nautical miles between [lon, lat] points. */
 export function haversineNm(a, b) {
@@ -102,10 +120,13 @@ export function collectProcedureGeometry(entry, {
 
   const segments = [];
   const fixes = [];
+  const legRows = [];
   const seenFixKey = new Set();
   const constraints = [];
   let totalNm = 0;
   let lastPt = null;
+  let depRunwayDist = null;
+  let depRunwayTrack = null;
 
   // For departure SIDs, connect from the departure end of the selected runway when available.
   if (side === 'departure' && kind === 'sid' && runwayObj?.ends?.length === 2) {
@@ -113,7 +134,9 @@ export function collectProcedureGeometry(entry, {
     const firstFix = sections.flatMap(s => s.legs).find(l => l.at)?.at;
     if (firstFix) {
       segments.push({ pts: [depEnd, firstFix], approximate: Boolean(entry.runwayLink?.approximate) });
-      totalNm += haversineNm(depEnd, firstFix);
+      depRunwayDist = haversineNm(depEnd, firstFix);
+      depRunwayTrack = bearingDeg(depEnd, firstFix);
+      totalNm += depRunwayDist;
       lastPt = depEnd;
     }
   }
@@ -123,13 +146,23 @@ export function collectProcedureGeometry(entry, {
     for (let i = 0; i < section.legs.length; i++) {
       const leg = section.legs[i];
       if (!leg.at) continue;
+      let segDist = null;
+      let segTrack = null;
       if (sectionPrev && (leg.connect !== false || i === 0)) {
         const same = Math.abs(sectionPrev[0] - leg.at[0]) < 1e-5 && Math.abs(sectionPrev[1] - leg.at[1]) < 1e-5;
         if (!same) {
           const pts = leg.arc ? sampleArcLeg(sectionPrev, leg.at, leg.arc) : [sectionPrev, leg.at];
           segments.push({ pts, approximate: false });
-          for (let j = 1; j < pts.length; j++) totalNm += haversineNm(pts[j - 1], pts[j]);
+          let d = 0;
+          for (let j = 1; j < pts.length; j++) d += haversineNm(pts[j - 1], pts[j]);
+          totalNm += d;
+          segDist = d;
+          segTrack = bearingDeg(sectionPrev, leg.at);
         }
+      }
+      if (segDist == null && legRows.length === 0 && depRunwayDist != null) {
+        segDist = depRunwayDist;
+        segTrack = depRunwayTrack;
       }
       sectionPrev = leg.at;
       lastPt = leg.at;
@@ -146,6 +179,16 @@ export function collectProcedureGeometry(entry, {
             ident, at: leg.at, flyover: Boolean(leg.flyover),
             altText, spdText, altRows, speedRow,
           });
+          legRows.push({
+            ident,
+            type: String(leg.type || '').trim().toUpperCase(),
+            flyover: Boolean(leg.flyover),
+            curved: Boolean(leg.arc),
+            distNm: segDist != null && segDist >= 0.05 ? Math.round(segDist * 10) / 10 : null,
+            trackDeg: segTrack,
+            altText,
+            spdText,
+          });
         }
         if (altText || spdText) constraints.push({ ident, altText, spdText });
       }
@@ -159,6 +202,16 @@ export function collectProcedureGeometry(entry, {
     if (dist > 0.15 && dist < 12) {
       segments.push({ pts: [lastPt, thr], approximate: false });
       totalNm += dist;
+      legRows.push({
+        ident: `RW${runwayObj.ident}`,
+        type: 'THR',
+        flyover: false,
+        curved: false,
+        distNm: Math.round(dist * 10) / 10,
+        trackDeg: bearingDeg(lastPt, thr),
+        altText: '',
+        spdText: '',
+      });
     }
   }
 
@@ -195,6 +248,7 @@ export function collectProcedureGeometry(entry, {
     missedHoldings,
     missedFixes,
     fixes,
+    legRows,
     distanceNm: hasGeometry && totalNm > 0 ? Math.round(totalNm * 10) / 10 : null,
     constraints,
     endpointIdent,
@@ -394,6 +448,113 @@ function readMapPalette() {
   };
 }
 
+function geomSignature(geom) {
+  if (!geom?.hasGeometry) return '';
+  const segs = geom.segments ?? [];
+  const fixes = geom.fixes ?? [];
+  const firstPt = segs[0]?.pts?.[0] ?? fixes[0]?.at ?? null;
+  const lastSeg = segs.at(-1);
+  const lastPt = lastSeg?.pts?.at(-1) ?? fixes.at(-1)?.at ?? null;
+  const fmt = p => (p ? `${p[0].toFixed(3)},${p[1].toFixed(3)}` : '');
+  return `${segs.length}:${fixes.length}:${Math.round((geom.distanceNm ?? 0) * 10)}:${fmt(firstPt)}:${fmt(lastPt)}`;
+}
+
+/**
+ * Compute camera { lat, lon, zoom } that fits the currently previewed procedure
+ * (or active/overview procedure when no preview is active) inside safe chrome margins,
+ * excluding inactive ghost routes and clamping short/long spans sensibly.
+ */
+export function computeProcedureFitView(state, { width, height }) {
+  if (!width || !height) return null;
+  const pts = [];
+  const add = pt => {
+    if (pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) pts.push(pt);
+  };
+  const rwy = (state.runways ?? []).find(r => r.ident === state.selectedRunway);
+  if (rwy?.ends) { add(rwy.ends[0]); add(rwy.ends[1]); }
+  else if (state.airport && Number.isFinite(state.airport.lon) && Number.isFinite(state.airport.lat)) {
+    add([state.airport.lon, state.airport.lat]);
+  }
+
+  const addGeom = g => {
+    if (!g) return;
+    for (const seg of g.segments ?? []) for (const p of seg.pts) add(p);
+    for (const fix of g.fixes ?? []) add(fix.at);
+  };
+
+  const isApp = state.stage === 'app' || state.stage === 'via';
+  const hasPreview = Boolean(state.previewGeom?.hasGeometry);
+
+  if (hasPreview) {
+    // Frame the full previewed procedure + runway/ILS context without zooming out for inactive/ghost tracks.
+    addGeom(state.previewGeom);
+    if (isApp && state.ilsFeather) {
+      add(state.ilsFeather.origin);
+      add(state.ilsFeather.end1);
+      add(state.ilsFeather.end2);
+    }
+  } else {
+    // Active / overview framing when no distinct preview is active.
+    addGeom(state.activeGeom);
+    if (isApp && state.ilsFeather) {
+      add(state.ilsFeather.origin);
+      add(state.ilsFeather.end1);
+      add(state.ilsFeather.end2);
+    }
+    if (!isApp && state.anchor && Number.isFinite(state.anchor.lon) && Number.isFinite(state.anchor.lat)) {
+      add([state.anchor.lon, state.anchor.lat]);
+    }
+    if (pts.length < 2 && state.ofpRoute?.length) {
+      const originPt = state.airport ? [state.airport.lon, state.airport.lat] : null;
+      const nearby = originPt
+        ? state.ofpRoute.filter(p => haversineNm([p.lon, p.lat], originPt) <= 120)
+        : state.ofpRoute.slice(0, 6);
+      for (const p of nearby) add([p.lon, p.lat]);
+    }
+  }
+  if (!pts.length) return null;
+
+  const refLon = pts[0][0];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [rawLon, lat] of pts) {
+    const lon = wrapNear(rawLon, refLon);
+    const p = project(lat, lon, 0);
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+  const mid = unproject(midX, midY, 0);
+
+  // Edge safe padding clears top legend/tools, side waypoint callouts, and desktop bottom compare dock.
+  const padLeft = Math.max(44, width * 0.11);
+  const padRight = Math.max(48, width * 0.12);
+  const padTop = 58;
+  const padBottom = state.showCompareDock ? 98 : 52;
+  const availW = Math.max(100, width - padLeft - padRight);
+  const availH = Math.max(90, height - padTop - padBottom);
+
+  // Prevent very short transitions / runway-only views from over-zooming into blank space.
+  const minSpanNm = isApp ? 14 : 24;
+  const minSpanWorld = (minSpanNm / (360 * 60 * Math.max(0.15, Math.cos(mid.lat * DEG)))) * TILE;
+  const spanX = Math.max(maxX - minX, minSpanWorld);
+  const spanY = Math.max(maxY - minY, minSpanWorld);
+
+  const zoomX = Math.log2(availW / spanX);
+  const zoomY = Math.log2(availH / spanY);
+  const maxFitZoom = isApp ? FIT_MAX_ZOOM_APP : FIT_MAX_ZOOM_PROC;
+  const zoom = Math.max(FIT_MIN_ZOOM, Math.min(maxFitZoom, Math.min(zoomX, zoomY) - 0.12));
+
+  const biasX = (padRight - padLeft) / 2;
+  const biasY = (padBottom - padTop) / 2;
+  const cAt = project(mid.lat, mid.lon, zoom);
+  const shifted = unproject(cAt.x + biasX, cAt.y + biasY, zoom);
+  return { lat: Math.max(-85, Math.min(85, shifted.lat)), lon: shifted.lon, zoom };
+}
+
 /**
  * Interactive procedure comparison map backed by the offline Natural Earth 10m SVG basemap
  * (`createChartBasemap`) and transparent Canvas 2D overlay using MAP Web Mercator & ICAO symbology.
@@ -419,12 +580,21 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
   let view = { lat: 35.55, lon: 139.78, zoom: 8.5 };
   let center = project(view.lat, view.lon, view.zoom);
   let userTransformed = false;
+  let hasInitialFit = false;
   let width = 0, height = 0, dpr = 1;
   let raf = 0;
+  let animRaf = 0;
 
   const pointers = new Map();
   let lastPinchDist = null;
   let lastDragPos = null;
+
+  function cancelAnimation() {
+    if (animRaf) {
+      cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    }
+  }
 
   function screen(lon, lat) {
     const at = project(lat, wrapNear(lon, view.lon), view.zoom);
@@ -442,90 +612,55 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
   }
 
   function computeFitView() {
-    if (!width || !height) return null;
-    const pts = [];
-    const add = pt => {
-      if (pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) pts.push(pt);
-    };
-    const rwy = state.runways.find(r => r.ident === state.selectedRunway);
-    if (rwy?.ends) { add(rwy.ends[0]); add(rwy.ends[1]); }
-    else if (state.airport && Number.isFinite(state.airport.lon) && Number.isFinite(state.airport.lat)) {
-      add([state.airport.lon, state.airport.lat]);
-    }
-
-    const addGeom = g => {
-      if (!g) return;
-      for (const seg of g.segments ?? []) for (const p of seg.pts) add(p);
-      for (const fix of g.fixes ?? []) add(fix.at);
-    };
-
-    const isApp = state.stage === 'app' || state.stage === 'via';
-    addGeom(state.activeGeom);
-    addGeom(state.previewGeom);
-    if (isApp && state.ilsFeather) {
-      add(state.ilsFeather.origin);
-      add(state.ilsFeather.end1);
-      add(state.ilsFeather.end2);
-    }
-    if (!isApp && state.anchor && Number.isFinite(state.anchor.lon) && Number.isFinite(state.anchor.lat)) {
-      add([state.anchor.lon, state.anchor.lat]);
-    }
-    if (pts.length < 2 && state.ofpRoute.length) {
-      const originPt = state.airport ? [state.airport.lon, state.airport.lat] : null;
-      const nearby = originPt
-        ? state.ofpRoute.filter(p => haversineNm([p.lon, p.lat], originPt) <= 120)
-        : state.ofpRoute.slice(0, 6);
-      for (const p of nearby) add([p.lon, p.lat]);
-    }
-    if (!pts.length) return null;
-
-    const refLon = pts[0][0];
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const [rawLon, lat] of pts) {
-      const lon = wrapNear(rawLon, refLon);
-      const p = project(lat, lon, 0);
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-    }
-
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-    const mid = unproject(midX, midY, 0);
-    const padX = Math.max(46, width * 0.14);
-    const padTop = 50;
-    const padBottom = state.showCompareDock ? 88 : 48;
-    const availW = Math.max(110, width - padX * 2);
-    const availH = Math.max(110, height - padTop - padBottom);
-
-    // Ensure minimum geographic span so single-point or short approach views aren't overly zoomed in.
-    const minSpanNm = isApp ? 14 : 26;
-    const minSpanWorld = minSpanNm / (360 * 60 * Math.max(0.15, Math.cos(mid.lat * DEG))) * TILE;
-    const spanX = Math.max(maxX - minX, minSpanWorld);
-    const spanY = Math.max(maxY - minY, minSpanWorld);
-
-    const zoomX = Math.log2(availW / spanX);
-    const zoomY = Math.log2(availH / spanY);
-    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min(zoomX, zoomY) - 0.12));
-
-    // Shift center slightly south when bottom compare bar overlays the canvas.
-    const bottomBiasPx = (padBottom - padTop) / 2;
-    const cAt = project(mid.lat, mid.lon, zoom);
-    const shifted = unproject(cAt.x, cAt.y + bottomBiasPx, zoom);
-    return { lat: Math.max(-85, Math.min(85, shifted.lat)), lon: shifted.lon, zoom };
+    return computeProcedureFitView(state, { width, height });
   }
 
-  function fit(force = true) {
+  function animateTo(target, { animate = true } = {}) {
+    cancelAnimation();
+    const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const targetLon = wrapNear(target.lon, view.lon);
+    const closeEnough = Math.abs(target.lat - view.lat) < 1e-4
+      && Math.abs(targetLon - view.lon) < 1e-4
+      && Math.abs(target.zoom - view.zoom) < 0.01;
+    if (!animate || !hasInitialFit || reduceMotion || closeEnough) {
+      view = target;
+      hasInitialFit = true;
+      scheduleDraw();
+      return;
+    }
+    const start = { lat: view.lat, lon: view.lon, zoom: view.zoom };
+    const startTime = performance.now();
+    const step = now => {
+      const t = Math.min(1, (now - startTime) / FIT_ANIM_MS);
+      const ease = 1 - (1 - t) ** 3;
+      view = {
+        lat: start.lat + (target.lat - start.lat) * ease,
+        lon: start.lon + (targetLon - start.lon) * ease,
+        zoom: start.zoom + (target.zoom - start.zoom) * ease,
+      };
+      draw();
+      if (t < 1) {
+        animRaf = requestAnimationFrame(step);
+      } else {
+        animRaf = 0;
+        view = target;
+        draw();
+      }
+    };
+    animRaf = requestAnimationFrame(step);
+  }
+
+  function fit(force = true, { animate = true } = {}) {
     if (!force && userTransformed) return;
     const next = computeFitView();
     if (!next) return;
-    view = next;
     if (force) userTransformed = false;
-    scheduleDraw();
+    animateTo(next, { animate });
   }
 
   function zoomBy(deltaZoom, cx = width / 2, cy = height / 2) {
+    cancelAnimation();
     const before = unproject(center.x - width / 2 + cx, center.y - height / 2 + cy, view.zoom);
     const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom + deltaZoom));
     if (Math.abs(nextZoom - view.zoom) < 1e-4) return;
@@ -880,7 +1015,7 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
       { x: width - 134, y: 6, w: 128, h: 40 },
     ];
     if (state.showCompareDock) {
-      safeZones.push({ x: 8, y: height - 74, w: width - 16, h: 68 });
+      safeZones.push({ x: 8, y: height - 82, w: width - 16, h: 78 });
     }
     const placer = createLabelPlacer(width, height, safeZones);
 
@@ -1032,6 +1167,7 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
   function resize() {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    cancelAnimation();
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     width = Math.round(rect.width);
     height = Math.round(rect.height);
@@ -1039,7 +1175,10 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
     canvas.height = Math.round(height * dpr);
     if (!userTransformed) {
       const next = computeFitView();
-      if (next) view = next;
+      if (next) {
+        view = next;
+        hasInitialFit = true;
+      }
     }
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     draw();
@@ -1056,6 +1195,7 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
   // Pointer & wheel interaction (drag pan + cursor-anchored wheel zoom + 2-finger pinch zoom).
   function onPointerDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    cancelAnimation();
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1) {
@@ -1119,26 +1259,32 @@ export function createProcedureMap(canvas, { baseSvg = null, container = null, o
   canvas.addEventListener('wheel', onWheel, { passive: false });
 
   return {
-    setData(next, { autoFit = false } = {}) {
+    setData(next, { autoFit = false, forceFit = false, animate = true } = {}) {
       const prevRunway = state.selectedRunway;
       const prevStage = state.stage;
       const prevAirport = state.airport?.icao;
+      const prevTargetSig = `${geomSignature(state.activeGeom)}|${geomSignature(state.previewGeom)}|${state.showCompareDock ? 1 : 0}`;
       state = { ...state, ...next };
+      const nextTargetSig = `${geomSignature(state.activeGeom)}|${geomSignature(state.previewGeom)}|${state.showCompareDock ? 1 : 0}`;
       const contextChanged = prevRunway !== state.selectedRunway || prevAirport !== state.airport?.icao;
       const stageChanged = prevStage !== state.stage;
+      const geomChanged = prevTargetSig !== nextTargetSig;
       if (contextChanged) {
         userTransformed = false;
-        fit(true);
-      } else if ((autoFit || stageChanged) && !userTransformed) {
-        fit(false);
+        fit(true, { animate: false });
+      } else if (forceFit) {
+        fit(true, { animate });
+      } else if ((autoFit || stageChanged || geomChanged) && !userTransformed) {
+        fit(false, { animate });
       } else {
         scheduleDraw();
       }
     },
-    fit(force = true) { fit(force); },
+    fit(force = true, opts) { fit(force, opts); },
     zoomBy(deltaZoom) { zoomBy(deltaZoom); },
     isUserTransformed() { return userTransformed; },
     destroy() {
+      cancelAnimation();
       if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
       themeObserver.disconnect();

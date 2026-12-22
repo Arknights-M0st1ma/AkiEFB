@@ -498,8 +498,38 @@ form.addEventListener('submit', event => {
   save(document.activeElement);
 });
 form.addEventListener('focusout', event => save(event.target));
-form.addEventListener('change', event => save(event.target));
-for (const name of ['rwy', 'star', 'app']) field(name).addEventListener('input', updateSelection);
+form.addEventListener('change', event => {
+  save(event.target);
+  if (event.target.name === 'star') {
+    const curTrans = field('trans').value.trim().toUpperCase();
+    if (curTrans && curTrans !== 'NONE') {
+      const rwy = picker.runway ?? field('rwy').value.trim().toUpperCase();
+      const star = field('star').value.trim().toUpperCase();
+      const checks = arrivalChecks(airportData, { rwy, star, app: field('app').value });
+      if (star === 'NONE' || (airportData?.starProcedures && !checks.transitions.includes(curTrans))) {
+        persist({ trans: '' });
+        updateSelection();
+      }
+    }
+  } else if (event.target.name === 'app') {
+    const curVia = field('via').value.trim().toUpperCase();
+    if (curVia && curVia !== 'NONE') {
+      const app = field('app').value.trim().toUpperCase();
+      const rwy = picker.runway ?? field('rwy').value.trim().toUpperCase();
+      const appRow = (airportData?.approaches ?? []).find(row => row.label === app || (rwy && row.label === `${app} ${rwy}`));
+      if (app === 'NONE' || (appRow && !appRow.transitions.includes(curVia))) {
+        persist({ via: '' });
+        updateSelection();
+      }
+    }
+  }
+  if (['rwy', 'app', 'star', 'trans', 'via'].includes(event.target.name)) picker.syncFromForm(event.target.name);
+});
+for (const name of ['rwy', 'star', 'app']) field(name).addEventListener('input', () => {
+  updateSelection();
+  picker.syncFromForm(name);
+});
+for (const name of ['trans', 'via']) field(name).addEventListener('input', () => picker.syncFromForm(name));
 document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target && form.contains(active)) save(active);
