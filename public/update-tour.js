@@ -6,6 +6,8 @@ const highlights = [
     text: 'ARR · AUTO, METAR or TAF ETA. RWY › APP › STAR › APP VIA › STAR VIA › REVIEW. With APP, MATCH fits both ends. ENTRY fits only the route.' },
   { selector: '#chart-heading', label: 'Enroute map orientation', action: 'chart-heading',
     text: 'On MAP › ENROUTE, tap N ↑ to keep the aircraft pointing up. Tap HDG ↑ to return to north up.' },
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Map data sources', action: 'map-sources',
+    text: 'On MAP, find AIRAC in Layers. Tap the AIRPORT MAP credit to see its sources.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -133,6 +135,11 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
       // MAP can default to the airport when the aircraft is on the ground.
       if ($('chart-view').hidden) $('gm-chart').click();
       $('chart-heading').focus({ preventScroll: true });
+    }
+    if (action === 'map-sources') {
+      if ($('chart-view').hidden) $('gm-chart').click();
+      const layers = $('chart-layers-toggle');
+      if (layers.getAttribute('aria-expanded') !== 'true') layers.click();
     }
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {

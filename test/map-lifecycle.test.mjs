@@ -20,7 +20,7 @@ function runPageModule(name, context) {
 function page(name, fetch) {
   const elements = new Map();
   const element = () => ({
-    dataset: {}, value: '', hidden: true, querySelectorAll: () => [], querySelector: () => null,
+    dataset: {}, value: '', textContent: '', hidden: true, querySelectorAll: () => [], querySelector: () => null,
     setAttribute() {}, replaceChildren() {}, append() {},
   });
   const get = id => {
@@ -29,7 +29,7 @@ function page(name, fetch) {
   };
   const updates = [];
   const controls = new Proxy({ setData: (...args) => updates.push(args) }, { get: (obj, key) => obj[key] ?? (() => {}) });
-  let onView;
+  let onView, onRadarStatus;
   const context = {
     ...traffic, ...ctr, ...preferences, ...symbols, fetch, AbortController, URLSearchParams,
     setTimeout, clearTimeout, setInterval, clearInterval, TELEMETRY_EVENT: 'sample',
@@ -37,16 +37,31 @@ function page(name, fetch) {
     ResizeObserver: class { observe() {} }, window: { addEventListener() {} },
     currentLive: () => ({}), createGroundMap: () => controls, aircraftSymbols: {}, taxiwayName,
     createChartMap: options => { onView = options.onView; return controls; },
-    createChartWeather: () => controls, createChartRadar: () => controls,
+    createChartWeather: () => controls, createChartRadar: options => { onRadarStatus = options.onStatus; return controls; },
   };
   runPageModule(name + '-ui', context);
   get(name + '-view').hidden = false;
-  return { get, onView, updates, ...context };
+  return { get, onView, onRadarStatus, updates, ...context };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-test('returning to a loaded chart during a zoom cancels the obsolete request and restores AIRAC status', async t => {
+test('provider links stay with their map while dynamic status and AIRAC stay out of the credit lines', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const chart = html.match(/<div class="chart-credit">([\s\S]*?)<\/div>/)[1];
+  const ground = html.match(/<details class="gm-footer"[^>]*>([\s\S]*?)<\/details>/)[1];
+  assert.match(chart, /Natural Earth/);
+  assert.doesNotMatch(chart, /chart-data-state|chart-airac|role="status"/);
+  assert.doesNotMatch(ground.split('</summary>')[0], /gm-detail-state|role="status"/);
+  for (const url of ['https://www.rainviewer.com/', 'https://open-meteo.com/', 'https://creativecommons.org/licenses/by/4.0/']) {
+    assert.ok(chart.includes('href="' + url + '"'), url);
+  }
+  for (const url of ['https://openfreemap.org/', 'https://openmaptiles.org/', 'https://www.openstreetmap.org/copyright']) {
+    assert.ok(ground.includes('href="' + url + '"'), url);
+  }
+});
+
+test('zoom, incomplete layers and returning to cached bounds never replace attribution with progress', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0, pending;
   const { get, onView } = page('chart', async (url, { signal }) => {
@@ -55,19 +70,75 @@ test('returning to a loaded chart during a zoom cancels the obsolete request and
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
   });
   const status = get('chart-data-state');
+  let changes = 0;
+  Object.defineProperty(status, 'textContent', { get: () => '', set: () => changes++ });
   onView({ west: 5 });
   t.mock.timers.tick(200);
   await flush();
-  assert.equal(status.textContent, 'AIRAC 2612 · Zoom in for full detail');
+  assert.equal(get('chart-airac').textContent, 'AIRAC 2612');
   onView({ west: 6 });
   t.mock.timers.tick(200);
-  assert.equal(status.textContent, 'Loading layers…');
+  assert.equal(changes, 0);
   onView({ west: 5 });
   t.mock.timers.tick(500);
   await flush();
   assert.equal(pending.aborted, true);
-  assert.equal(status.textContent, 'AIRAC 2612 · Zoom in for full detail');
+  assert.equal(get('chart-airac').textContent, 'AIRAC 2612');
   assert.equal(calls, 2);
+  assert.equal(changes, 0);
+});
+
+test('the layer warning survives retries and clears on a cache hit or valid response', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { get, onView, getChartAirac } = page('chart', async url => {
+    const west = new URL(url, 'http://localhost').searchParams.get('west');
+    if (west === '2') throw new Error('Failed to fetch');
+    if (west === '3') return Response.json({ status: 'missing' });
+    return Response.json({ status: 'ready', layers: {}, airac: '2611', incomplete: [] });
+  });
+  const warning = get('chart-data-state');
+  const load = async west => {
+    onView({ west });
+    t.mock.timers.tick(200);
+    await flush();
+  };
+  await load(1);
+  await load(2);
+  assert.equal(warning.textContent, 'EFB service connection lost');
+  assert.equal(getChartAirac(), '2611');
+  onView({ west: 2 });
+  assert.equal(warning.textContent, 'EFB service connection lost');
+  await load(1);
+  assert.equal(warning.textContent, '');
+  await load(3);
+  assert.match(warning.textContent, /Install Little Navmap/);
+  assert.equal(get('chart-airac').textContent, '');
+  await load(1);
+  assert.equal(warning.textContent, '');
+  assert.equal(get('chart-airac').textContent, 'AIRAC 2611');
+});
+
+test('only an actual radar source or label change writes credits, including fallback and recovery', () => {
+  const { get, onRadarStatus } = page('chart', () => {});
+  const radar = get('chart-radar-credit'), gfs = get('chart-gfs-credit');
+  let writes = 0;
+  for (const [element, key] of [[radar, 'textContent'], [radar, 'hidden'], [gfs, 'hidden']]) {
+    let value = element[key];
+    Object.defineProperty(element, key, { get: () => value, set: next => { writes++; value = next; } });
+  }
+  const rain = { enabled: true, mode: 'rainviewer', label: 'Radar © RainViewer' };
+  onRadarStatus(rain);
+  const initial = writes;
+  for (let i = 0; i < 50; i++) onRadarStatus(rain);
+  assert.equal(writes, initial);
+  assert.equal(radar.textContent, rain.label);
+  assert.ok(!radar.hidden && gfs.hidden);
+  onRadarStatus({ enabled: true, mode: 'gfs' });
+  assert.ok(radar.hidden && !gfs.hidden);
+  onRadarStatus(rain);
+  assert.ok(!radar.hidden && gfs.hidden);
+  onRadarStatus({ enabled: false, mode: 'off' });
+  assert.ok(radar.hidden && gfs.hidden);
 });
 
 test('an airport with no moving traffic polls once on entry, stops when hidden and resumes on return', async t => {
@@ -116,6 +187,8 @@ test('airport detail appears after the basic map and cannot overwrite a newer ai
   assert.equal(updates.at(-1)[0].layout, undefined);
   t.mock.timers.tick(501);
   assert.equal(get('gm-detail-state').hidden, false);
+  assert.equal(get('gm-attribution').textContent, 'Little Navmap');
+  assert.equal(get('gm-source').textContent, 'Little Navmap AIRAC TEST');
   assert.equal(get('gm-taxi-source').textContent, '—');
   assert.equal(get('gm-stand-source').textContent, 'Little Navmap');
   get('gm-info').open = true;
@@ -158,14 +231,15 @@ test('airport source details distinguish bundled stands from missing data and re
   });
   refreshGround({ icao: 'TEST' });
   await flush();
-  assert.equal(get('gm-attribution').textContent, '© OpenStreetMap · AIRAC 2611');
+  assert.equal(get('gm-attribution').textContent, '© OpenStreetMap contributors');
   assert.equal(get('gm-taxi-source').textContent, '—');
   assert.equal(get('gm-stand-source').textContent, 'OpenStreetMap');
   assert.equal(get('gm-tile-credit').hidden, true);
   assert.equal(get('gm-osm-credit').hidden, false);
   refreshGround({ icao: 'NEXT' });
   await flush();
-  assert.equal(get('gm-attribution').textContent, 'Little Navmap AIRAC 2611');
+  assert.equal(get('gm-attribution').textContent, 'Little Navmap');
+  assert.equal(get('gm-source').textContent, 'Little Navmap AIRAC 2611');
   assert.equal(get('gm-osm-credit').hidden, true);
   assert.equal(get('gm-stand-source').textContent, '—');
   suspendGround();

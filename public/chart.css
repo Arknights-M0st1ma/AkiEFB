@@ -1,6 +1,7 @@
 .chart-view {
   --chart-font-sans:'Bahnschrift','DIN Alternate','Roboto Condensed','Arial Narrow','EFB Sans',sans-serif;
   --chart-font-num:'EFB Mono','Bahnschrift',ui-monospace,monospace;
+  --credit-bottom:10px;
   --chart-route-width:clamp(230px,25vw,320px);
   --chart-route-motion:240ms cubic-bezier(.2,.75,.25,1);
   --chart-water:#d7e6ee;
@@ -114,7 +115,7 @@
 }
 .chart-view[data-vfr="true"]:not([data-theme="night"]) {--basemap-land:#dfe6cd}
 .chart-view[data-vfr="true"][data-theme="night"] {--basemap-land:#22302d}
-.chart-map,.chart-toolbar,.chart-tools,.chart-inspect,.chart-credit,.chart-empty {grid-area:1/1}
+.chart-map,.chart-toolbar,.chart-tools,.chart-inspect,.chart-credit,.chart-data-state,.chart-empty {grid-area:1/1}
 .chart-map {position:relative;z-index:0;isolation:isolate;overflow:hidden;touch-action:none;cursor:grab}
 .chart-map:active {cursor:grabbing}
 .chart-map .map-scene>* {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -124,7 +125,7 @@
 .chart-base-land {fill:var(--basemap-land)}
 use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin:round}
 .chart-base-lakes {fill:var(--basemap-lake)}
-.chart-toolbar,.chart-route-toggle,.chart-tools,.chart-inspect,.chart-credit,.chart-empty {z-index:1}
+.chart-toolbar,.chart-route-toggle,.chart-tools,.chart-inspect,.chart-credit,.chart-data-state,.chart-empty {z-index:1}
 .chart-toolbar {display:flex;flex-wrap:wrap;align-items:center;gap:6px;place-self:start;margin:10px;max-width:calc(100% - 110px)}
 .map-mode-switch {
   display:flex;align-items:center;gap:4px;padding:4px;
@@ -150,7 +151,10 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
   width:17px;height:17px;flex:none;fill:none;stroke:currentColor;
   stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;
 }
-.chart-view .chart-credit {margin-bottom:70px}
+/* Reserve room for the mode switch even when the route drawer opens. */
+@media (max-width:1100px) {
+  .chart-view {--credit-bottom:74px}
+}
 /* Keep the source control beside the mode switch whenever both fit. */
 @media (min-width:731px) and (max-width:920px) {
   .gm-view .gm-info-panel {bottom:calc(72px - var(--gm-inset))}
@@ -227,6 +231,7 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
 .chart-layer-heading {
   padding:0 2px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
 }
+#chart-airac {float:right;font-weight:500;letter-spacing:0}
 .chart-layer-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
 .chart-layer-grid label {
   display:flex;align-items:center;gap:7px;min-height:33px;padding:0 8px;
@@ -470,14 +475,30 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
   width:100%;font-size:11px;color:#b91c1c;line-height:1.3;
 }
 .chart-view[data-theme="night"] .chart-inspect-tune-msg {color:#fca5a5}
-.chart-credit,.chart-empty {
-  border-radius:4px;padding:4px 7px;background:var(--chart-chrome);color:#e7eff7;
-  font-family:var(--chart-font-sans);font-size:11.5px;font-variant-numeric:tabular-nums;pointer-events:none;
+.chart-credit {
+  place-self:end start;margin:0 0 var(--credit-bottom) 10px;pointer-events:none;
+  display:grid;grid-template-columns:max-content 136px;white-space:nowrap;
+  font:400 10.5px/16px 'EFB Sans',Arial,sans-serif;
+  color:color-mix(in srgb,var(--chart-ink) 87%,var(--chart-box-bg));
 }
-.chart-credit {place-self:end start;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px;max-width:calc(100% - 95px)}
-.chart-credit span:empty,.chart-radar-credit[hidden] {display:none}
-.chart-radar-credit {padding-left:8px;border-left:1px solid #ffffff38;color:#a9dcff;font-weight:600}
-.chart-empty {place-self:center;padding:8px 12px;font-size:13px}
+.chart-credit>* {
+  padding:0 5px;text-align:center;background:color-mix(in srgb,var(--chart-box-bg) 80%,transparent);
+}
+.chart-credit>:first-child {border-radius:3px 0 0 3px}
+.chart-credit:has(>[hidden]+[hidden])>:first-child {border-radius:3px}
+.chart-credit>:not(:first-child) {border-radius:0 3px 3px 0;border-left:1px solid color-mix(in srgb,var(--chart-ink) 22%,transparent)}
+.chart-credit a {pointer-events:auto;color:inherit;text-underline-offset:2px;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent)}
+.chart-credit a:is(:hover,:focus-visible) {text-decoration-color:currentColor}
+.chart-data-state {
+  place-self:end start;margin:0 10px max(76px,calc(var(--credit-bottom) + 22px));
+  max-width:calc(100% - 94px);padding:4px 7px;border-radius:4px;
+  background:var(--panel);color:var(--text);font-size:12px;pointer-events:none;
+}
+.chart-data-state:empty {display:none}
+.chart-empty {
+  place-self:center;border-radius:4px;padding:8px 12px;background:var(--chart-chrome);color:#e7eff7;
+  font-family:var(--chart-font-sans);font-size:13px;font-variant-numeric:tabular-nums;pointer-events:none;
+}
 .chart-view[data-aircraft="true"] .chart-empty {display:none}
 @media (max-width:900px) {
   .chart-view[data-route-open="true"] .chart-tools {margin-bottom:68px}

@@ -92,6 +92,21 @@ test('a checklist tour replay from a different page opens DASH and then the chec
   assert.deepEqual(calls, ['DASH', 'CHECKLIST']);
 });
 
+test('the source tour opens Layers in ENROUTE even when MAP initially shows the airport', t => {
+  const { el, dialog } = fixture(t);
+  el('chart-view').hidden = true;
+  el('gm-chart').click = () => { el('chart-view').hidden = false; };
+  el('chart-layers-toggle').getAttribute = () => 'false';
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  for (let i = 0; i < 8 && dialog.open && !el('tour-copy').textContent.includes('AIRAC'); i++) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  assert.match(el('tour-copy').textContent, /AIRAC.*Layers.*AIRPORT MAP/);
+  el('tour-target').onclick();
+  assert.equal(el('chart-view').hidden, false);
+  assert.equal(el('chart-layers-toggle').clicked, true);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);

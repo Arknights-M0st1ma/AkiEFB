@@ -462,7 +462,7 @@
           </div>
         </div>
         <div class="chart-layer-group">
-          <span class="chart-layer-heading">Airways &amp; Nav</span>
+          <span class="chart-layer-heading">Airways &amp; Nav <span id="chart-airac"></span></span>
           <div class="chart-layer-grid">
             <label><input type="checkbox" value="high"><i class="chart-key high"></i><span>High AWY</span></label>
             <label><input type="checkbox" value="low"><i class="chart-key low"></i><span>Low AWY</span></label>
@@ -564,7 +564,15 @@
     <dl id="chart-inspect-rows" class="chart-inspect-rows"></dl>
     <div id="chart-inspect-actions" class="chart-inspect-actions" hidden></div>
   </aside>
-  <div class="chart-credit"><span>Natural Earth</span><span id="chart-data-state" role="status"></span><span id="chart-radar-credit" class="chart-radar-credit" hidden></span></div>
+  <div class="chart-credit">
+    <span>Natural Earth</span>
+    <a id="chart-radar-credit" href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer" hidden>Radar © RainViewer</a>
+    <span id="chart-gfs-credit" hidden>
+      <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" title="Interpolated GFS precipitation forecast" aria-label="Interpolated GFS precipitation from Open-Meteo">GFS · Open-Meteo</a>
+      <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" title="CC BY 4.0">CC BY</a>
+    </span>
+  </div>
+  <div id="chart-data-state" class="chart-data-state" role="status"></div>
   <p id="chart-empty" class="chart-empty" role="status">No active flight plan</p>
   <div class="map-mode-switch" role="group" aria-label="Map mode">
     <button id="chart-mode-enroute" class="map-mode-btn" type="button" aria-pressed="true">
@@ -642,10 +650,10 @@
     <summary id="gm-info-toggle" title="Airport and map sources">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.3"/></svg>
       <span id="gm-attribution"></span>
-      <span id="gm-detail-state" role="status" hidden>Loading airport detail…</span>
     </summary>
     <section class="gm-info-panel" aria-labelledby="gm-state">
       <h1 id="gm-state"></h1>
+      <span id="gm-detail-state" role="status" hidden>Loading airport detail…</span>
       <div id="gm-sources">
         <dl>
           <dt>Navdata</dt><dd id="gm-source"></dd>
