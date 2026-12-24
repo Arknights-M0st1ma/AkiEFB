@@ -217,6 +217,22 @@ export function renderLive(p,snapshot,fresh) {
   $('aircraft-eta').title=active?(live.estimateExpired?'OFP forecast elapsed; no new ETA available':live.etaSource):'SimBrief estimate · gate arrival';
   $('aircraft-etd').title=active?live.etdSource:'SimBrief estimate · off-block';
   $('aircraft-delay').title='Scheduled IN − estimated IN · HH:MM';
+  const routeFuel=active ? snapshot.routeEstimates?.efob : null;
+  const projected=Number.isFinite(routeFuel);
+  const plannedFuel=p?.planned.fuel?.landing, alternate=p?.planned.fuel?.alternate;
+  const landingFuel=projected ? routeFuel : plannedFuel;
+  const alternateFuel=value=>Number.isFinite(value) && Number.isFinite(alternate) ? value-alternate : null;
+  for (const [id,amount,planned] of [
+    ['airport-efob',landingFuel,plannedFuel],
+    ['airport-alternate-efob',alternateFuel(landingFuel),alternateFuel(plannedFuel)],
+  ]) {
+    const cell=$(id);
+    if(!cell || (!projected && cell.dataset.xp !== 'true'))continue;
+    const revised=projected && Number.isFinite(amount);
+    cell.textContent=mass(amount);
+    cell.title=revised ? 'EFB route estimate · OFP ' + mass(planned) : 'OFP estimate';
+    markXp(cell,revised);
+  }
   const suffix=unit==='kg'?' T':unit==='lb'?' klb':'';
   const fuelKg=active?snapshot.latest.fuelKg:null;
   const fuel=kgToUnit(fuelKg);
@@ -466,8 +482,12 @@ export function showCtrEntryPopup(prediction, durationMs = CTR_POPUP_DISMISS_MS)
   scheduleCtrPopupDismiss(durationMs);
 }
 
-function planRouteCoords(plan) {
-  const navlog = plan?.planned?.navlog;
+export function planRouteCoords(plan, snapshot) {
+  // During a shortcut the sector predictor must not probe the skipped detour.
+  const direct = snapshot?.navlog?.route?.direct && snapshot.routeEstimates;
+  const navlog = direct
+    ? [snapshot.latest, ...direct.rows.filter(row => Number.isFinite(row.remainingLegNm))]
+    : plan?.planned?.navlog;
   if (!Array.isArray(navlog) || !navlog.length) return [];
   return navlog
     .filter(fix => Number.isFinite(fix?.latitude) && Number.isFinite(fix?.longitude))
@@ -499,7 +519,7 @@ function renderCtrEntryAlert(p, snapshot, fresh) {
 
   const { sectors } = getCachedCtrSectors();
   if (!sectors.length) return;
-  const prediction = ctrEntryTracker.observe(latest, sectors, planRouteCoords(p), Date.now());
+  const prediction = ctrEntryTracker.observe(latest, sectors, planRouteCoords(p, snapshot), Date.now());
   if (prediction) showCtrEntryPopup(prediction);
 }
 function renderFlightStatus(p,snapshot,live,active,fresh) {
@@ -509,8 +529,11 @@ function renderFlightStatus(p,snapshot,live,active,fresh) {
   markXp('flight-status-link',active);
   text('flight-status-phase',flightPhase(p,live,snapshot?.latest,active));
   markXp('flight-status-phase',active);
-  const distNm=active && Number.isFinite(live.distanceNm)?Math.round(live.distanceNm):null;
+  const remaining=active ? snapshot.routeEstimates?.remainingNm : null;
+  const distNm=Number.isFinite(remaining) ? Math.round(remaining)
+    : active && Number.isFinite(live.distanceNm) ? Math.round(live.distanceNm) : null;
   text('flight-status-dist',distNm!=null?`${distNm.toLocaleString('en-US')} NM`:'—');
+  $('flight-status-dist').title=Number.isFinite(remaining) ? 'EFB route distance remaining' : 'Direct distance to destination';
   markXp('flight-status-dist',distNm!=null);
   const gsKt=active && Number.isFinite(snapshot?.latest?.groundSpeedMps)?Math.round(snapshot.latest.groundSpeedMps*1.943844):null;
   text('flight-status-gs',gsKt!=null?`${gsKt} kt`:'—');

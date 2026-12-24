@@ -1,5 +1,9 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Direct to a waypoint', action: 'enroute',
+    text: 'On MAP, tap a fix ahead and choose DIRECT TO. This updates LOG. Set your FMS separately.' },
+  { selector: '.bottom-nav [data-view="plan"]', label: 'Track your shortcut',
+    text: 'Check SKIPPED fixes and the new ETA in LOG. Tap EFB DCT × to cancel before reaching the target.' },
   { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
     text: 'Open CHECKLIST on DASH. Check the matched aircraft or switch among 16 Airbus, Boeing and E-Jets packs, including 747 freighters.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures and ATIS',
@@ -130,6 +134,7 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     control.focus({ preventScroll: true });
     control.click();
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
+    if (action === 'enroute' && $('chart-view').hidden) $('gm-chart')?.click();
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);

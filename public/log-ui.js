@@ -1,7 +1,8 @@
-import { currentLive } from '/efficiency-ui.js';
+import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
+import { directUnavailable, sendRouteAction } from '/route-execution.js';
 import { markXp, simulatorLabel } from '/data-source.js';
 import { formatLocalTime } from '/local-time.js';
-import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, actualNavlogValues, effectiveRecord, coordinate, kgToPlan, planToKg } from '/navlog-model.js';
+import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, canDirectTo, validPosition, actualNavlogValues, effectiveRecord, coordinate, kgToPlan, planToKg } from '/navlog-model.js';
 import { arrivalSummary } from '/navlog-procedures.js';
 const $=id=>document.getElementById(id),finite=Number.isFinite;
 const esc=value=>String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,17 +16,21 @@ const delta=seconds=>finite(seconds)?`${seconds>0?'+':seconds<0?'−':''}${Math.
 const fl=altitude=>finite(altitude)?`<span class="log-fl"><small>FL</small><b>${String(Math.round(altitude/100)).padStart(3,'0')}</b></span>`:'—';
 const visible=()=>!$('plan-view').hidden;
 let plan=null,rows=[],nodes=[],selected=-1,edit=false,follow=true,lastTarget=-1,editing=null,saving=false;
-let directSimulator;
+let directSnapshot, flightId, routeSignature, lastRevision, lastActive, lastFresh;
+const duration=seconds=>{
+  if(!finite(seconds))return '—';
+  const total=Math.round(seconds/60);
+  return `${Math.floor(total/60)}:${String(total%60).padStart(2,'0')}`;
+};
 
 function state() {
   const {snapshot,fresh}=currentLive(),key=navlogKey(plan);
-  const matches=key && snapshot?.navlog?.flightKey===key && snapshot.navlog.signature===navlogSignature(plan);
-  return {snapshot,fresh:!!matches && fresh,records:matches?snapshot.navlog.records:{},route:matches?snapshot.navlog.route ?? {}:{},
-    live:snapshot?.live?.flightKey===key?snapshot.live:null,source:snapshot?.timeSource ?? 'simulator'};
+  const matches=key && (!flightId || snapshot?.flightId===flightId) && snapshot?.navlog?.flightKey===key && snapshot.navlog.signature===routeSignature;
+  return {snapshot,matches,fresh:!!matches && fresh && validPosition(snapshot.latest) && !snapshot.latest.replay,records:matches?snapshot.navlog.records:{},route:matches?snapshot.navlog.route ?? {}:{},
+    live:matches && snapshot?.live?.flightKey===key?snapshot.live:null,source:snapshot?.timeSource ?? 'simulator'};
 }
 function currentTarget(s) {
-  if(!s.fresh || s.snapshot.latest.replay)return -1;
-  const target=s.snapshot.navlog.targetIndex;
+  const target=s.route.direct?.targetIndex ?? (s.fresh ? s.snapshot.navlog.targetIndex : null);
   return Number.isInteger(target) && target>=0 && target<rows.length?target:-1;
 }
 function centerRow(index) {
@@ -34,28 +39,36 @@ function centerRow(index) {
 }
 function cellContent(row,s,target) {
   const values=actualNavlogValues(row,s.snapshot?.latest,s.fresh,target,plan.planned.weightUnit);
+  const predicted=!finite(values.fuel) && !row.skipped && finite(row.predictedFuel);
+  const displayedFuel=predicted?row.predictedFuel:values.fuel;
+  const active=row.index===target;
+  const direct=active && s.route.direct;
+  const leg=direct || finite(row.remainingLegNm) ? row.remainingLegNm : row.distanceNm;
+  const tag=active?(direct?'DCT':'NEXT'):row.actual?.source==='sensed'?'PASSED':'';
+  const name=row.skipped?'SKIPPED':direct?`OFP ${number(row.distanceNm)} NM`:row.name && row.name!==row.ident?row.name:row.stage;
   const fuelDelta=finite(row.actualFuel) && finite(row.fuelRemaining)?(row.actualFuel-row.fuelRemaining)/1000:null;
   const actualTime=row.actual?.[s.source==='real'?'realUnix':'simulatorUnix'];
   const displayedTime=finite(actualTime)?actualTime:row.correctedUnix;
   const timeStatus=finite(actualTime)?row.actual.source==='manual'?'MAN':'ACT':finite(displayedTime)?'EST':'';
   const wind=finite(row.windDirectionDeg) && finite(row.windSpeedKt)?`${String(Math.round(row.windDirectionDeg)).padStart(3,'0')}/${String(Math.round(row.windSpeedKt)).padStart(3,'0')}`:'—';
-  return `<div class="log-group log-waypoint"><strong>${esc(row.ident)}${row.index===target?'<i class="log-next">NEXT</i>':''}</strong><span>${row.skipped?'SKIP':esc(row.name && row.name!==row.ident?row.name:row.stage)}</span><small>${esc(row.viaAirway)}</small></div>
-    <div class="log-group log-performance"><span>${fl(row.altitudeFt)}<small>${number(finite(row.moraFt)?row.moraFt/100:null)}</small></span><span>${withUnit(number(row.trackMagDeg),'°')}<small>${minutes(row.timeTotalSeconds)}</small></span><span>${withUnit(number(row.distanceNm),'NM')}<small>${number(row.distanceToGoNm)}</small></span><span><b class="log-speed" data-xp="${finite(values.gsKt)}">${withUnit(number(values.gsKt),'kt')}</b><small data-xp="${finite(values.tasKt)}">${number(values.tasKt)}</small></span></div>
+  return `<div class="log-group log-waypoint"><strong>${esc(row.ident)}${tag?`<i class="log-next">${tag}</i>`:''}</strong><span>${esc(name)}</span><small>${esc(row.viaAirway)}</small></div>
+    <div class="log-group log-performance"><span>${fl(row.altitudeFt)}<small>${number(finite(row.moraFt)?row.moraFt/100:null)}</small></span><span>${withUnit(number(row.trackMagDeg),'°')}<small>${minutes(row.timeTotalSeconds)}</small></span><span title="OFP leg ${number(row.distanceNm)} NM">${withUnit(number(leg),'NM')}<small>${number(row.distanceToGoNm)}</small>${finite(row.cumulativeNm)?`<small class="log-sum" title="Distance from present position in NM">Σ ${number(row.cumulativeNm)}</small>`:''}</span><span><b class="log-speed" data-xp="${finite(values.gsKt)}">${withUnit(number(values.gsKt),'kt')}</b><small data-xp="${finite(values.tasKt)}">${number(values.tasKt)}</small></span></div>
     <div class="log-group log-pair log-position-group">
       <div class="log-position"><span>${coordinate(row.latitude,true)}</span><span>${coordinate(row.longitude,false)}</span></div>
       <div class="log-weather"><span>${wind}</span><small data-xp="${finite(values.weight)}">${mass(values.weight)}</small></div>
     </div>
     <div class="log-group log-pair log-fuel-group">
       <div class="log-fuel"><span>${mass(row.fuelRemaining)}</span><small>${mass(row.minimumFuel)}</small></div>
-      <div class="log-actual"><button data-log-record="${row.index}" data-xp="${finite(values.fuel)}" aria-label="Record ${esc(row.ident)} fuel and time">${mass(values.fuel)}${finite(values.fuel)?`<em>${values.basis}</em>`:''}</button><small class="log-delta" data-xp="${finite(fuelDelta)}" data-sign="${fuelDelta<0?'negative':'positive'}">${signed(fuelDelta)}</small></div>
+      <div class="log-actual"><button data-log-record="${row.index}" data-xp="${finite(displayedFuel)}" aria-label="Record ${esc(row.ident)} fuel and time">${mass(displayedFuel)}${finite(displayedFuel)?`<em>${predicted?'EST':values.basis}</em>`:''}</button><small class="log-delta" data-xp="${finite(fuelDelta)}" data-sign="${fuelDelta<0?'negative':'positive'}">${signed(fuelDelta)}</small></div>
     </div>
     <div class="log-group log-pair log-time-group">
       <div class="log-time"><span>${withUnit(utc(row.plannedUnix),'z')}</span><small class="log-local-time" title="${esc(row.timeZone)}">${formatLocalTime(row.plannedUnix,row.timeZone)}</small><small class="log-leg-time">${withUnit(minutes(row.timeLegSeconds),'m')}</small></div>
       <div class="log-corrected"><button data-log-record="${row.index}" data-xp="${finite(displayedTime)}" aria-label="Record ${esc(row.ident)} time">${utc(displayedTime)}<small>${timeStatus}</small></button><small class="log-delta" data-xp="${finite(row.deltaSeconds)}">${delta(row.deltaSeconds)}</small></div>
     </div>`;
 }
-export function setLogPlan(next) {
-  plan=next;rows=navlogRows(plan);selected=-1;lastTarget=-1;nodes=[];
+export function setLogPlan(next, id) {
+  flightId=id;plan=next;rows=navlogRows(plan);selected=-1;lastTarget=-1;nodes=[];
+  routeSignature=navlogSignature(plan);
   $('log-rows').replaceChildren();
   $('log-scroll').scrollTop=0;
   if(!rows.length) {
@@ -86,13 +99,17 @@ export function setLogPlan(next) {
 }
 function render() {
   const s=state(),key=navlogKey(plan);
-  const estimates=navlogEstimates(plan,rows,s.records,s.live,s.source,s.route);
+  const estimates=(s.matches && s.snapshot.routeEstimates) ||
+    navlogEstimates(plan,rows,s.records,s.live,s.source,s.route,s);
   const target=currentTarget(s);
+  lastActive=target;
+  lastFresh=s.fresh;
+  lastRevision=s.snapshot?.navlog?.revision;
   for(const row of estimates.rows) {
     const node=nodes[row.index],html=cellContent(row,s,target);
     if(node.dataset.content!==html){node.innerHTML=html;node.dataset.content=html;}
     node.classList.toggle('is-selected',selected===row.index);
-    node.classList.toggle('is-passed',!!s.records[row.index]);
+    node.classList.toggle('is-passed',!!s.records[row.index] && row.index!==target);
     node.classList.toggle('is-current',target===row.index);
     if(target===row.index)node.setAttribute('aria-current','step');else node.removeAttribute('aria-current');
     node.classList.toggle('is-skipped',row.skipped);
@@ -102,7 +119,7 @@ function render() {
   $('log-state').dataset.live=String(s.fresh);
   const direct=s.route.direct;
   $('log-direct-status').hidden=!direct;
-  $('log-direct-status').textContent=direct?`DCT ${rows[direct.targetIndex]?.ident ?? '—'} ×`:'';
+  $('log-direct-status').textContent=direct?`EFB DCT ${direct.targetIndex+1}. ${rows[direct.targetIndex]?.ident ?? '—'} ×`:'';
   $('log-direct-status').title='Cancel direct-to and resume the route';
   const moras=rows.map(row=>row.moraFt).filter(finite);
   $('log-mora').textContent=moras.length?`${number(Math.max(...moras)/100)}00 ft`:'—';
@@ -117,12 +134,16 @@ function render() {
   markXp('log-fuel-delta',finite(fuelDelta));
   $('log-trend').textContent=s.fresh?mass(kgToPlan(s.snapshot.navlog.trendKgPerHour,plan?.planned.weightUnit)):'—';
   markXp('log-trend',s.fresh && finite(s.snapshot.navlog.trendKgPerHour));
+  $('log-remaining').hidden=!direct && !finite(estimates.remainingNm);
+  $('log-remaining-value').textContent=`${number(estimates.remainingNm)} NM · ${duration(estimates.remainingSeconds)}`;
+  markXp('log-remaining-value',finite(estimates.remainingNm));
   $('log-efob').textContent=mass(estimates.efob);
   markXp('log-efob',finite(estimates.efob));
   $('log-landing').textContent=finite(estimates.landingUnix)?utc(estimates.landingUnix)+'Z':'—';
   markXp('log-landing',finite(estimates.landingUnix));
   $('log-current').disabled=target<0;
   if($('log-direct-dialog').open)renderDirectState(s);
+  if(editing)$('log-record-direct').disabled=!canSend(s,editing.index,editing.snapshot);
   if(visible() && follow && target>=0 && target!==lastTarget){centerRow(target);lastTarget=target;}
   if(editing && editing.key!==key){$('log-record-dialog').close();editing=null;}
 }
@@ -131,7 +152,7 @@ function openRecord(index) {
   if(!plan || !rows[index])return;
   selected=index;render();
   const s=state(),record=effectiveRecord(s.records[index]);
-  editing={index,key:navlogKey(plan),source:s.source,simulator:s.snapshot?.simulator};
+  editing={index,key:navlogKey(plan),source:s.source,simulator:s.snapshot?.simulator,snapshot:s.snapshot};
   $('log-record-title').textContent=rows[index].ident;
   $('log-fuel-input-unit').textContent=plan.planned.weightUnit==='kg'?' · T':plan.planned.weightUnit==='lb'?' · klb':'';
   const clockKey=s.source==='real'?'realUnix':'simulatorUnix';
@@ -146,8 +167,8 @@ function openRecord(index) {
   $('log-record-message').textContent='';
   $('log-record-reset').disabled=!s.records[index]?.manual;
   $('log-record-now').disabled=!s.fresh || s.snapshot.latest.paused || s.snapshot.latest.replay;
-  $('log-record-direct').disabled=!s.fresh || s.snapshot.latest.onGround || s.snapshot.latest.paused || s.snapshot.latest.replay;
-  $('log-record-direct').textContent=`DCT TO ${rows[index].ident}`;
+  $('log-record-direct').disabled=!canSend(s,index,s.snapshot);
+  $('log-record-direct').textContent=`DCT TO ${index+1}. ${rows[index].ident} · EFB only`;
   $('log-record-save').disabled=!!s.route.skipped?.[index];
   $('log-record-dialog').showModal();
 }
@@ -196,37 +217,56 @@ async function saveRecord(reset=false) {
 }
 $('log-record-form').onsubmit=event=>{event.preventDefault();saveRecord();};
 $('log-record-reset').onclick=()=>saveRecord(true);
-async function routeAction(action,index,simulator=state().snapshot?.simulator) {
+function canSend(s,index,opened) {
+  return !saving && s.fresh && !directUnavailable(s.snapshot) &&
+    s.snapshot.simulator===opened?.simulator && s.route.direct?.id===opened?.navlog?.route?.direct?.id &&
+    canDirectTo(rows,index,s.records,s.route,s.snapshot.navlog.progress);
+}
+async function routeAction(action,index,snapshot=state().snapshot) {
   if(!plan || saving)return;
   saving=true;
+  const submitted=plan;
   try {
-    const response=await fetch('/api/xplane/navlog',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({simulator,flightKey:navlogKey(plan),routeSignature:navlogSignature(plan),action,index})});
-    const result=await response.json();if(!response.ok)throw new Error(result.error);
+    await sendRouteAction({plan,flightId,snapshot,action,index});
+    if(plan!==submitted)return;
     if($('log-record-dialog').open)$('log-record-dialog').close();
     if($('log-direct-dialog').open)$('log-direct-dialog').close();
     render();
   } catch(error) {
+    if(plan!==submitted)return;
     if($('log-direct-dialog').open)$('log-direct-message').textContent=error.message;
     else if($('log-record-dialog').open)$('log-record-message').textContent=error.message;
     else $('log-state').textContent=error.message;
   } finally {saving=false;}
 }
-$('log-record-direct').onclick=()=>{if(editing)routeAction('direct',editing.index,editing.simulator);};
+$('log-record-direct').onclick=()=>{if(editing)routeAction('direct',editing.index,editing.snapshot);};
 $('log-direct-status').onclick=()=>routeAction('resume');
 function renderDirectState(s) {
-  const unavailable=!s.fresh || s.snapshot.latest.onGround || s.snapshot.latest.paused || s.snapshot.latest.replay;
-  $('log-direct-apply').disabled=unavailable || !$('log-direct-target').options.length || saving;
-  const label=simulatorLabel(s.snapshot,true);
-  $('log-direct-state').textContent=!s.fresh?`${label} offline`:s.snapshot.latest.onGround?'Airborne only':s.snapshot.latest.paused?`${label} paused`:s.snapshot.latest.replay?`${label} replay`:`${label} connected`;
+  const select=$('log-direct-target');
+  const reason=directUnavailable(s.snapshot) || (!s.fresh?'No live position':'');
+  const allowed=select.value!=='' && canSend(s,Number(select.value),directSnapshot);
+  $('log-direct-apply').disabled=!allowed;
+  $('log-direct-state').textContent=reason || (!select.options.length?'No waypoints ahead':!allowed && !saving?'Route changed · Reopen Direct to':
+    `${simulatorLabel(s.snapshot,true)} · FMS unchanged`);
 }
+$('log-direct-target').onchange=()=>renderDirectState(state());
 $('log-direct-open').onclick=()=>{
   const s=state(),select=$('log-direct-target');
-  directSimulator=s.snapshot?.simulator;
-  const passed=Object.keys(s.records).map(Number),last=passed.length?Math.max(...passed):-1;
-  select.replaceChildren(...rows.filter(row=>row.index>last && finite(row.latitude) && finite(row.longitude)).map(row=>new Option(`${row.index+1}. ${row.ident}`,String(row.index))));
-  if(selected>last)select.value=String(selected);
+  directSnapshot=s.snapshot;
+  const options=rows.filter(row=>canDirectTo(rows,row.index,s.records,s.route,s.snapshot?.navlog?.progress));
+  select.replaceChildren(...options.map(row=>new Option(`${row.index+1}. ${row.ident}`,String(row.index))));
+  const preferred=selected>=0 ? selected : currentTarget(s);
+  if(options.some(row=>row.index===preferred))select.value=String(preferred);
   $('log-direct-message').textContent='';renderDirectState(s);$('log-direct-dialog').showModal();
 };
 $('log-direct-close').onclick=()=>$('log-direct-dialog').close();
-$('log-direct-form').onsubmit=event=>{event.preventDefault();routeAction('direct',Number($('log-direct-target').value),directSimulator);};
+$('log-direct-dialog').addEventListener('close',()=>{directSnapshot=null;});
+$('log-direct-form').onsubmit=event=>{event.preventDefault();if(!$('log-direct-apply').disabled)routeAction('direct',Number($('log-direct-target').value),directSnapshot);};
+// Route actions (including another tablet's edits) are immediate. The rest
+// of the log, including time and fuel, keeps its one-second refresh cadence.
+document.addEventListener(TELEMETRY_EVENT,()=>{
+  if(!visible())return;
+  const s=state();
+  if(s.snapshot?.navlog?.revision!==lastRevision || currentTarget(s)!==lastActive || s.fresh!==lastFresh)render();
+});
 setInterval(()=>{if(visible())render();},1000);

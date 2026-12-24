@@ -12,6 +12,9 @@ import {
 } from '/chart-symbology.js';
 import { procedureName, replacedProcedureNames, terminalSelection } from '/clearance-procedures.js';
 import { joinMapRoute } from '/chart-route.js';
+import { linkWaypoints, waypointHits, waypointPlacement } from '/chart-waypoints.js';
+import { navlogKey, navlogSignature, distanceNm, canDirectTo, validPosition } from '/navlog-model.js';
+import { directUnavailable, sendRouteAction } from '/route-execution.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
 import { buildOfpSigwx, formatIcaoFl } from '/sigwx-model.js';
@@ -107,6 +110,12 @@ syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let editedRoute = null, routeRequest = null;
 let terminals = {};
+let executionPlan, executionFlightId, executionSignature, executionLog;
+let waypoints = [], waypoint = null, nearby = [], submitting = false, waypointError = '';
+const directError = $('chart-direct-error');
+const quick = $('chart-waypoint'), choices = $('chart-waypoint-choices');
+const directStatus = $('chart-direct-status');
+const logFixes = () => executionPlan?.planned?.navlog ?? [];
 let data = {}, lastLoaded, timer, controller;
 const radar = createChartRadar({
   box: $('chart-map'),
@@ -129,6 +138,9 @@ const map = createChartMap({
     $('chart-recenter').hidden = !adjusted;
   },
   onInspect: showInspectCard,
+  onWaypointTap: tapWaypoint,
+  onWaypointMove: positionWaypoint,
+  onGestureStart: closeWaypoint,
 });
 setChartTheme(preferences.theme, false);
 map.setPreset(activePreset);
@@ -510,6 +522,8 @@ syncTrafficControls();
 function updateAircraft() {
   if (panel.hidden) return;
   const { snapshot, fresh } = currentLive();
+  syncExecution(snapshot);
+  if (waypoint) updateWaypoint();
   syncTrack(snapshot?.track);
   const latest = fresh ? snapshot?.latest : null;
   const lat = latest?.latitude, lon = latest?.longitude;
@@ -517,12 +531,155 @@ function updateAircraft() {
   followToggle.disabled = !available;
   panel.dataset.aircraft = String(available);
   map.setAircraft(available ? {
-    lat, lon, heading: Number.isFinite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null,
+    lat, lon, progress: editedRoute ? null : executionLog?.progress,
+    heading: Number.isFinite(latest.trueHeadingDeg) ? latest.trueHeadingDeg : null,
     altitudeFt: Number.isFinite(latest.elevationM) ? latest.elevationM / .3048 : null,
     speedKt: Number.isFinite(latest.groundSpeedMps) ? latest.groundSpeedMps * 3600 / 1852 : null,
   } : null);
 }
 document.addEventListener(TELEMETRY_EVENT, updateAircraft);
+
+// The recorder indexes LOG rows, whereas MAP also contains display-only
+// airports and procedure connectors. Only use an acknowledged matching log.
+export function setChartExecution(active, flightId) {
+  executionPlan = active;
+  executionFlightId = flightId;
+  directError.textContent = '';
+  executionSignature = navlogSignature(active);
+  executionLog = null;
+  closeWaypoint();
+  renderRoute();
+  if (!panel.hidden) updateAircraft();
+}
+
+function syncExecution(snapshot) {
+  const log = executionPlan && snapshot?.flightId === executionFlightId &&
+    snapshot?.navlog?.flightKey === navlogKey(executionPlan) &&
+    snapshot.navlog.signature === executionSignature ? snapshot.navlog : null;
+  const previous = executionLog;
+  executionLog = log;
+  const changed = previous?.revision !== log?.revision || previous?.targetIndex !== log?.targetIndex ||
+    previous?.route?.direct?.id !== log?.route?.direct?.id || !!previous !== !!log;
+  if (changed) {
+    if (previous?.route?.direct?.id !== log?.route?.direct?.id) closeWaypoint();
+    // Modify is a local MAP preview. Temporarily show the LOG route instead
+    // when a direct is issued on another page or another tablet.
+    if (editedRoute && !!previous?.route?.direct !== !!log?.route?.direct) {
+      if (previous?.route?.direct && log?.records?.[previous.route.direct.targetIndex]?.sensed) editedRoute = null;
+      renderRoute();
+    } else refreshExecution();
+  }
+  const remaining = log && (!editedRoute || log.route?.direct) ? snapshot.routeEstimates?.remainingNm : null;
+  const distance = Number.isFinite(remaining) ? Math.round(remaining) + ' NM left'
+    : Number.isFinite(plan?.flight?.distanceNm) ? Math.round(plan.flight.distanceNm) + ' NM OFP' : '';
+  const label = $('chart-route-distance');
+  if (label.textContent !== distance) label.textContent = distance;
+}
+
+function refreshExecution() {
+  const direct = executionLog?.route?.direct;
+  const log = editedRoute && !direct ? null : executionLog;
+  const target = logFixes()[direct?.targetIndex];
+  directStatus.hidden = !target;
+  if (!target) directError.textContent = '';
+  if (target) {
+    directStatus.textContent = 'EFB DCT · ' + (direct.targetIndex + 1) + '. ' + target.ident + '  ×';
+    if (!routeEditor.hidden) closeRouteEditor();
+  }
+  $('chart-route-modify').disabled = !!direct || !plan?.flight?.origin || !plan.flight.destination;
+  for (const row of $('chart-route-points').querySelectorAll('button')) {
+    const index = route[row.dataset.point]?.logIndex;
+    const skipped = index != null && log?.route?.skipped?.[index];
+    const active = index != null && log?.targetIndex === index;
+    row.dataset.execution = skipped ? 'skipped' : active ? 'active' : '';
+    row.lastElementChild.textContent = skipped ? 'SKIPPED' : active ? (direct ? 'DCT' : 'NEXT') : '';
+  }
+  map.setExecution(log, target);
+}
+
+function closeWaypoint() {
+  waypoint = null;
+  nearby = [];
+  quick.hidden = true;
+}
+
+function positionWaypoint(project, width, height, aircraft) {
+  if (!waypoint) return;
+  const position = waypointPlacement(project(waypoint), width, height, quick.offsetWidth, quick.offsetHeight,
+    aircraft && project(aircraft));
+  if (!position) return closeWaypoint();
+  const transform = 'translate(' + position[0] + 'px, ' + position[1] + 'px)';
+  if (quick.style.transform !== transform) quick.style.transform = transform;
+}
+
+function tapWaypoint(x, y, project) {
+  closeWaypoint();
+  if (!executionPlan || !waypoints.length) return false;
+  nearby = waypointHits(waypoints, project, x, y, logFixes(), executionLog);
+  if (!nearby.length) return false;
+  closeInspectCard(false);
+  choices.hidden = nearby.length === 1;
+  choices.replaceChildren(...nearby.map(p => new Option('#' + (p.logIndex + 1) + ' · ' + p.ident, p.logIndex)));
+  quick.hidden = false;
+  selectWaypoint(nearby[0]);
+  return true;
+}
+
+function selectWaypoint(point) {
+  waypoint = point;
+  $('chart-waypoint-name').textContent = point.ident + ' · ' + (point.logIndex + 1);
+  waypointError = '';
+  updateWaypoint();
+}
+
+function updateWaypoint() {
+  if (!waypoint) return;
+  const { snapshot, fresh } = currentLive();
+  const log = executionLog, index = waypoint.logIndex;
+  if (log && !canDirectTo(logFixes(), index, log.records, log.route, log.progress)) return closeWaypoint();
+  const sample = fresh && validPosition(snapshot?.latest) && !snapshot.latest.replay ? snapshot.latest : null;
+  const nm = distanceNm(sample, logFixes()[index]);
+  $('chart-waypoint-distance').textContent = nm == null ? '— NM' : nm.toFixed(1) + ' NM';
+  const reason = !log ? 'Waiting for flight data' : directUnavailable(snapshot) || (!fresh ? 'No live position' : '');
+  const button = $('chart-waypoint-direct');
+  button.disabled = submitting || !!reason;
+  $('chart-waypoint-message').textContent = reason || waypointError;
+  map.positionWaypoint();
+}
+
+async function changeDirect(action) {
+  if (submitting || (action === 'direct' && !waypoint)) return;
+  const selected = action === 'direct' ? waypoint : null;
+  directError.textContent = waypointError = '';
+  const flightId = executionFlightId;
+  submitting = true;
+  directStatus.disabled = true;
+  $('chart-waypoint-direct').disabled = true;
+  try {
+    await sendRouteAction({ plan: executionPlan, flightId, snapshot: currentLive().snapshot, action, index: selected?.logIndex });
+    if (!selected || waypoint === selected) closeWaypoint();
+  } catch (error) {
+    if (flightId !== executionFlightId) return;
+    if (selected && waypoint === selected) waypointError = error.message;
+    else if (action === 'resume' && !directStatus.hidden) directError.textContent = error.message;
+  } finally {
+    submitting = false;
+    directStatus.disabled = false;
+    if (waypoint) updateWaypoint();
+  }
+}
+
+choices.onchange = () => selectWaypoint(nearby[choices.selectedIndex]);
+$('chart-waypoint-info').onclick = () => {
+  if (!waypoint) return;
+  const { ident, lat, lon } = waypoint;
+  showInspectCard({ kind: 'route-fix', ident, lat, lon, meta: waypoint });
+  closeWaypoint();
+};
+$('chart-waypoint-close').onclick = closeWaypoint;
+$('chart-waypoint-center').onclick = () => { if (waypoint) map.focus(waypoint); closeWaypoint(); };
+$('chart-waypoint-direct').onclick = () => changeDirect('direct');
+directStatus.onclick = () => changeDirect('resume');
 
 function closeInspectCard(clearMap = true) {
   if (!inspectCard) return;
@@ -860,10 +1017,10 @@ function routePoints(flightPlan) {
   if (!flight) return [];
   const fixes = [...(flightPlan.planned?.navlog ?? [])];
   if (flight.origin && fixes[0]?.ident !== flight.origin) {
-    fixes.unshift({ ident: flight.origin, latitude: flight.originLatitude, longitude: flight.originLongitude });
+    fixes.unshift({ synthetic: true, ident: flight.origin, latitude: flight.originLatitude, longitude: flight.originLongitude });
   }
   if (flight.destination && fixes.at(-1)?.ident !== flight.destination) {
-    fixes.push({ ident: flight.destination, latitude: flight.destinationLatitude, longitude: flight.destinationLongitude });
+    fixes.push({ synthetic: true, ident: flight.destination, latitude: flight.destinationLatitude, longitude: flight.destinationLongitude });
   }
   return fixes.map((fix, index) => {
     const departure = index === 0 && fix.ident === flight.origin;
@@ -886,7 +1043,7 @@ function terminalPoints(entry, side) {
       if (!leg.at || !leg.ident) continue;
       if (points.at(-1)?.ident === leg.ident && points.at(-1)?.lon === leg.at[0] && points.at(-1)?.lat === leg.at[1]) continue;
       points.push({ ident: leg.ident, viaAirway: path.label, lon: leg.at[0], lat: leg.at[1], located: true, terminalSide: side,
-        limits: procedureLimits(leg) });
+        flyover: leg.flyover, limits: procedureLimits(leg) });
     }
   }
   if (threshold && !points.some(point => point.ident === threshold.ident)) {
@@ -927,19 +1084,23 @@ function renderRoute() {
   const arr = terminalPoints(terminals.arrival, 'arrival');
   const planned = Object.fromEntries(Object.entries(terminals)
     .map(([side, entry]) => [side, replacedProcedureNames(entry)]));
-  const linked = joinMapRoute(editedRoute?.points ?? baseRoute, dep, arr, editedRoute ? {} : planned);
+  closeWaypoint();
+  const preview = executionLog?.route?.direct ? null : editedRoute;
+  const linked = joinMapRoute(preview?.points ?? baseRoute, dep, arr, preview ? {} : planned);
   const { located } = linked;
   route = linked.route;
   const shapes = Object.fromEntries(Object.entries(terminals).map(([side, entry]) => [side, entry.result]));
   const alternates = (plan?.alternates ?? [])
     .filter(a => a?.icao)
     .map(a => ({ icao: a.icao, lat: a.latitude, lon: a.longitude }));
+  waypoints = preview || !executionPlan ? [] : linkWaypoints(linked, shapes, logFixes());
   map.setRoute(located, shapes, alternates, baseRoute.filter(point => point.airport));
   $('chart-empty').hidden = located.length > 0 || dep.length > 0 || arr.length > 0;
   $('chart-route-title').textContent = flight?.origin && flight.destination
     ? `${flight.origin} → ${flight.destination}` : 'Flight plan';
   $('chart-route-distance').textContent = Number.isFinite(flight?.distanceNm) ? `${Math.round(flight.distanceNm)} NM` : '';
-  $('chart-route-text').textContent = editedRoute?.text ?? flight?.route ?? '';
+  $('chart-route-preview').hidden = !preview;
+  $('chart-route-text').textContent = preview?.text ?? flight?.route ?? '';
   $('chart-route-modify').disabled = !flight?.origin || !flight?.destination;
   routeWeather.update(plan, terminals);
   renderTerminals();
@@ -960,10 +1121,13 @@ function renderRoute() {
     via.textContent = point.viaAirway || '';
     const altitude = document.createElement('small');
     altitude.textContent = point.altitudeFt > 0 ? `${point.altitudeFt.toLocaleString('en-US')} ft` : '';
-    button.append(ident, via, altitude);
+    const state = document.createElement('small');
+    state.className = 'chart-route-status';
+    button.append(ident, via, altitude, state);
     row.append(button);
     return row;
   }));
+  refreshExecution();
 }
 
 export function setChartClearances(departure, arrival) {
@@ -1082,6 +1246,7 @@ export function setChartPlan(next, departure, arrival) {
   if (next === plan) return;
   closeRouteEditor();
   editedRoute = null;
+  executionPlan = executionLog = null;
   plan = next;
   syncAirportFilter();
   syncOfpSigwx();
@@ -1112,6 +1277,7 @@ export function refreshChart() {
 }
 
 export function suspendChart() {
+  closeWaypoint();
   clearTimeout(timer);
   controller?.abort();
   trafficPoller.setActive(false);
@@ -1195,12 +1361,14 @@ for (const btn of presetButtons) {
   btn.onclick = () => applyPreset(btn.dataset.preset);
 }
 document.addEventListener('pointerdown', event => {
+  if (waypoint && !quick.contains(event.target) && !event.target.closest('#chart-map, #chart-zoom-in, #chart-zoom-out, #chart-heading, #chart-theme')) closeWaypoint();
   if (!layerPanel.hidden && !event.target.closest('.chart-layers')) openLayers(false);
   if (!symbolMenu.hidden && !event.target.closest('.chart-symbol-picker')) openSymbols(false);
 });
 document.addEventListener('keydown', event => {
   if (panel.hidden || event.defaultPrevented || event.key !== 'Escape') return;
-  if (!symbolMenu.hidden) {
+  if (waypoint) closeWaypoint();
+  else if (!symbolMenu.hidden) {
     openSymbols(false);
     symbolToggle.focus();
   } else if (!layerPanel.hidden) {

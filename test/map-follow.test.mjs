@@ -2,12 +2,13 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { chartProgress } from '../public/chart-waypoints.js';
 import * as projection from '../public/map-projection.js';
 import * as flight from '../public/chart-flight.js';
 import * as symbols from '../public/chart-symbology.js';
 import { createChartPointIndex } from '../public/chart-density.js';
 
-function chart() {
+function chart(callbacks = {}) {
   const events = {}, frames = new Map(), states = [];
   let now = 0, serial = 0, settle, resize;
   const scene = { style: {}, classList: { add() {}, remove() {} } };
@@ -17,7 +18,7 @@ function chart() {
     addEventListener(type, fn) { events[type] = fn; }, hasPointerCapture: () => true,
   };
   const context = {
-    ...projection, ...flight, ...symbols, createChartPointIndex, devicePixelRatio: 1,
+    ...projection, chartProgress, ...flight, ...symbols, createChartPointIndex, devicePixelRatio: 1,
     Path2D: class { moveTo() {} lineTo() {} closePath() {} },
     ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },
     getComputedStyle: () => ({ getPropertyValue: () => '#fff' }),
@@ -33,7 +34,7 @@ function chart() {
   }
   const ctx = new Proxy({}, { get: (obj, key) => obj[key] ?? (() => {}) });
   const map = context.createChartMap({
-    box, panel: { dataset: {} }, canvas: { getContext: () => ctx },
+    ...callbacks, box, panel: { dataset: {} }, canvas: { getContext: () => ctx },
     scale: { style: { setProperty() {} } }, onView() {}, onFollow: (...args) => states.push(args),
   });
   function fire(type, x, y, pointerId = 1) {
@@ -51,6 +52,32 @@ function chart() {
   }
   return { map, box, resize, fire, states, advance, settle: () => settle() };
 }
+
+test('waypoint taps preserve follow, are repositioned on zoom and never fire after drag', () => {
+  const taps = [];
+  let gestures = 0, position;
+  const { map, fire, states, advance } = chart({
+    onWaypointTap(x,y) { taps.push([x,y]); return true; },
+    onGestureStart() { gestures++; },
+    onWaypointMove(project) { position = project({ lat: 35, lon: 131 }); },
+  });
+  map.setAircraft({ lat: 35, lon: 130, heading: 90, speedKt: 450, altitudeFt: 35000 });
+  map.follow(true);
+  advance();
+  fire('pointerdown', 545, 350);
+  fire('pointerup', 545, 350);
+  assert.deepEqual(taps, [[545,350]]);
+  assert.equal(states.at(-1)[0], true);
+  const before = position[0];
+  map.zoom(1);
+  advance();
+  assert.ok(position[0] > before);
+  fire('pointerdown', 545, 350);
+  fire('pointermove', 615, 410);
+  fire('pointerup', 615, 410);
+  assert.equal(gestures, 1);
+  assert.equal(taps.length, 1);
+});
 
 test('ENROUTE drag preserves relative position through dateline, auto zoom and resize, zoom locks until recenter', () => {
   const { map, box, resize, fire, states, advance, settle } = chart();

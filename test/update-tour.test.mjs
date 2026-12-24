@@ -187,9 +187,11 @@ test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure worksp
     el('tour-next').onclick();
   }
   assert.ok(!dialog.open);
-  assert.equal(seen.length, 4);
-  assert.match(seen[0], /CHECKLIST/i);
-  assert.match(seen[1], /DEP.*ATIS.*RWY › SID › TRANS/i);
-  assert.match(seen[2], /ARR.*RWY › APP › STAR › VIA/i);
-  assert.match(seen[3], /LOG/i);
+  assert.equal(seen.length, 6);
+  assert.match(seen[0], /DIRECT TO.*LOG.*FMS/);
+  assert.match(seen[1], /SKIPPED.*ETA.*cancel/);
+  assert.match(seen[2], /CHECKLIST/i);
+  assert.match(seen[3], /DEP.*ATIS.*RWY › SID › TRANS/i);
+  assert.match(seen[4], /ARR.*RWY › APP › STAR › VIA/i);
+  assert.match(seen[5], /LOG/i);
 });
