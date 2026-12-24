@@ -106,6 +106,26 @@ test('fast brake path ignores missing brake, repeated time, replay and paused ro
   }
 });
 
+test('a long sample gap discards brake evidence and the first new parked sample can rearm OUT', () => {
+  for (const releasedBeforeGap of [false, true]) {
+    const service = new MsfsService();
+    service.setPlan(plan);
+    const roll = { parkingBrake: 0, beaconLightsOn: true, groundSpeedMps: 1 };
+    service.sample(frame(0, 0, { parkingBrake: 1 }));
+    if (releasedBeforeGap) service.sample(frame(1, 0, { parkingBrake: 0 }));
+    service.sample(frame(15, 0, roll));
+    service.sample(frame(16, 0, roll));
+    assert.equal(service.live.events.out, null);
+    assert.equal(service.state().efficiency.events.out, null);
+
+    service.sample(frame(25, 0, { parkingBrake: 1 }));
+    service.sample(frame(26, 1, roll));
+    service.sample(frame(27, 2, roll));
+    assert.equal(service.live.events.out?.simTimeSec, 26);
+    assert.equal(service.state().efficiency.events.out?.time, 26);
+  }
+});
+
 test('fallback uses the original observation clocks, preserves manual OUT and exports no absolute positions', () => {
   const live = new LiveFlight(plan);
   const log = createDetectionLog();

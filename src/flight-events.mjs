@@ -64,9 +64,12 @@ export class OutDetector {
       this.reset();
       return null;
     }
-    const prev = this.previous;
-    const dt = s.simTimeSec - prev?.simTimeSec;
+    const dt = s.simTimeSec - this.previous?.simTimeSec;
     if (dt === 0) return null;
+    // A long gap breaks both the brake transition and displacement evidence.
+    // Keep this frame as the first observation of the new sequence.
+    if (dt > MAX_ROLL_GAP_SECONDS) this.reset();
+    const prev = this.previous;
     const stepM = (distanceNm(prev, s) ?? 0) * 1852;
     // Catch stand changes and short teleports below the service's flight-wide jump limit.
     const speed = Math.max(0, s.groundSpeedMps ?? 0, prev?.groundSpeedMps ?? 0);
@@ -76,7 +79,6 @@ export class OutDetector {
       return null;
     }
     this.previous = s;
-    if (dt > MAX_ROLL_GAP_SECONDS) this.clearRoll();
     if (!Number.isFinite(s.parkingBrake) || parkingBrakeEngaged(s)) this.brakeReleased = false;
     else if (this.seenStopped && parkingBrakeEngaged(prev)) this.brakeReleased = true;
     // A brake toggle while joining a moving aircraft is not a release from the stand.
