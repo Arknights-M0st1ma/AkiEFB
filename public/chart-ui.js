@@ -46,6 +46,7 @@ const routeInput = $('chart-route-input');
 const routeMessage = $('chart-route-message');
 const presetButtons = [...layerPanel.querySelectorAll('[data-preset]')];
 const followToggle = $('chart-follow');
+const headingToggle = $('chart-heading');
 const trackToggle = $('chart-track');
 const clearTrackButton = $('chart-track-clear');
 const ringsToggle = $('chart-rings');
@@ -128,6 +129,13 @@ const map = createChartMap({
     followToggle.setAttribute('aria-pressed', String(following));
     $('chart-recenter').hidden = !adjusted;
   },
+  onHeading(requested, active) {
+    headingToggle.setAttribute('aria-pressed', String(requested));
+    headingToggle.toggleAttribute('data-waiting', requested && !active);
+    headingToggle.textContent = active ? 'HDG ↑' : requested ? 'N ↑ · No heading' : 'N ↑';
+    headingToggle.title = active ? 'Heading up · Switch to north up'
+      : requested ? 'North up · Waiting for true heading' : 'North up · Switch to heading up';
+  },
   onInspect: showInspectCard,
 });
 setChartTheme(preferences.theme, false);
@@ -184,6 +192,13 @@ symbolMenu.onclick = event => {
 };
 followToggle.onclick = () => map.follow();
 $('chart-recenter').onclick = () => map.recenter();
+const headingKey = 'akiefb-chart-heading-up';
+try { map.setHeadingUp(localStorage.getItem(headingKey) === 'true'); } catch { /* Default north up. */ }
+headingToggle.onclick = () => {
+  const enabled = headingToggle.getAttribute('aria-pressed') !== 'true';
+  map.setHeadingUp(enabled);
+  try { localStorage.setItem(headingKey, String(enabled)); } catch { /* Session only. */ }
+};
 
 let showTrack = true;
 try {

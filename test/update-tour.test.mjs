@@ -169,27 +169,25 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   assert.ok(dialog.open);
 });
 
-test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure workspace, ATIS, and LOG sync', t => {
+test('the orientation tour opens ENROUTE from MAP and targets the actual toggle on replay', t => {
   const { el, dialog } = fixture(t);
-  const monitor = createVersionMonitor();
-  const stored = new Map();
+  const calls = [];
+  el('chart-view').hidden = true;
+  el('.bottom-nav [data-view="chart"]').click = () => calls.push('MAP');
+  el('gm-chart').click = () => { el('chart-view').hidden = false; calls.push('ENROUTE'); };
+  el('chart-heading').focus = () => calls.push('focus');
+  el('chart-heading').click = () => calls.push('toggle');
   const tour = bindUpdateTour({
-    read: key => stored.get(key),
-    write: (key, value) => stored.set(key, value),
-    currentLive: () => ({}),
+    read: () => false, write() {}, currentLive: () => ({}),
   });
-  tour.observe(monitor.observe({ version: '0.18.0' }));
+  tour.observe({ clientVersion: '1.0.0' });
   assert.ok(dialog.open);
-  assert.equal(el('tour-version').textContent, 'v0.18.0');
-  const seen = [];
-  for (let i = 0; i < 6 && dialog.open; i++) {
-    seen.push(el('tour-copy').textContent);
-    el('tour-next').onclick();
-  }
+  assert.match(el('tour-copy').textContent, /ENROUTE.*N ↑.*HDG ↑/);
+  el('tour-target').onclick();
   assert.ok(!dialog.open);
-  assert.equal(seen.length, 4);
-  assert.match(seen[0], /CHECKLIST/i);
-  assert.match(seen[1], /DEP.*ATIS.*RWY › SID › TRANS/i);
-  assert.match(seen[2], /ARR.*RWY › APP › STAR › VIA/i);
-  assert.match(seen[3], /LOG/i);
+  assert.deepEqual(calls, ['MAP', 'ENROUTE', 'focus']);
+  el('settings-tour').onclick();
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.deepEqual(calls.slice(3), ['focus', 'toggle']);
 });

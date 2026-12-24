@@ -172,7 +172,7 @@ test('airport source details distinguish bundled stands from missing data and re
 });
 
 test('selecting a VATSIM arrow follows the same aircraft through updates and clears a lost target', () => {
-  let gestures, inspected, targets;
+  let gestures, inspected, targets, bearing;
   const context = {
     ...symbols, ...projection, ...traffic, ...trafficDisplay, createChartPointIndex, devicePixelRatio: 1,
     Path2D: class { moveTo() {} lineTo() {} closePath() {} },
@@ -181,7 +181,7 @@ test('selecting a VATSIM arrow follows the same aircraft through updates and cle
     createChartBasemap: () => () => {},
     bindMapGestures: (_, callbacks) => { gestures = callbacks; return { finish() {} }; },
     paletteFor: () => ({}),
-    paintTraffic: (_, items) => { targets = items; },
+    paintTraffic: (_, items, options) => { targets = items; bearing = options.bearing; },
   };
   runPageModule('chart-map', context);
   const ctx = new Proxy({}, { get: (obj, key) => obj[key] ?? (() => {}) });
@@ -204,6 +204,15 @@ test('selecting a VATSIM arrow follows the same aircraft through updates and cle
   assert.equal(targets[0].label.altitude, undefined);
   assert.equal(inspected.meta.altitude, 36000);
   assert.equal(inspected.lon, 1);
+  assert.ok(targets[0].x > 512);
+  map.setAircraft({ lat: 0, lon: -5, heading: 90 });
+  map.setHeadingUp(true);
+  assert.equal(bearing, 90);
+  assert.equal(targets[0].x, 512);
+  assert.ok(targets[0].y < 336);
+  assert.equal(targets[0].selected, true);
+  gestures.onTap(targets[0].x, targets[0].y);
+  assert.equal(inspected.ident, pilot.callsign);
   map.setTraffic([{ ...pilot, altitude: 20, groundspeed: 20 }]);
   assert.equal(inspected, null);
   assert.equal(targets.length, 0);
