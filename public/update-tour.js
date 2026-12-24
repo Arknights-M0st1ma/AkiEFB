@@ -1,13 +1,17 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures',
-    text: 'On DEP, check ATIS and choose RWY › SID › TRANS. MATCH checks the exit. Compare SUGGESTED with OFP and ATC. ACTIVE means saved.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Review your arrival',
-    text: 'ARR · AUTO, METAR or TAF ETA. RWY › APP › STAR › APP VIA › STAR VIA › REVIEW. With APP, MATCH fits both ends. ENTRY fits only the route.' },
-  { selector: '#chart-heading', label: 'Enroute map orientation', action: 'chart-heading',
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Direct to a waypoint', action: 'enroute',
+    text: 'On MAP › ENROUTE, tap a fix ahead and choose DIRECT TO. This updates AkiEFB only. Set your FMS separately.' },
+  { selector: '.bottom-nav [data-view="plan"]', label: 'Track your shortcut',
+    text: 'Open LOG to compare SKIPPED fixes, distance and ETA with the OFP. Tap EFB DCT × to cancel before reaching the target.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Review your departure',
+    text: 'On DEP, choose RWY › SID › TRANS. MATCH checks the OFP exit. Use REVIEW to check the route. ACTIVE marks your saved choice.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Check your arrival',
+    text: 'On ARR, choose RWY › APP › STAR, then check both VIAs. MATCH fits the route and approach. ENTRY fits only the route.' },
+  { selector: '#chart-heading', label: 'Fly heading up', action: 'chart-heading',
     text: 'On MAP › ENROUTE, tap N ↑ to keep the aircraft pointing up. Tap HDG ↑ to return to north up.' },
-  { selector: '.bottom-nav [data-view="chart"]', label: 'Map data sources', action: 'map-sources',
-    text: 'On MAP, find AIRAC in Layers. Tap the AIRPORT MAP credit to see its sources.' },
+  { selector: '#chart-layers-toggle', label: 'Find your AIRAC cycle', action: 'map-sources',
+    text: 'On MAP, open Layers to find AIRAC under Airways & Nav. Tap the AIRPORT MAP credit to see its sources.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -78,7 +82,7 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
       // Spotlight the control itself on the page, or the tab that opens it.
       let selector = step.selector;
       if (step.action === 'checklist' && $('workspace').hidden) selector = '.bottom-nav [data-view="overview"]';
-      if (step.action === 'chart-heading' && $('chart-view').hidden) selector = '.bottom-nav [data-view="chart"]';
+      if (['chart-heading', 'map-sources'].includes(step.action) && $('chart-view').hidden) selector = '.bottom-nav [data-view="chart"]';
       return { ...step, control: document.querySelector(selector) };
     })
       .filter(({ control }) => control && !control.disabled && control.getClientRects().length);
@@ -129,7 +133,8 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     const { control, action } = steps[index];
     close(true);
     control.focus({ preventScroll: true });
-    control.click();
+    if (action !== 'map-sources' || control !== $('chart-layers-toggle')) control.click();
+    if (action === 'enroute' && $('chart-view').hidden) $('gm-chart').click();
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
     if (action === 'chart-heading' && control !== $('chart-heading')) {
       // MAP can default to the airport when the aircraft is on the ground.

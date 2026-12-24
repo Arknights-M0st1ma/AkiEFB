@@ -3,6 +3,7 @@ import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { createChartPointIndex } from '/chart-density.js';
 import { routeProgress } from '/route-progress.js';
+import { chartProgress } from '/chart-waypoints.js';
 import { aircraftZoom, appendTrackDelta, easeAircraftZoom } from '/chart-flight.js';
 import { isTrafficOnGround } from '/vatsim-client.js';
 import { paintTraffic, trafficKey, trafficTagAt, trafficTargets } from '/traffic-display.js';
@@ -65,8 +66,14 @@ function tocTodKind(ident) {
   return null;
 }
 
-export function createChartMap({ box, base, canvas, panel, scale, onView, onTransform, onSettle, onFollow, onHeading, onInspect }) {
+export function createChartMap({ box, base, canvas, panel, scale, onView, onTransform, onSettle, onFollow, onHeading, onInspect,
+  onWaypointTap, onWaypointMove, onGestureStart }) {
   const ctx = canvas.getContext('2d');
+  let execution, directFix;
+  const projectPoint = point => screen(wrapNear(point.lon, view.lon), point.lat);
+  const positionWaypoint = () => onWaypointMove?.(projectPoint, width, height, aircraft);
+  const skipped = index => index != null && !!execution?.route?.skipped?.[index];
+  const replacedLeg = index => index != null && (skipped(index) || execution?.route?.direct?.targetIndex === index);
   const drawBase = createChartBasemap(base);
   let view = { ...WORLD }, route = [], terminals = {}, alternates = [], selected = null, inspected = null, layers = {}, enabled = new Set();
   let preset = 'high';
@@ -572,8 +579,8 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     const names = route.map(point => point.viaAirway?.trim().toUpperCase() || '');
 
     // Determine live progress along the route to split flown vs upcoming legs cleanly.
-    const progress = aircraft && route.length >= 2
-      ? routeProgress(route, { latitude: aircraft.lat, longitude: aircraft.lon })
+    const progress = !execution?.route?.direct && aircraft && route.length >= 2
+      ? chartProgress(route, aircraft.progress) ?? routeProgress(route, { latitude: aircraft.lat, longitude: aircraft.lon })
       : null;
 
     const upcomingSolid = new Path2D();
@@ -582,6 +589,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     const runs = [];
 
     for (let i = 1; i < positions.length; i++) {
+      if (replacedLeg(route[i].logIndex) || skipped(route[i - 1].logIndex)) continue;
       const name = names[i];
       const directLeg = name === 'DCT';
       const [x0, y0] = positions[i - 1], [x1, y1] = positions[i];
@@ -596,7 +604,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         p.lineTo(bx, by);
       };
 
-      if (progress == null || progress <= segIdx) {
+      const logIndex = route[i].logIndex;
+      if (execution?.route?.direct && logIndex != null && logIndex < execution.targetIndex) {
+        addSeg(true, x0, y0, x1, y1);
+      } else if (progress == null || progress <= segIdx) {
         addSeg(false, x0, y0, x1, y1);
       } else if (progress >= segIdx + 1) {
         addSeg(true, x0, y0, x1, y1);
@@ -608,7 +619,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         addSeg(false, mx, my, x1, y1);
       }
 
-      if (i === 1 || name !== names[i - 1]) runs.push({ name, legs: [] });
+      if (!runs.length || name !== names[i - 1]) runs.push({ name, legs: [] });
       const length = Math.hypot(x1 - x0, y1 - y0);
       if (name && length >= Math.max(32, name.length * 7 + 12)) {
         runs.at(-1).legs.push({ length, x: x0, y: y0, endX: x1, endY: y1 });
@@ -661,11 +672,23 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     for (const [index, [x, y]] of positions.entries()) {
       const point = route[index];
       if (point.connector) continue;
-      const active = point.index === selected?.index;
+      const next = point.logIndex != null && point.logIndex === execution?.targetIndex;
+      const active = next || point.index === selected?.index;
       const tocTod = tocTodKind(point.ident);
-      const isFlown = progress != null && progress > 0.02 && index <= Math.floor(progress);
+      const bypassed = skipped(point.logIndex);
+      const isFlown = bypassed || (!next && (execution?.route?.direct
+        ? point.logIndex < execution.targetIndex : progress != null && progress > 0.02 && index <= Math.floor(progress)));
       const ptColor = isFlown ? flownColor : color;
 
+      if (bypassed) {
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, 2 * Math.PI);
+        ctx.strokeStyle = flownColor;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        if (lod.showFixLabels) addLabel('route', point.ident, [x, y], flownColor, 2.8, 0, { pointAnchor: true });
+        continue;
+      }
       if (tocTod) {
         drawTocTodMarker(ctx, x, y, tocTod, ptColor, water);
         addLabel('toc-tod', tocTod === 'TOC' ? 'T/C' : 'T/D', [x, y], ptColor, 0.35, 0, {
@@ -721,6 +744,35 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       }
     }
   }
+  function drawDirect(color, water) {
+    const direct = execution?.route?.direct;
+    if (!direct || !directFix) return;
+    const [x, y] = screen(wrapNear(directFix.longitude, view.lon), directFix.latitude);
+    const lon = aircraft?.lon ?? direct.longitude;
+    const lat = aircraft?.lat ?? direct.latitude;
+    const [ax, ay] = screen(wrapNear(lon, wrapNear(directFix.longitude, view.lon)), lat);
+    routeCorridor.push([ax, ay, x, y]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = water;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.restore();
+    if (Math.hypot(x - ax, y - ay) >= 82) {
+      addLabel('planned-airway', 'DCT', [(x + ax) / 2, (y + ay) / 2], color, .1, 0, { boxed: true });
+    }
+  }
+
   function drawAlternates(color, water) {
     if (!alternates.length) return;
     // Resolve missing coordinates and runway heading metadata from loaded airports layer if available.
@@ -742,7 +794,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       });
     }
   }
-  function drawTerminal(side, geometry, color, ilsColor, missedColor, water, lod, nmPerPixel) {
+  function drawTerminal(side, geometry, color, ilsColor, missedColor, water, lod, nmPerPixel, flownColor) {
     if (!geometry) return;
     if (side === 'arrival' && lod.showIlsFeather && geometry.ils) {
       drawIlsFeather(geometry.ils, ilsColor, water);
@@ -762,7 +814,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         if (!leg.at) { previous = null; previousLonLat = null; continue; }
         const [lon, lat] = leg.at;
         const at = screen(wrapNear(lon, view.lon), lat);
-        if (previous && leg.connect) {
+        if (previous && leg.connect && !replacedLeg(leg.logIndex)) {
           if (leg.arc && previousLonLat) {
             const curve = sampleArcLeg(previousLonLat, leg.at, leg.arc)
               .map(([pLon, pLat]) => screen(wrapNear(pLon, view.lon), pLat));
@@ -775,7 +827,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
             routeCorridor.push([previous[0], previous[1], at[0], at[1]]);
           }
         }
-        previous = at;
+        previous = skipped(leg.logIndex) ? null : at;
         previousLonLat = leg.at;
         if (path.kind === 'approach') {
           lastApproachAt = at;
@@ -785,8 +837,13 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
           if (leg.ident === runwayIdent) hasRunwayFix = true;
           const key = leg.ident + ':' + leg.at.map(value => value.toFixed(5)).join(',');
           const marker = markers.get(key) ?? {
-            ident: leg.ident, at, lon, lat, flyover: false, details: new Set(), altitudes: new Map(), speeds: new Map(),
+            ident: leg.ident, at, lon, lat, logIndex: leg.logIndex, flyover: false, details: new Set(), altitudes: new Map(), speeds: new Map(),
           };
+          markers.set(key, marker);
+          // A procedure may visit the same fix twice. Keep the dim dot only
+          // if every visit was skipped, and never carry skipped limits forward.
+          if (skipped(leg.logIndex)) continue;
+          marker.logIndex = leg.logIndex;
           if (leg.flyover) marker.flyover = true;
           const rows = procedureAltitudeRows(leg.altitude);
           const speed = procedureSpeedRow(leg.speed);
@@ -796,7 +853,6 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
             for (const row of rows) marker.altitudes.set(row.limit, row);
             if (speed) marker.speeds.set(speed.limit, speed.text);
           }
-          markers.set(key, marker);
         }
       }
     }
@@ -808,7 +864,15 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.8;
     ctx.stroke(lines);
-    for (const { ident, at: [x, y], lon, lat, flyover, details: limits, altitudes, speeds } of markers.values()) {
+    for (const { ident, at: [x, y], lon, lat, logIndex, flyover, details: limits, altitudes, speeds } of markers.values()) {
+      if (skipped(logIndex)) {
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, 2 * Math.PI);
+        ctx.strokeStyle = flownColor;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        continue;
+      }
       drawIcaoWaypoint(ctx, x, y, { rnav: true, flyover, filled: true, radius: 3.4 }, color, water);
       const details = [...limits];
       addLabel('terminal-fix', ident, [x, y], color, details.length ? .6 : 1.15, 70, {
@@ -1155,9 +1219,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     }
     drawAlternates(color('altn'), water);
     for (const [side, geometry] of Object.entries(terminals)) {
-      drawTerminal(side, geometry, color(side), color('ils'), color('missed'), water, lod, nmPerPixel);
+      drawTerminal(side, geometry, color(side), color('ils'), color('missed'), water, lod, nmPerPixel, color('route-flown'));
     }
     drawRoute(color('route'), color('route-flown'), ink, water, lod);
+    drawDirect(color('route'), water);
     drawTrack(color('track'), water);
     drawRangeRings(color('rings'), water, nmPerPixel);
 
@@ -1306,6 +1371,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     drawSigwxCallouts(placedSigwxCallouts);
     drawTraffic(obstacles);
     drawAircraft(color('aircraft'), water);
+    positionWaypoint();
     const power = 10 ** Math.floor(Math.log10(nmPerPixel * 70));
     const distance = [5, 2, 1].map(n => n * power).find(n => n <= nmPerPixel * 70) ?? power;
     scale.style.setProperty('--scale', `${distance / nmPerPixel}px`);
@@ -1433,8 +1499,13 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   const gestures = bindMapGestures(box, {
     getView: () => view, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
     getBearing: () => bearing,
-    onStart: () => camera.start(view, aircraft),
+    onStart() { onGestureStart?.(); camera.start(view, aircraft); },
     onTap(x, y) {
+      if (onWaypointTap?.(x, y, projectPoint)) {
+        inspected = null;
+        draw();
+        return;
+      }
       const feature = inspectAt(x, y);
       if (['fix', 'route-fix', 'vor', 'ndb', 'airport', 'ils'].includes(feature?.kind)) camera.set(false);
       inspected = feature;
@@ -1479,6 +1550,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     },
     setAircraft(next) {
       if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading &&
+          aircraft?.progress === next?.progress &&
           aircraft?.altitudeFt === next?.altitudeFt && aircraft?.speedKt === next?.speedKt) return;
       aircraft = next;
       if (!aircraft) camera.set(false);
@@ -1579,6 +1651,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       if (next === showSigwx) return;
       showSigwx = next;
       draw();
+    },
+    positionWaypoint,
+    setExecution(log, target) {
+      execution = log;
+      directFix = target;
+      if (!panel.hidden) draw();
     },
     getView: currentView,
     getBounds() {

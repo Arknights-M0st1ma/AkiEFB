@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { routeProgress } from '../public/route-progress.js';
-import { distanceNm, navlogKey, navlogSignature, nextWaypointIndex } from '../public/navlog-model.js';
+import { canDirectTo, distanceNm, navlogKey, navlogSignature, nextWaypointIndex, validPosition } from '../public/navlog-model.js';
 import { withProcedures } from '../public/navlog-procedures.js';
 import { remapNavlog } from './navlog-procedures.mjs';
 const finite=Number.isFinite;
@@ -83,14 +84,19 @@ export class NavlogRecorder {
     this.ofpSignature=navlogSignature(plan);
     if(saved?.departure || saved?.arrival) {
       const valid=entry=>!entry || Array.isArray(entry.fixes) &&
-        entry.fixes.every(f=>f?.ident && finite(f.latitude) && finite(f.longitude));
+        entry.fixes.every(f=>f?.ident && validPosition(f));
       if(saved.ofpSignature!==this.ofpSignature || !valid(saved.departure) || !valid(saved.arrival) ||
         navlogSignature(withProcedures(plan,saved.departure,saved.arrival))!==saved.signature)saved=null;
     }
     this.setRoute(saved?.departure ?? null,saved?.arrival ?? null);
     this.records=saved?.signature===this.signature?saved.records ?? {}:{};
     this.route=saved?.signature===this.signature?saved.route ?? {skipped:{}}:{skipped:{}};
+    this.route.skipped ??= {};
     this.revision=0;this.onChange=onChange;this.previous=null;this.samples=[];this.trendKgPerHour=null;this.progress=null;
+    const d=this.route.direct;
+    if(d && (!validPosition(d) || !Number.isInteger(d.targetIndex) || !validPosition(this.fixes[d.targetIndex]) ||
+      !Number.isInteger(d.fromIndex) || d.fromIndex<0 || d.fromIndex>d.targetIndex ||
+      !finite(d.fromProgress) || !d.id))this.cancelDirect(false);
   }
   setRoute(departure,arrival=this.arrival) {
     const plan=withProcedures(this.plan,departure,arrival);
@@ -102,9 +108,9 @@ export class NavlogRecorder {
       this.previous=null;this.progress=null;this.projectedProgress=null;this.lastObservedIndex=null;
     }
     this.departure=departure;this.arrival=arrival;this.fixes=fixes;this.signature=signature;
-    this.points=this.fixes.map((f,index)=>({lat:f.latitude,lon:f.longitude,index})).filter(p=>[p.lat,p.lon].every(finite));
+    this.points=this.fixes.map((f,index)=>({lat:f.latitude,lon:f.longitude,index})).filter(p=>validPosition(fixes[p.index]));
     const origin={latitude:plan.flight.originLatitude,longitude:plan.flight.originLongitude};
-    if(this.points.length && [origin.latitude,origin.longitude].every(finite) && distanceNm(origin,{latitude:this.points[0].lat,longitude:this.points[0].lon})>.001)this.points.unshift({lat:origin.latitude,lon:origin.longitude,index:-1});
+    if(this.points.length && validPosition(origin) && distanceNm(origin,{latitude:this.points[0].lat,longitude:this.points[0].lon})>.001)this.points.unshift({lat:origin.latitude,lon:origin.longitude,index:-1});
   }
   export() {
     return {signature:this.signature,records:this.records,route:this.route,
@@ -119,18 +125,26 @@ export class NavlogRecorder {
       records:this.records,route:this.route,targetIndex,revision:this.revision,progress:this.progress,trendKgPerHour:this.trendKgPerHour};
   }
   update(s,clock) {
-    if(s.replay || ![s.latitude,s.longitude,s.simTimeSec,s.fuelKg].every(finite)) {this.gap();return;}
-    const rawProgress=routeProgress(this.points,s,this.projectedProgress);
-    this.projectedProgress=rawProgress;
-    if(rawProgress!=null) {
-      const from=Math.floor(rawProgress),to=Math.min(this.points.length-1,from+1);
-      this.progress=this.points[from].index+(this.points[to].index-this.points[from].index)*(rawProgress-from);
-    }
+    if(s.replay || !validPosition(s) || ![s.simTimeSec,s.fuelKg].every(finite)) {this.gap();return;}
     const direct=this.route.direct;
     if(direct) {
       const target=this.fixes[direct.targetIndex];
       const fraction=routeProgress([{lat:direct.latitude,lon:direct.longitude},{lat:target.latitude,lon:target.longitude}],s);
       if(fraction!=null)this.progress=direct.fromProgress+(direct.targetIndex-direct.fromProgress)*fraction;
+    } else {
+      // Once a rejoin fix has actually been captured, crossing the old route
+      // must not project us onto a skipped leg. Keep the original fix indexes.
+      const anchor=this.route.holdUntilIndex;
+      if(this.records[anchor]?.sensed && this.points[0]?.index<anchor) {
+        this.points=this.points.filter(point=>point.index>=anchor);
+        this.projectedProgress=null;
+      }
+      const rawProgress=routeProgress(this.points,s,this.projectedProgress);
+      this.projectedProgress=rawProgress;
+      if(rawProgress!=null) {
+        const from=Math.floor(rawProgress),to=Math.min(this.points.length-1,from+1);
+        this.progress=this.points[from].index+(this.points[to].index-this.points[from].index)*(rawProgress-from);
+      }
     }
     if(s.paused){this.previous=null;this.samples=[];this.trendKgPerHour=null;this.lastObservedIndex=null;return;}
     const current={...s,simulatorUnix:clock.simulatorUnix,realUnix:clock.realUnix};
@@ -154,21 +168,37 @@ export class NavlogRecorder {
     const sampleLeg=[{lat:prev.latitude,lon:prev.longitude},{lat:s.latitude,lon:s.longitude}];
     let dirty=false;
     this.fixes.forEach((fix,index)=>{
-      if(direct && index!==direct.targetIndex || !direct && finite(this.progress) && index>Math.ceil(this.progress))return;
-      if(this.route.skipped?.[index] || this.records[index]?.sensed || ![fix.latitude,fix.longitude].every(finite))return;
+      const skip=this.route.skipped[index];
+      const pending=direct && skip?.directId===direct.id;
+      if(direct ? !pending && index!==direct.targetIndex : finite(this.progress) && index>Math.ceil(this.progress))return;
+      if(skip && !pending || this.records[index]?.sensed || !validPosition(fix))return;
+      if(pending && distanceNm(s,fix)>moved+1)return;
       const fraction=routeProgress(sampleLeg,{latitude:fix.latitude,longitude:fix.longitude});
       if(fraction==null)return;
       const lonDelta=((s.longitude-prev.longitude+540)%360)-180;
       const projected={latitude:prev.latitude+(s.latitude-prev.latitude)*fraction,longitude:prev.longitude+lonDelta*fraction};
-      // Require an observed pass close to the fix, entry into a 0.5 NM capture radius,
-      // or a turn-angle-aware fly-by crossing of the waypoint bisector on the inside of the turn.
-      const passed=fraction<.999 && distanceNm(projected,fix)<=1;
-      const entered=distanceNm(s,fix)<=.5 && distanceNm(prev,fix)>distanceNm(s,fix);
+      // Normal LOG capture can start inside 0.5 NM. A shortcut must not
+      // complete that early: wait for passage, contact or an observed fly-by.
+      const passed=fraction<.999 && distanceNm(projected,fix)<=1 &&
+        (!direct || fraction>0 || distanceNm(prev,fix)<=.01);
+      const entered=distanceNm(s,fix)<=(direct ? .01 : .5) && distanceNm(prev,fix)>distanceNm(s,fix);
+      if(pending) {
+        // Flying over an omitted point does not create an ATA. Commit that
+        // part of the shortcut so a later cancel cannot bring it forward.
+        if(!entered && !passed)return;
+        for(let i=direct.fromIndex;i<=index;i++) {
+          const entry=this.route.skipped[i];
+          if(entry?.directId===direct.id)delete entry.directId;
+        }
+        direct.fromIndex=index+1;
+        dirty=true;
+        return;
+      }
       let flybyT=null;
-      if(!passed && !entered && !direct) {
-        const beforeFix=index>0
+      if(!passed && !entered) {
+        const beforeFix=direct ?? (index>0
           ? this.fixes[index-1]
-          : {latitude:this.plan.flight?.originLatitude,longitude:this.plan.flight?.originLongitude};
+          : {latitude:this.plan.flight?.originLatitude,longitude:this.plan.flight?.originLongitude});
         const afterFix=index+1<this.fixes.length
           ? this.fixes[index+1]
           : {latitude:this.plan.flight?.destinationLatitude,longitude:this.plan.flight?.destinationLongitude};
@@ -186,29 +216,33 @@ export class NavlogRecorder {
         this.route.holdUntilIndex=index;
       }
       this.lastObservedIndex=index;
-      if(this.route.direct?.targetIndex===index)this.route.direct=null;
+      if(direct) {
+        this.records[index].sensed.direct=true;
+        this.route.direct=null;
+        this.progress=index;
+        this.projectedProgress=null;
+      }
       dirty=true;
     });
     if(dirty)this.changed();
   }
   directTo(index,s) {
-    if(!Number.isInteger(index) || index<0 || index>=this.fixes.length || ![this.fixes[index].latitude,this.fixes[index].longitude].every(finite))throw new Error('Invalid direct-to target');
-    if(!s || s.onGround || s.paused || s.replay || ![s.latitude,s.longitude].every(finite))throw new Error('Set Direct to while airborne with pause and replay disabled');
+    if(!validPosition(s) || s.onGround || s.paused || s.replay)throw new Error('Set Direct to while airborne with pause and replay disabled');
+    if(!canDirectTo(this.fixes,index,this.records,this.route,this.progress))throw new Error('Select a waypoint ahead that has not been passed');
+    if(this.route.direct?.targetIndex===index)return;
     const passed=Object.keys(this.records).map(Number).filter(i=>this.records[i]?.sensed || this.records[i]?.manual);
     const last=passed.length?Math.max(...passed):-1;
-    if(index<=last)throw new Error('Select a waypoint ahead that has not been passed');
-    const fromIndex=last+1,id=`${s.receivedAtMs}:${this.revision}`;
-    if(index<fromIndex)throw new Error('Select a waypoint ahead of the current position');
     this.cancelDirect(false);
+    const fromIndex=last+1,id=randomUUID();
     const previousHoldUntilIndex=this.route.holdUntilIndex;
     this.route.direct={id,targetIndex:index,fromIndex,fromProgress:Math.min(index,this.progress ?? fromIndex),latitude:s.latitude,longitude:s.longitude,previousHoldUntilIndex};
-    for(let i=fromIndex;i<index;i++)if(!this.records[i])this.route.skipped[i]={reason:'direct',directId:id,recordedAtMs:s.receivedAtMs};
-    delete this.route.skipped[index];
+    for(let i=fromIndex;i<index;i++)if(!this.records[i])this.route.skipped[i]??={reason:'direct',directId:id,recordedAtMs:s.receivedAtMs};
     this.route.holdUntilIndex=index;this.changed();
   }
   cancelDirect(notify=true) {
     const direct=this.route.direct;if(!direct)return;
-    for(const [index,skip] of Object.entries(this.route.skipped))if(skip.directId===direct.id)delete this.route.skipped[index];
+    for(const [index,skip] of Object.entries(this.route.skipped))if(direct.id && skip.directId===direct.id)delete this.route.skipped[index];
+    if(finite(this.progress))this.progress=Math.max(direct.fromProgress,direct.fromIndex-1);
     this.route.holdUntilIndex=direct.previousHoldUntilIndex;this.route.direct=null;
     if(notify)this.changed();
   }

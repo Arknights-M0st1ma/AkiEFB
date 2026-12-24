@@ -4,10 +4,26 @@ export const navlogKey=plan=>plan?`${plan.flight.airline.callsign ?? plan.flight
 export const navlogSignature=plan=>JSON.stringify((plan?.planned.navlog ?? []).map(f=>[f.ident,f.latitude,f.longitude]));
 export const nominationKey=plan=>'akiefb-enroute:'+JSON.stringify([navlogKey(plan),plan?.generatedUnix,navlogSignature(plan)]);
 export const effectiveRecord=entry=>entry?{...entry.sensed,...entry.manual,source:entry.manual?'manual':'sensed'}:null;
+export function validPosition(point) {
+  return finite(point?.latitude) && Math.abs(point.latitude) <= 90 &&
+    finite(point.longitude) && Math.abs(point.longitude) <= 180;
+}
+
+// An in-progress shortcut can be retargeted. Only its own provisional skips
+// can become targets again, never a completed skip or a logged passage.
+export function canDirectTo(fixes,index,records={},route={},progress=null) {
+  if (!Number.isInteger(index) || index < 0 || !validPosition(fixes[index])) return false;
+  const skip = route.skipped?.[index];
+  if (skip && (!route.direct?.id || skip.directId !== route.direct.id)) return false;
+  const start = route.direct?.fromProgress ?? progress;
+  if (finite(start) && index < start - 1e-6) return false;
+  return !Object.keys(records).some(i => Number(i) >= index && (records[i]?.sensed || records[i]?.manual));
+}
+
 export function nextWaypointIndex(fixes,progress,records={},route={}) {
-  if(!finite(progress))return null;
-  const valid=i=>Number.isInteger(i) && i>=0 && i<fixes.length && [fixes[i].latitude,fixes[i].longitude].every(finite) && !route.skipped?.[i];
+  const valid=i=>Number.isInteger(i) && i>=0 && i<fixes.length && validPosition(fixes[i]) && !route.skipped?.[i];
   if(valid(route.direct?.targetIndex))return route.direct.targetIndex;
+  if(!finite(progress))return null;
   for(let i=Math.max(0,Math.ceil(progress-1e-8));i<fixes.length;i++) {
     if(!valid(i))continue;
     // A capture inside the approach radius does not mean the fix is already behind us.
@@ -55,13 +71,77 @@ export function navlogRows(plan) {
   }
   return rows;
 }
-export function navlogEstimates(plan,rows,records={},live=null,timeSource='simulator',route={}) {
+// Work exclusively on the estimated row copies. DIS and cumulative distance
+// start at the current aircraft, never at the original point of diversion.
+function projectRemaining(plan, estimate, route, live, clockKey, execution) {
+  const { snapshot, fresh } = execution ?? {};
+  const sample = snapshot?.latest, log = snapshot?.navlog;
+  const target = route.direct?.targetIndex ?? log?.targetIndex;
+  const { rows } = estimate;
+  if (!fresh || !validPosition(sample) || sample.onGround || sample.replay || live?.events?.on || live?.events?.in ||
+      !Number.isInteger(target) || !validPosition(rows[target]) || rows[target].skipped) return;
+
+  const { times, weightUnit, fuel } = plan.planned;
+  // New procedure points can have a sensed passage but no OFP time/fuel
+  // anchor. Keep projecting until a check with a filed comparison takes over.
+  const afterDirect = rows[route.holdUntilIndex]?.actual?.direct;
+  const projectTime = route.direct || (afterDirect && !finite(estimate.landingUnix));
+  const projectFuel = route.direct || (afterDirect && !finite(estimate.efob));
+  const now = live?.[clockKey] ?? live?.clockUnix;
+  const speed = sample.groundSpeedMps;
+  const secondsFor = nm => nm === 0 ? 0 : finite(nm) && finite(speed) && speed > 0 ? nm * 1852 / speed : null;
+  const trend = kgToPlan(log?.trendKgPerHour, weightUnit);
+  const burnPerSecond = trend > 0 ? trend / 3600
+    : fuel?.trip > 0 && times?.enrouteSeconds > 0 ? fuel.trip / times.enrouteSeconds : null;
+  let distance = 0, elapsed = 0, remainingFuel = kgToPlan(sample.fuelKg, weightUnit);
+  const add = (a, b) => finite(a) && finite(b) ? a + b : null;
+  // Use current speed and burn for the shortcut. Keep the OFP durations and
+  // fuel differences on unchanged legs, including any final leg to landing.
+  function advance(nm, seconds, previous, nextFuel) {
+    distance = add(distance, nm);
+    elapsed = add(elapsed, seconds);
+    const previousFuel = previous?.fuelRemaining;
+    const burn = finite(previousFuel) && finite(nextFuel) && previousFuel >= nextFuel
+      ? previousFuel - nextFuel
+      : seconds === 0 ? 0 : finite(burnPerSecond) && finite(seconds) ? seconds * burnPerSecond : null;
+    remainingFuel = finite(remainingFuel) && finite(burn) ? remainingFuel - burn : null;
+  }
+  let previous;
+  for (let i = target; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.skipped) continue;
+    const unchanged = previous && previous.index === i - 1;
+    const nm = unchanged ? row.distanceNm : distanceNm(previous ?? sample, row);
+    const filed = unchanged && !row.revisedLeg;
+    const seconds = filed && finite(row.timeLegSeconds) ? row.timeLegSeconds : secondsFor(nm);
+    advance(nm, seconds, filed ? previous : null, row.fuelRemaining);
+    row.remainingLegNm = nm;
+    row.cumulativeNm = distance;
+    row.remainingSeconds = elapsed;
+    if (projectTime) {
+      row.correctedUnix = row.actual?.[clockKey] ?? add(now, elapsed);
+      row.deltaSeconds = finite(row.correctedUnix) && finite(row.plannedUnix) ? row.correctedUnix - row.plannedUnix : null;
+    }
+    if (projectFuel) row.predictedFuel = row.actualFuel ?? remainingFuel;
+    previous = row;
+  }
+  const tail = previous.distanceToGoNm;
+  const filedSeconds = finite(times?.enrouteSeconds) && finite(previous.timeTotalSeconds)
+    ? times.enrouteSeconds - previous.timeTotalSeconds : null;
+  advance(tail, tail && filedSeconds > 0 ? filedSeconds : secondsFor(tail), previous, fuel?.landing);
+  estimate.remainingNm = distance;
+  if (projectFuel) estimate.efob = remainingFuel;
+  if (projectTime) estimate.landingUnix = add(now, elapsed);
+  estimate.remainingSeconds = finite(estimate.landingUnix) && finite(now) ? Math.max(0, estimate.landingUnix - now) : elapsed;
+}
+
+export function navlogEstimates(plan,rows,records={},live=null,timeSource='simulator',route={},execution=null) {
   const times=plan?.planned.times ?? {},clockKey=timeSource==='real'?'realUnix':'simulatorUnix';
   const base=times.takeoffUnix ?? (finite(times.offBlockUnix) && finite(times.taxiSeconds)?times.offBlockUnix+times.taxiSeconds:null);
   let timeAnchor=null,fuelAnchor=null;
   let allowOff=true;
   const result=rows.map(row=>{
-    if(row.index===route.holdUntilIndex){timeAnchor=null;fuelAnchor=null;allowOff=false;}
+    if(row.index===route.holdUntilIndex || row.index===route.direct?.targetIndex){timeAnchor=null;fuelAnchor=null;allowOff=false;}
     const skipped=!!route.skipped?.[row.index];
     const actual=effectiveRecord(records[row.index]);
     const plannedUnix=finite(base) && finite(row.timeTotalSeconds)?base+row.timeTotalSeconds:null;
@@ -76,5 +156,7 @@ export function navlogEstimates(plan,rows,records={},live=null,timeSource='simul
   const landing=plan?.planned.fuel?.landing;
   const efob=fuelAnchor && finite(landing)?fuelAnchor.fuel-(fuelAnchor.planned-landing):null;
   const landingUnix=timeAnchor && finite(times.enrouteSeconds)?timeAnchor.unix+times.enrouteSeconds-timeAnchor.seconds:null;
-  return {rows:result,efob,landingUnix};
+  const estimate = { rows: result, efob, landingUnix, remainingNm: null, remainingSeconds: null };
+  if (execution) projectRemaining(plan, estimate, route, live, clockKey, execution);
+  return estimate;
 }

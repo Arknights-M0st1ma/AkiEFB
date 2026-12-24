@@ -101,7 +101,7 @@ test('the source tour opens Layers in ENROUTE even when MAP initially shows the 
   tour.observe({ clientVersion: '1.0.0' });
   for (let i = 0; i < 8 && dialog.open && !el('tour-copy').textContent.includes('AIRAC'); i++) el('tour-next').onclick();
   assert.ok(dialog.open);
-  assert.match(el('tour-copy').textContent, /AIRAC.*Layers.*AIRPORT MAP/);
+  assert.match(el('tour-copy').textContent, /Layers.*AIRAC.*AIRPORT MAP/);
   el('tour-target').onclick();
   assert.equal(el('chart-view').hidden, false);
   assert.equal(el('chart-layers-toggle').clicked, true);
@@ -184,7 +184,34 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   assert.ok(dialog.open);
 });
 
-test('the orientation tour opens ENROUTE from MAP and targets the actual toggle on replay', t => {
+test('the release tour covers the new flight controls and takes a grounded user to ENROUTE', t => {
+  const { el, dialog } = fixture(t);
+  const calls = [];
+  el('chart-view').hidden = true;
+  el('.bottom-nav [data-view="chart"]').click = () => calls.push('MAP');
+  el('gm-chart').click = () => { el('chart-view').hidden = false; calls.push('ENROUTE'); };
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '0.19.0' });
+  assert.equal(el('tour-version').textContent, 'v0.19.0');
+  const seen = [];
+  for (let i = 0; dialog.open && i < 8; i++) {
+    seen.push(el('tour-copy').textContent);
+    el('tour-next').onclick();
+  }
+  assert.equal(seen.length, 6);
+  assert.match(seen[0], /ENROUTE.*DIRECT TO.*AkiEFB only.*FMS/);
+  assert.match(seen[1], /LOG.*SKIPPED.*ETA.*OFP.*EFB DCT.*cancel/);
+  assert.match(seen[2], /DEP.*RWY › SID › TRANS.*MATCH.*REVIEW.*ACTIVE/);
+  assert.match(seen[3], /ARR.*RWY › APP › STAR.*VIA.*MATCH.*ENTRY/);
+  assert.match(seen[4], /ENROUTE.*N ↑.*HDG ↑/);
+  assert.match(seen[5], /Layers.*AIRAC.*AIRPORT MAP/);
+  el('settings-tour').onclick();
+  el('tour-target').onclick();
+  assert.deepEqual(calls, ['MAP', 'ENROUTE']);
+  assert.ok(!dialog.open);
+});
+
+test('orientation and layer highlights use their actual controls on ENROUTE replay', t => {
   const { el, dialog } = fixture(t);
   const calls = [];
   el('chart-view').hidden = true;
@@ -192,23 +219,23 @@ test('the orientation tour opens ENROUTE from MAP and targets the actual toggle 
   el('gm-chart').click = () => { el('chart-view').hidden = false; calls.push('ENROUTE'); };
   el('chart-heading').focus = () => calls.push('focus');
   el('chart-heading').click = () => calls.push('toggle');
-  const tour = bindUpdateTour({
-    read: () => false, write() {}, currentLive: () => ({}),
-  });
-  tour.observe({ clientVersion: '1.0.0' });
-  assert.ok(dialog.open);
-  assert.match(el('tour-copy').textContent, /DEP.*ATIS.*RWY › SID › TRANS.*MATCH.*SUGGESTED.*OFP.*ATC.*ACTIVE/);
-  el('tour-next').onclick();
-  assert.match(el('tour-copy').textContent, /ARR.*TAF ETA.*APP VIA.*STAR VIA.*REVIEW.*MATCH.*ENTRY/);
-  el('tour-next').onclick();
-  assert.match(el('tour-copy').textContent, /ENROUTE.*N ↑.*HDG ↑/);
-  el('tour-target').onclick();
-  assert.ok(!dialog.open);
+  const layers = el('chart-layers-toggle');
+  layers.getAttribute = () => 'false';
+  layers.click = () => calls.push('Layers');
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  const select = index => {
+    assert.ok(dialog.open);
+    for (let i = 0; i < index; i++) el('tour-next').onclick();
+    el('tour-target').onclick();
+    assert.ok(!dialog.open);
+  };
+  tour.observe({ clientVersion: '0.19.0' });
+  select(4);
   assert.deepEqual(calls, ['MAP', 'ENROUTE', 'focus']);
   el('settings-tour').onclick();
-  el('tour-next').onclick();
-  el('tour-next').onclick();
-  el('tour-target').onclick();
-  assert.ok(!dialog.open);
+  select(4);
   assert.deepEqual(calls.slice(3), ['focus', 'toggle']);
+  el('settings-tour').onclick();
+  select(5);
+  assert.deepEqual(calls.slice(5), ['Layers']);
 });

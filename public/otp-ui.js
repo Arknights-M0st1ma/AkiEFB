@@ -17,9 +17,12 @@ const NS = 'http://www.w3.org/2000/svg';
 let plan = null;
 let points = [];
 let stamp = null;
+let flightId;
+const sameFlight = snapshot => stamp != null && (!flightId || snapshot?.flightId === flightId);
 let crossed = {};
 let legacyCrossed = {};
 let routeState = {};
+let routeEstimates;
 let view = null;
 
 let size = { w: 0, h: 0 };
@@ -199,12 +202,14 @@ function renderAxis() {
     const record = crossed[i];
     const skipped=!!routeState.skipped?.[point.sourceIndex];
     const actual = skipped?null:typeof record==='number'?(timeSource==='simulator'?record:null):record?.[timeSource];
-    const time = actual ?? point.plannedUnix;
+    const row = routeEstimates?.rows[point.sourceIndex];
+    const projected = actual == null && finite(row?.remainingLegNm) && finite(row.correctedUnix);
+    const time = actual ?? (projected ? row.correctedUnix : point.plannedUnix);
     const x = xOf(i);
     const suffix = actual != null ? ' is-passed' : '';
     const difference = actual != null && point.plannedUnix != null ? `  ${deltaText(actual - point.plannedUnix)}` : '';
     svg.append(svgNode('line', { x1: x, y1: baseline - 5, x2: x, y2: baseline + 5, class: 'otp-axis-tick' }));
-    addText(x, baseline + 22, skipped?'SKIP':time == null ? '—' : `${utcText(time)}z${difference}`, 'otp-axis-time' + suffix);
+    addText(x, baseline + 22, skipped?'SKIP':time == null ? '—' : `${projected ? '≈' : ''}${utcText(time)}z${difference}`, 'otp-axis-time' + suffix);
     addText(x, baseline + 42, `· ${point.ident}`, 'otp-axis-name' + (i === selectedIndex ? ' is-selected' : suffix));
   }
   const index = progress ?? -1;
@@ -291,7 +296,7 @@ function renderComm({ force = false } = {}) {
   }).format(new Date(off * 1000)).split(' ').reverse().join(' ').toUpperCase() : '—';
 
   const { snapshot, fresh } = currentLive();
-  const liveMatch = snapshot?.live?.flightKey === stamp ? snapshot.live : null;
+  const liveMatch = sameFlight(snapshot) && snapshot?.live?.flightKey === stamp ? snapshot.live : null;
   const status = fresh && liveMatch ? liveMatch : null;
   const events = liveMatch?.events;
   const autoAvailable = liveMatch?.autoAvailable ?? {};
@@ -501,7 +506,7 @@ function tick() {
   const next = state.snapshot?.latest;
   const wasLive = live != null;
   live = state.fresh && finite(next?.latitude) && finite(next?.longitude) ? next : null;
-  const matchesPlan = stamp != null && state.snapshot?.live?.flightKey === stamp;
+  const matchesPlan = sameFlight(state.snapshot) && state.snapshot?.live?.flightKey === stamp;
   if (live && !wasLive && !gestures.active) {
     const position = view && screenOf(live.latitude, wrapNear(live.longitude, view.lon));
     if (!position || position.x < 0 || position.x > size.w || position.y < 0 || position.y > size.h) {
@@ -519,10 +524,11 @@ function tick() {
     }
 
   }
-  const matchingLog=state.snapshot?.navlog?.flightKey===stamp && state.snapshot.navlog.signature===navlogSignature(plan);
+  const matchingLog=sameFlight(state.snapshot) && state.snapshot?.navlog?.flightKey===stamp && state.snapshot.navlog.signature===navlogSignature(plan);
   routeState=matchingLog?state.snapshot.navlog.route ?? {}:{};
+  routeEstimates=matchingLog?state.snapshot.routeEstimates:null;
+  crossed={...legacyCrossed};
   if(matchingLog) {
-    crossed={...legacyCrossed};
     points.forEach((point,index)=>{
       const record=effectiveRecord(state.snapshot.navlog.records[point.sourceIndex]);
       if(record && (finite(record.simulatorUnix) || finite(record.realUnix)))crossed[index]={simulator:record.simulatorUnix,real:record.realUnix};
@@ -544,9 +550,10 @@ function tick() {
   renderAxis();
 }
 
-export function setOtpPlan(next) {
+export function setOtpPlan(next, id) {
   gestures.finish();
   plan = next;
+  flightId = id;
   const flight = plan?.flight;
   const times = plan?.planned?.times;
   const base = times?.takeoffUnix ?? times?.estimatedOffBlockUnix ?? times?.offBlockUnix ?? null;
@@ -571,6 +578,7 @@ export function setOtpPlan(next) {
   crossed = {...legacyCrossed};
   progress = null;
   routeState = {};
+  routeEstimates = null;
   view = null;
   selectedIndex = -1;
   windowCentre = Math.min(2, Math.max(0, (points.length - 1) / 2));

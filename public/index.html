@@ -440,6 +440,20 @@
       <canvas id="chart-canvas" role="img" aria-label="Enroute map with the active flight plan"></canvas>
     </div>
   </div>
+  <section class="chart-waypoint" id="chart-waypoint" aria-label="Waypoint actions" hidden>
+    <header><strong id="chart-waypoint-name"></strong><span id="chart-waypoint-distance"></span>
+      <button type="button" id="chart-waypoint-info" aria-label="Waypoint details" title="Waypoint details">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="8"/><path d="M10 9v6m0-10v2"/></svg>
+      </button>
+    </header>
+    <select id="chart-waypoint-choices" aria-label="Overlapping waypoints" hidden></select>
+    <button type="button" id="chart-waypoint-direct">DIRECT TO <small>EFB ONLY</small></button>
+    <div id="chart-waypoint-message" role="status"></div>
+    <div class="chart-waypoint-actions">
+      <button type="button" id="chart-waypoint-center">CENTER MAP</button>
+      <button type="button" id="chart-waypoint-close">CANCEL</button>
+    </div>
+  </section>
   <div class="chart-toolbar">
     <div class="chart-layers">
       <button id="chart-layers-toggle" class="chart-layers-btn" type="button" aria-controls="chart-layers" aria-expanded="false">
@@ -504,6 +518,8 @@
         </div>
       </div>
     </div>
+    <button type="button" id="chart-direct-status" hidden title="Cancel EFB direct and resume route"></button>
+    <span id="chart-direct-error" role="status"></span>
     <button id="chart-track" type="button" aria-pressed="true" title="Show or hide historical flight track">Track</button>
     <button id="chart-rings" type="button" aria-pressed="true" title="Show or hide aircraft range rings">Rings</button>
   </div>
@@ -520,6 +536,7 @@
   <aside id="chart-route" class="chart-route" aria-label="Active flight plan" aria-hidden="true" inert>
     <header><h2 id="chart-route-title">Flight plan</h2><small id="chart-route-distance"></small><button id="chart-route-modify" type="button" aria-controls="chart-route-editor" disabled>Modify</button></header>
     <div id="chart-weather" class="chart-weather" role="region" aria-label="Departure and arrival METAR" hidden></div>
+    <p id="chart-route-preview" hidden>MAP preview · Revert to OFP for DIRECT TO</p>
     <p id="chart-route-text"></p>
     <div id="chart-terminal" class="chart-terminal" hidden></div>
     <ol id="chart-route-points"></ol>
@@ -748,7 +765,7 @@
       <div class="log-group">Waypoint<small>Name / Airway</small></div>
       <div class="log-group log-performance"><span>FL<small>MORA</small></span><span>MTR<small>TTR</small></span><span>DIS<small>DTG</small></span><span>GS<small>TAS</small></span></div>
       <div class="log-group log-pair log-position-group"><div>LAT / LONG</div><div>WIND<small>Actual wt</small></div></div>
-      <div class="log-group log-pair log-fuel-group"><div>OFP Fuel<small>Min Fuel</small></div><div>Actual Fuel<small>Δ OFP</small></div></div>
+      <div class="log-group log-pair log-fuel-group"><div>OFP Fuel<small>Min Fuel</small></div><div>ACT / EST<small>Δ OFP</small></div></div>
       <div class="log-group log-pair log-time-group"><div>OFP<small>UTC / Local</small></div><div>ATA / EST<small>Δ Time</small></div></div>
     </div>
     <p id="log-departure-warning" class="log-procedure-warning" role="status" hidden></p>
@@ -760,12 +777,13 @@
     <div><small>Last fuel check</small><b id="log-last-check">—</b></div>
     <div><small>Actual vs OFP</small><b id="log-fuel-delta">—</b></div>
     <div><small>Fuel trend / h</small><b id="log-trend">—</b></div>
+    <div id="log-remaining" hidden><small>DTG · ETE</small><b id="log-remaining-value">—</b></div>
     <div><small>EFOB</small><b id="log-efob">—</b></div>
     <div><small>ETA · Landing</small><b id="log-landing">—</b></div>
     <button id="log-current" class="log-current">Current waypoint <span>↗</span></button>
   </div>
 </section>
-<dialog id="log-direct-dialog"><form id="log-direct-form"><div class="dialog-heading"><h2>Direct to</h2><button type="button" id="log-direct-close" class="icon-button" aria-label="Close Direct to">×</button></div><label for="log-direct-target">Waypoint</label><select id="log-direct-target"></select><p id="log-direct-state" class="settings-help"></p><p id="log-direct-message" role="status"></p><button id="log-direct-apply" class="primary">DCT TO</button></form></dialog>
+<dialog id="log-direct-dialog"><form id="log-direct-form"><div class="dialog-heading"><h2>Direct to · EFB only</h2><button type="button" id="log-direct-close" class="icon-button" aria-label="Close Direct to">×</button></div><label for="log-direct-target">Waypoint</label><select id="log-direct-target"></select><p id="log-direct-state" class="settings-help"></p><p id="log-direct-message" role="status"></p><button id="log-direct-apply" class="primary">DCT TO</button></form></dialog>
 <dialog id="log-record-dialog">
   <form id="log-record-form">
     <div class="dialog-heading"><h2 id="log-record-title">Waypoint</h2><button id="log-record-close" class="icon-button" type="button" aria-label="Close waypoint record">×</button></div>
@@ -775,7 +793,7 @@
     <button class="primary" id="log-record-save">Save check</button>
     <button type="button" id="log-record-now" class="secondary">Use current sample</button>
     <button type="button" id="log-record-reset" class="secondary">Use sensed record</button>
-    <button type="button" id="log-record-direct" class="secondary">DCT TO</button>
+    <button type="button" id="log-record-direct" class="secondary">DCT TO · EFB ONLY</button>
   </form>
 </dialog>
 <section id="weather-view" class="wx-view" aria-label="Weather" hidden>

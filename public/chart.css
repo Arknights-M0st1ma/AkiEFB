@@ -59,6 +59,8 @@
   position:relative;
   min-height:0;
   overflow:hidden;
+  /* Focusing a control in the collapsed route drawer must not pan the map viewport. */
+  overflow:clip;
   isolation:isolate;
   background:var(--chart-water);
   font-family:var(--chart-font-sans);
@@ -163,6 +165,43 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
   .gm-view .gm-footer {bottom:76px}
   .gm-view .gm-inspect {bottom:118px}
 }
+.chart-waypoint {
+  position:absolute;grid-area:1/1;top:0;left:0;z-index:5;display:grid;gap:7px;
+  width:min(218px,calc(100% - 12px));max-height:calc(100% - 12px);overflow:auto;
+  padding:10px;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--text);
+  box-shadow:0 5px 18px #08101c38;font:500 13px/1.3 'EFB Sans',Arial,sans-serif;
+}
+.chart-waypoint header,.chart-waypoint-actions {display:flex;align-items:center;gap:6px}
+.chart-waypoint header {justify-content:space-between;padding:2px 3px 4px}
+#chart-waypoint-name {flex:1;font-size:15px;overflow-wrap:anywhere}
+#chart-waypoint-distance {white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.chart-waypoint :is(button,select) {
+  min-width:0;min-height:39px;border-radius:7px;letter-spacing:.02em;
+  border:1px solid var(--line);background:var(--brand-raised,var(--bg));color:var(--text);
+  font:700 12px 'EFB Sans',Arial,sans-serif;padding:0 9px;cursor:pointer;
+}
+.chart-waypoint select {width:100%}
+#chart-waypoint-info {display:grid;place-items:center;min-height:30px;width:30px;padding:0;background:transparent;border:0;color:var(--text)}
+#chart-waypoint-direct {
+  display:flex;align-items:center;justify-content:space-between;min-height:43px;padding:0 12px;
+  border:none;background:var(--brand-accent,var(--green));color:var(--brand-on-accent,#162000);font-size:14px;
+}
+#chart-waypoint-direct small {color:inherit;font-size:10px;letter-spacing:.06em}
+#chart-waypoint-direct:disabled {cursor:default;background:var(--line);color:var(--muted)}
+#chart-direct-error:empty,#chart-waypoint-message:empty,.chart-route-status:empty {display:none}
+#chart-direct-error {background:var(--panel);color:var(--text);padding:7px;border-radius:6px;max-width:250px;font-size:13px}
+#chart-route-preview {font-size:12px;padding:0 13px 8px;color:var(--chart-ink)}
+#chart-waypoint-message {color:var(--muted);text-align:center;font-size:12px}
+#chart-waypoint-center {flex:1}
+#chart-waypoint-close {background:transparent;border-color:transparent;color:var(--muted)}
+.chart-waypoint button:hover:enabled {filter:brightness(1.1);text-decoration:underline}
+.chart-view .chart-toolbar #chart-direct-status {
+  background:var(--panel);color:var(--brand-accent,var(--green));border-color:var(--line);
+}
+.chart-route li button[data-execution="active"] {background:var(--chart-selected)}
+.chart-route li button[data-execution="skipped"] b {text-decoration:line-through;opacity:.65}
+.chart-route li button:is([data-execution="skipped"],[data-execution="active"]) small:nth-child(3) {display:none}
+.chart-route li .chart-route-status {color:var(--chart-route);font-size:10.5px;font-weight:700}
 .chart-route-editor {
   grid-area:1/1;place-self:start center;z-index:4;
   display:flex;align-items:center;flex-wrap:wrap;gap:6px;

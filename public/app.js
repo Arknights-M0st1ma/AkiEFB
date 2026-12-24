@@ -10,7 +10,7 @@ import { setDeparturePlan, refreshDeparture, departureClearance } from '/departu
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
 import { setArrivalPlan, setArrivalNavlog, refreshArrival, arrivalClearance } from '/arrival-ui.js';
 import { setGroundPlan, refreshGround, suspendGround } from '/ground-ui.js';
-import { setChartPlan, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
+import { setChartPlan, setChartExecution, setChartClearances, refreshChart, suspendChart, getChartAirac } from '/chart-ui.js';
 import '/crew-ui.js';
 import { formatLocalTime } from '/local-time.js';
 import { applyLiveSnapshot, currentLive, setEfficiencyPlan, TELEMETRY_EVENT } from '/efficiency-ui.js';
@@ -201,9 +201,10 @@ function renderFmc() {
 }
 const logSync = createNavlogSync({
   apply: applyLiveSnapshot,
-  show(active) {
-    setLogPlan(active);
-    setOtpPlan(active);
+  show(active, flightId) {
+    setChartExecution(active, flightId);
+    setLogPlan(active, flightId);
+    setOtpPlan(active, flightId);
     setEnroutePlan(active, plan);
     setArrivalNavlog(active);
   },
@@ -220,7 +221,7 @@ document.addEventListener(CLEARANCE_EVENT, ({ detail }) => {
   setChartClearances(departureClearance(), arrivalClearance());
   if (detail.edited) logSync.select(detail.page, detail.page === 'arrival' ? arrivalClearance() : departureClearance());
 });
-function render(p) {
+function render(p, flightId) {
   p=restorePlanUnits(p);
   plan = p;
   const f=p.flight, fuel=p.planned.fuel, weights=p.planned.weights, t=p.planned.times;
@@ -253,7 +254,7 @@ function render(p) {
   $('load-rows').innerHTML=`<tr><td>Crew</td><td>—</td><td title="Roster: ${num(p.crew?.flightDeckCount)} flight deck + ${num(p.crew?.cabinCount)} cabin; dispatch excluded">${num(p.crew?.totalCount)}</td><td>—</td></tr><tr><td>PAX</td><td title="Passenger count × per-passenger weight; excludes baggage">${mass(weights.passengers)}</td><td>${num(f.passengers)}</td><td>—</td></tr>`;
   text('airport-destination',f.destination);text('airport-efob',mass(fuel.landing));
   const alternateEfob=fuel.landing!=null && fuel.alternate!=null ? fuel.landing-fuel.alternate : null;
-  $('airport-rows').innerHTML=`<tr class="alternate"><td>${esc(f.alternate)}</td><td>${mass(alternateEfob)}</td><td>${esc(p.weather[2]?.runway)}</td><td>—</td><td>—</td></tr>`;
+  $('airport-rows').innerHTML=`<tr class="alternate"><td>${esc(f.alternate)}</td><td id="airport-alternate-efob">${mass(alternateEfob)}</td><td>${esc(p.weather[2]?.runway)}</td><td>—</td><td>—</td></tr>`;
   text('route-text',f.route);
   setWxPlan(p);setNotamPlan(p);
   setDeparturePlan(p,pilotId);
@@ -262,7 +263,7 @@ function render(p) {
   setChartPlan(p, departureClearance(), arrivalClearance());
   setChecklistPlan(p);
   $('notepad').value=safeRead(noteKey()) || '';
-  brand();setEfficiencyPlan(p,pilotId);
+  brand();setEfficiencyPlan(p,pilotId,flightId);
   deice.setPlan(p);
 }
 function clearPlan() {
@@ -283,7 +284,7 @@ const flightSetup = bindFlightSetup({
   changeFlight(flight, seenEvents) {
     pilotId = flight?.pilotId ?? null;
     mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
-    if (flight) render(flight.plan);
+    if (flight) render(flight.plan, flight.id);
     else clearPlan();
     logSync.setFlight(plan, flight?.id, { departure: departureClearance(), arrival: arrivalClearance() }, currentLive().snapshot);
     setOooiFlight(flight, seenEvents);

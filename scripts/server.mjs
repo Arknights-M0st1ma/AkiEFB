@@ -673,7 +673,7 @@ const server = createServer(async (req, res) => {
         if(url.pathname!=='/api/xplane/source' && b.simulator && b.simulator!==simulator.simulator)throw new Error('The simulator changed. Try again.');
         switch(url.pathname) {
           case '/api/xplane/navlog':
-            if (['departure', 'arrival'].includes(b.action) && (!activeFlight || b.flightId !== activeFlight.id)) {
+            if (['departure', 'arrival', 'direct', 'resume'].includes(b.action) && (!activeFlight || b.flightId !== activeFlight.id)) {
               throw new Error('The active flight changed. Refresh LOG.');
             }
             simulator.editNavlog(b);await navlogSave;break;

@@ -104,11 +104,12 @@ export function setArrivalNavlog(next) {
 // LOG records and simulator telemetry correct the planned EFOB and landing time.
 function liveEstimate() {
   if (!plan) return {};
-  const { snapshot } = currentLive(), navKey = navlogKey(plan);
+  const { snapshot, fresh } = currentLive(), navKey = navlogKey(plan);
   const live = snapshot?.live?.flightKey === navKey ? snapshot.live : null;
   const matches = navKey && snapshot?.navlog?.flightKey === navKey && snapshot.navlog.signature === navlogSignature(logPlan);
   if (!matches) return { live };
-  const estimate = navlogEstimates(plan, rows, snapshot.navlog.records, live, snapshot.timeSource ?? 'simulator', snapshot.navlog.route ?? {});
+  const estimate = snapshot.routeEstimates ?? navlogEstimates(logPlan, rows, snapshot.navlog.records,
+    live, snapshot.timeSource, snapshot.navlog.route ?? {}, { snapshot, fresh });
   return { efob: estimate.efob, landingUnix: estimate.landingUnix, live };
 }
 

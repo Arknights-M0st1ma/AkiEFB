@@ -629,6 +629,21 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .log-row.is-current{box-shadow:inset 0 0 0 2px var(--xp-accent);background:#122530}
 .log-row.is-current .log-waypoint strong{color:var(--xp-accent)}
 .log-next{display:inline-block;vertical-align:middle;margin-left:5px;padding:2px 3px;border:1px solid #598ba4;border-radius:3px;font:500 8px 'EFB Sans',sans-serif;font-style:normal;letter-spacing:normal;color:var(--xp-accent)}
+.log-row.is-passed .log-next{color:var(--muted);border-color:var(--line)}
+.log-row .log-sum{font-size:10px;color:var(--muted)}
+.log-summary:has(#log-remaining:not([hidden])){gap:clamp(9px,1.5vw,22px);padding-inline:12px}
+@media(max-width:900px){
+  .log-toolbar{gap:7px;padding-inline:8px}
+  .log-toolbar button{padding-inline:10px;white-space:nowrap}
+  .log-summary:has(#log-remaining:not([hidden])) .log-current{padding:6px}
+  .log-columns,.log-fir{min-width:736px}
+  .log-columns{column-gap:10px}
+  .log-performance{grid-template-columns:1fr .85fr 1.15fr 1fr;gap:3px}
+}
+@media(max-width:620px){
+  .log-toolbar{flex-wrap:wrap}
+  #log-unit{margin-left:0}
+}
 .aircraft-panel>button.panel-heading{width:100%;text-align:left}
 .enroute-view{display:grid;grid-template-rows:auto 78px minmax(0,1fr);gap:8px;min-width:0;min-height:0;background:#090c0e;padding:14px clamp(12px,2vw,30px);font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 .enroute-position-bar{display:flex;align-items:center;gap:20px;min-width:0}

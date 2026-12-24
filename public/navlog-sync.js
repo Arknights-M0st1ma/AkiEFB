@@ -63,7 +63,7 @@ export function createNavlogSync({ show, warn, apply, fetcher = fetch }) {
       if (connected && simulator) pending = {};
       simulator = snapshot.simulator;
       displayed = keys;
-      show(active);
+      show(active, flightId);
       for (const [side, config] of Object.entries(sides)) {
         if (pending[side] || !connected && previous?.[side] === keys[side]) continue;
         const selected = config.select(plan.flight, clearances[side]);
@@ -85,7 +85,7 @@ export function createNavlogSync({ show, warn, apply, fetcher = fetch }) {
       displayed = null;
       for (const side of Object.keys(sides)) warn('', side);
       observe(snapshot);
-      if (!displayed) show(plan);
+      if (!displayed) show(plan, flightId);
     },
   };
 }

@@ -1,14 +1,16 @@
 import { renderLive } from '/live-ui.js';
 import { markXp, simulatorLabel } from '/data-source.js';
+import { withRouteSummary } from '/route-summary.js';
 const $ = id => document.getElementById(id);
 let plan=null, pilotId=null, snapshot=null, streamLive=false, message='';
 const key = () => plan ? `${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}` : null;
-export function setEfficiencyPlan(p,id) { plan=p;pilotId=id;render(); }
+let flightId, summary;
+export function setEfficiencyPlan(p,id,flight) { plan=p;pilotId=id;flightId=flight;summary=null;render(); }
 const format = (v,d=1) => v==null ? '—' : `${v>0?'+':''}${v.toFixed(d)}`;
 const value = (v,unit) => v==null ? '—' : `${v.toFixed(1)} ${unit}`;
 function render() {
-  const fresh=streamLive && snapshot?.connection==='connected' && Date.now()-snapshot.latest?.receivedAtMs<5000;
-  renderLive(plan,snapshot,fresh);
+  const { snapshot: display, fresh } = currentLive();
+  renderLive(plan,display,fresh);
   if(snapshot && !$('time-source').disabled)$('time-source').value=snapshot.timeSource ?? 'simulator';
   const e=snapshot?.efficiency?.flightKey===key() ? snapshot.efficiency : null;
   const trip=plan?.planned.fuel.trip;
@@ -67,7 +69,14 @@ setInterval(renderTelemetry,2000);
 // Read-only access for sibling pages that need the same telemetry without a second stream.
 export function currentLive() {
   const fresh = streamLive && snapshot?.connection==='connected' && Date.now()-(snapshot.latest?.receivedAtMs ?? 0)<5000;
-  return { snapshot, fresh };
+  if (!fresh) {
+    summary = null;
+    return { snapshot, fresh };
+  }
+  // A new bridge message replaces the snapshot. Reuse its predictions across
+  // the page listeners and discard them immediately when telemetry goes stale.
+  if (summary?.raw !== snapshot) summary = { raw: snapshot, display: withRouteSummary(plan, flightId, snapshot, fresh) };
+  return { snapshot: summary.display, fresh };
 }
 
 export function applyLiveSnapshot(next) {

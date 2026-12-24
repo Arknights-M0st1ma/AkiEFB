@@ -1,5 +1,5 @@
 import { currentLive } from '/efficiency-ui.js';
-import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, nominationKey, distanceNm } from '/navlog-model.js';
+import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, nominationKey, distanceNm, validPosition } from '/navlog-model.js';
 import { routeProgress } from '/route-progress.js';
 
 const $ = id => document.getElementById(id);
@@ -130,25 +130,29 @@ export function refreshEnroute() {
   const { snapshot, fresh } = currentLive();
   const key = navlogKey(plan);
   const matching = snapshot?.navlog?.flightKey === key && snapshot.navlog.signature === navlogSignature(plan);
-  const live = fresh && snapshot?.live?.flightKey === key ? snapshot.latest : null;
+  const log = matching ? snapshot.navlog : null;
+  const live = fresh && (matching || snapshot?.live?.flightKey === key) &&
+    validPosition(snapshot.latest) && !snapshot.latest.replay ? snapshot.latest : null;
   const records = matching ? snapshot.navlog.records : {};
-  const estimates = navlogEstimates(plan, rows, records, snapshot?.live?.flightKey === key ? snapshot.live : null,
-    snapshot?.timeSource, matching ? snapshot.navlog.route : {});
+  const estimates = (matching && snapshot.routeEstimates) || navlogEstimates(plan, rows, records,
+    snapshot?.live?.flightKey === key ? snapshot.live : null, snapshot?.timeSource, log?.route ?? {}, matching ? { snapshot, fresh } : null);
   renderFuel(estimates);
-  const progress = live ? routeProgress(points.map(p => ({ lat: p.latitude, lon: p.longitude })), live) : null;
+  const progress = !live ? null : finite(log?.progress) && points.length === rows.length
+    ? Math.max(0, log.progress) : routeProgress(points.map(p => ({ lat: p.latitude, lon: p.longitude })), live);
   const marker = $('enroute-live-marker');
   marker.hidden = progress == null;
   if (progress != null) marker.style.left = (72 + progress * 112) + 'px';
   const point = selection == null ? null : points[selection];
   const position = point || live || points[0];
-  const fix = point || points[progress == null ? 0 : Math.min(points.length - 1, Math.ceil(progress))];
+  const active = rows[log?.targetIndex];
+  const fix = point || active || points[progress == null ? 0 : Math.min(points.length - 1, Math.ceil(progress))];
   const speed = selection == null && live ? live.groundSpeedMps * 3600 / 1852 : fix?.groundSpeedKt;
   if (Math.round(speed || 0) !== Math.round(estimateSpeed || 0)) {
     estimateSpeed = speed;
     if (result) renderCards();
   }
   $('enroute-current').setAttribute('aria-pressed', String(selection == null));
-  $('enroute-current-time').textContent = live ? utc(snapshot.live.clockUnix) : 'OFP';
+  $('enroute-current-time').textContent = live ? utc(snapshot.live?.clockUnix) : 'OFP';
   $('enroute-position-label').textContent = point ? `${point.ident} · ${utc(estimates.rows[point.sourceIndex]?.plannedUnix)}`
     : live && fix ? `${rounded(distanceNm(live, fix))} NM to ${fix.ident}`
     : fix ? `${fix.ident} · ${navlogSource(plan)}` : 'Load a flight plan';

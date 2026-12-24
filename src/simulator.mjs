@@ -109,12 +109,17 @@ export class SimulatorService extends EventEmitter {
     const procedure=body.action==='departure' || body.action==='arrival';
     const signature=procedure?this.navlog.ofpSignature:this.navlog.signature;
     if(body.routeSignature!==signature)throw new Error('The route changed. Refresh LOG.');
+    // A delayed tap from another tablet must not cancel or replace a newer shortcut.
+    if((body.action==='direct' || body.action==='resume') && body.expectedDirectId!==undefined &&
+      body.expectedDirectId!==(this.navlog.route.direct?.id ?? null))throw new Error('Direct to changed. Check the active route.');
     if(procedure) {
       if(body.action==='arrival')this.navlog.setRoute(this.navlog.departure,resolveArrival(this.plan.flight,body.clearance));
       else this.navlog.setRoute(resolveDeparture(this.plan.flight,body.clearance));
       this.navlog.changed();
     } else if(body.action==='direct') {
-      if(this.connection!=='connected' || !this.latest || Date.now()-this.latest.receivedAtMs>5000)throw new Error('Connect to the simulator first');
+      const age=Date.now()-this.latest?.receivedAtMs;
+      if(this.connection!=='connected' || !Number.isFinite(this.latest?.receivedAtMs) || age<0 || age>5000)throw new Error('Connect to the simulator first');
+      if(this.latest.onGround!==false)throw new Error('Set Direct to while airborne');
       this.navlog.directTo(body.index,this.latest);
     } else if(body.action==='resume')this.navlog.cancelDirect();
     else this.navlog.edit(body);

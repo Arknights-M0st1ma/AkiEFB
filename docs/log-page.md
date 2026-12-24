@@ -1,6 +1,6 @@
 # LOG
 
-LOG highlights the next waypoint in cyan with a **NEXT** label, independently of manual row selection. The calculation uses aircraft progress along the route, including the first leg from the departure airport. It keeps the target until the aircraft passes the waypoint, even after entering its capture radius. An active Direct to takes precedence. Skipped fixes and fixes without coordinates are excluded. The last waypoint clears the target after passage. Pause preserves it, while stale data, disconnection or replay clear the live highlight. **Follow** controls automatic scrolling.
+LOG highlights the next waypoint in cyan with a **NEXT** label, independently of manual row selection. The calculation uses aircraft progress along the route, including the first leg from the departure airport. It keeps the target until the aircraft passes the waypoint, even after entering its capture radius. An active Direct to takes precedence. Skipped fixes and fixes without coordinates are excluded. The last waypoint clears the target after passage. Pause preserves it. A stale or disconnected stream and replay clear live estimates. An unfinished EFB direct stays visible so it can be cancelled. **Follow** controls automatic scrolling.
 
 ## Layout and sources
 
@@ -30,10 +30,13 @@ If a lookup fails or a change would remove a recorded fix or Direct to target, A
 
 ## Direct to and manual checks
 
-- Use the top **DCT TO** button or a waypoint record to select a future waypoint. Submitting requires fresh airborne telemetry with pause and replay disabled. Direct to changes EFB route tracking and leaves the simulator's FMC alone.
-- Original OFP rows, time, fuel and distance stay available for comparison. Intermediate waypoints skipped by Direct to are marked `SKIP` without an ATA or fuel value. LOG and PTS share the state. The map draws a dashed segment to the target.
-- Select the active DCT target's × to cancel it and restore pending skips from that operation. Confirmed skips from an earlier operation remain recorded.
-- Direct to suspends downstream estimates until target passage provides an actual time and fuel anchor. Without a manual Direct to, a bypass requires continuous valid samples and observed passage of a later waypoint. Gaps, pause, replay and repositioning leave passage unknown.
+- On **MAP → ENROUTE**, tap a future plan fix. The menu shows its LOG row number and distance from the aircraft. Pick the desired occurrence from the list if fixes overlap. The information icon opens the original fix details. **CENTER MAP** moves the view to the fix. **CANCEL** closes the menu.
+- Choose **DIRECT TO** or use **DCT TO** in LOG. You need fresh airborne position data with pause and replay off. Both pages track the same EFB route. Set your FMS separately. No route, guidance or autopilot command is sent to the simulator.
+- MAP draws a dashed leg from the aircraft. **EFB DCT** identifies the target. LOG keeps the original OFP, marks omitted points **SKIPPED** without an ATA or fuel check, and shows the current leg and cumulative distance (Σ) from the aircraft. **PASSED** indicates a captured passage. A direct leaves all following fixes in order.
+- While the shortcut is active, select another upcoming fix to retarget or use **EFB DCT ×** on either page to resume. Cancellation restores only provisional skips. Observed crossings, earlier completed skips and actual checks remain recorded. Reopening the flight restores the saved direct for the same route. On target passage the recorder advances automatically.
+- **Route → Modify** still creates a local MAP preview. Use **Revert to OFP** to pick plan fixes again. A direct issued from LOG takes precedence over that preview.
+- LOG estimates the direct leg from current ground speed and a measured fuel trend, with planned trip burn as a fallback. Unchanged legs use filed times and fuel differences where available. Missing inputs leave affected estimates blank. Check **DTG · ETE**, landing ETA and EFOB against the OFP. DASH and OTP can add planned taxi-in for a gate estimate. These are simulator aids. OPS continues to use measured events and actual flight data.
+- Without a direct, a bypass requires continuous valid samples and observed passage of a later waypoint. Gaps, pause, replay and repositioning leave passage unknown.
 - Turn on **Edit** to open a check by selecting the row, or select Actual Fuel or ATA/EST directly. **Current waypoint** jumps to the target. Manual scrolling pauses follow mode.
 - Enter UTC date and time. Fuel input uses T for a kg plan or klb for an lb plan, to three decimal places. **Use current XP** fills fresh values and **Save check** records them. **Use sensed record** removes a manual override, leaving the sensed value or a blank. If the display clock changes with a check open, reopen the check before saving.
 
@@ -53,7 +56,7 @@ LOG uses the OFP confirmed for the current bridge session. Waypoint records matc
 
 `POST /api/xplane/navlog` validates `flightKey` and `routeSignature`. Procedure changes use the active `flightId` and the original OFP signature. Send `action: 'departure'` with a `clearance` containing `rwy`, `sid` and `trans`, or `action: 'arrival'` with `rwy`, `star`, `trans`, `app` and `via`. Each edit replaces only the selected end. The bridge returns both resolved clearances and the active signature in `navlog`.
 
-All other edits use the active signature. Send `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
+All other edits use the active signature. Direct and resume also include the active `flightId`, `simulator` and `expectedDirectId` (the current direct ID or `null`). This prevents stale actions from another tablet replacing a newer direct. Send `action: 'direct'` with an `index`, or `action: 'resume'` to cancel an unfinished Direct to. Manual edits use `index`, `timeSource`, `timeUnix`, `fuelKg` and `reset`. The API uses kg regardless of OFP display units. `reset: true` clears the manual override.
 
 ## Verification
 
