@@ -190,6 +190,6 @@ test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure worksp
   assert.equal(seen.length, 4);
   assert.match(seen[0], /CHECKLIST/i);
   assert.match(seen[1], /DEP.*ATIS.*RWY › SID › TRANS/i);
-  assert.match(seen[2], /ARR.*RWY › APP › STAR › VIA/i);
+  assert.match(seen[2], /ARR.*RWY › APP › STAR › APP VIA › STAR VIA.*REVIEW/i);
   assert.match(seen[3], /LOG/i);
 });

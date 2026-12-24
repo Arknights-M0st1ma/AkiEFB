@@ -2,10 +2,10 @@
 const highlights = [
   { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
     text: 'Open CHECKLIST on DASH. Check the matched aircraft or switch among 16 Airbus, Boeing and E-Jets packs, including 747 freighters.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures and ATIS',
-    text: 'On DEP, choose Real-world or VATSIM ATIS, then tap a runway or Compare map to step through RWY › SID › TRANS with live leg details and map auto-fit.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival procedure workspace',
-    text: 'On ARR, step through RWY › APP › STAR › VIA with bidirectional top-dropdown sync, leg constraints, ±NM preview delta and subtle Undo.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures',
+    text: 'On DEP, check ATIS and choose RWY › SID › TRANS. Hover to preview or tap twice to select. Only saved choices show ACTIVE.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Review your arrival',
+    text: 'On ARR, choose RWY › APP › STAR › APP VIA › STAR VIA. Use REVIEW to check the track or edit a choice.' },
   { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
     text: 'Open LOG to verify the updated SID and arrival fixes synced from DEP and ARR. Use Undo on DEP or ARR to revert.' },
 ];

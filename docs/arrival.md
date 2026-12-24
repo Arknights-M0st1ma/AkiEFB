@@ -5,7 +5,7 @@ Open **ARR** from the bottom navigation or select the **Airport** heading on DAS
 | Section | Content | Source |
 |---|---|---|
 | Arrive at | Destination ICAO and IATA codes, name, time zone, ETA and estimated on-block time, in UTC and local time | OFP. A LOG fuel or time check can revise the ETA, shown in blue. |
-| Arrival | RWY, APP, STAR, STAR TRANS, APP VIA, LEVEL, QNH, COMS, BAY, ATIS, MINIMA and OTHER | Crew entries are saved for the current plan in this browser when a field loses focus. |
+| Arrival | RWY, APP, STAR, APP VIA, STAR VIA, LEVEL, QNH, COMS, BAY, ATIS, MINIMA and OTHER | Crew entries are saved for the current plan in this browser when a field loses focus. |
 | Procedure choices | STAR and approach choices filtered by runway and transitions filtered by STAR and runway. A mismatch displays a warning. | Little Navmap Navigraph database |
 | Form hints | OFP STAR and runway, METAR QNH and the latest arrival ATIS code | Reference values displayed in gray. |
 | Runways | Landing runway ends and wind components. Select a runway for LDA, width, true heading, threshold elevation, displacement and ILS details. | Navigraph database and METAR or TAF |
@@ -15,7 +15,18 @@ Open **ARR** from the bottom navigation or select the **Airport** heading on DAS
 | Diversion | Destination EFOB, MDF, Hold, Time and ETA for each alternate, final reserve, landing weight and margin to MLW | OFP, with EFOB and Hold revised when LOG checks are available |
 | Airport Brief | Elevation, transition altitude and level, magnetic variation, and ATIS, APP, DIR, TWR and GND frequencies | Navigraph database |
 
-Apply a selection or finish editing a procedure field to [update LOG](log-page.md#arrival-clearance). Preview leaves the route unchanged. **Undo** restores the previous selection, including any approach and VIA cleared by a runway change.
+## Selecting procedures
+
+Choose a runway from the left list after checking ATIS and wind. EXP is a suggestion. **Compare map** opens the current runway without saving anything.
+
+- **DEP** follows RWY → SID → TRANS → REVIEW. Select **RV** for radar vectors or **NO SID** to omit the SID.
+- **ARR** follows RWY → APPROACH → STAR → APP VIA → STAR VIA → REVIEW. APP VIA joins the approach. STAR VIA is the transition into the STAR, shown as STAR TRANS in LOG. A verified STAR exit can suggest a matching APP VIA. Other runway-compatible STARs stay available for vectors.
+- On desktop, hover to preview and click to save. On touch, tap to preview and tap the same card again or choose **Apply**. The eye pins a preview. Use ↑ / ↓ to compare candidates, ← / → to inspect branches, Enter to select or Esc to dismiss.
+- Each selection updates the top fields, MAP and [LOG](log-page.md#arrival-clearance). REVIEW shows the combination without an extra confirmation. Choose a row to edit it or use **Undo** to restore the previous edit and its dependent fields.
+
+**ACTIVE** marks a saved choice. **OFP** and gray field hints identify the imported plan. **MATCH** identifies a route or approach connection. Hovering, previewing, updating weather and reopening the same plan leave saved choices intact. Clearing a field restores the applicable OFP default. **NONE** explicitly omits the component.
+
+Changing the runway or approach retains compatible choices. Blank or **AUTO** APP VIA uses only an exact published STAR join. **NO VIA** suppresses it. A step with no published transitions shows **None** and is skipped. **Unknown** indicates insufficient information. Use manual fields if the database lacks a procedure. No published geometry means no inferred track. Check any gaps and ambiguous approach suffixes before continuing. LOG keeps its last valid route when a change cannot be resolved.
 
 ## Calculations
 

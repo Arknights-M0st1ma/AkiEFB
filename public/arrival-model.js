@@ -133,8 +133,8 @@ export function arrivalChecks(data, { rwy, star, app }) {
   const known = Object.hasOwn(stars, runway);
   const starOptions = runway ? stars[runway] ?? [] : data?.allStars ?? [];
   const transitions = [...new Set((data?.starProcedures ?? [])
-    .filter(row => row.star === procedure && (!runway || row.runways.includes(runway)))
-    .flatMap(row => row.transitions))].sort();
+    .filter(row => row.star === procedure && (!runway || row.runways?.includes(runway)))
+    .flatMap(row => row.transitions ?? []))].sort();
   const approachOptions = runwayApproaches(data?.approaches, known ? runway : '').map(row => row.label);
   const approachRow = (data?.approaches ?? []).find(row => row.label === approach);
   return {

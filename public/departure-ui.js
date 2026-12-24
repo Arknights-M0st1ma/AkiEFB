@@ -12,7 +12,6 @@ const form = $('dep-clearance-form');
 const controls = [...form.elements];
 setupDepartureOptions(form);
 const runwayField = form.elements.rwy;
-const sidField = form.elements.sid;
 const atisPanel = bindAirportAtis('dep', reports => {
   atis = reports;
   renderRunways();
@@ -47,9 +46,9 @@ function announceClearance(edited = false) {
 
 function save(control) {
   if (!key || !controls.includes(control) || control.value === (saved[control.name] ?? '')) return;
-  const patch = { [control.name]: control.value };
-  if (control === sidField && control.value.trim().toUpperCase() !== (saved.sid ?? '').trim().toUpperCase()) patch.trans = '';
-  persist(patch);
+  const { name, value } = control;
+  if (picker.handles(name)) picker.saveField(name, value);
+  else persist({ [name]: value });
 }
 
 function persist(patch) {
@@ -95,15 +94,12 @@ function updateRunwaySelection() {
       detail.textContent = [dimensions, heading].filter(Boolean).join(' · ');
     }
   }
-  const sids = airportData?.sids ?? {};
-  const candidates = selected ? sids[selected] ?? [] : airportData?.allSids ?? [];
-  $('dep-sid-options').replaceChildren(...sidOptions(candidates));
-  const sid = sidField.value.trim().toUpperCase();
-  const procedures = airportData?.procedures ?? [];
-  const transitions = procedures.filter(row => row.sid === sid && (!selected || row.runways.includes(selected)))
-    .flatMap(row => row.transitions);
-  options('dep-trans-options', [...new Set(transitions)].sort());
-  $('dep-sid-warning').hidden = Boolean(picker.runway) || !(Object.hasOwn(sids, selected) && sid && !['RV', 'NONE'].includes(sid) && !candidates.includes(sid));
+  const eff = picker.updateOptions();
+  const candidates = [...new Set(eff.rows.map(row => row.sid))];
+  $('dep-sid-options').replaceChildren(...sidOptions([...candidates, 'NONE']));
+  options('dep-trans-options', eff.hasTransitions ? [...eff.transitions, 'NONE'] : []);
+  $('dep-sid-warning').hidden = !(Object.hasOwn(airportData?.sids ?? {}, eff.rwy) &&
+    eff.sid && !['RV', 'NONE'].includes(eff.sid) && !candidates.includes(eff.sid));
 
 }
 
@@ -238,15 +234,16 @@ export function refreshDeparture() {
 }
 
 export function setDeparturePlan(plan, pilotId) {
-  departurePlan = plan;
-  flight = plan?.flight;
+  const nextFlight = plan?.flight;
   const times = plan?.planned.times;
   const nextKey = plan ? 'akiefb-clearance-v1:' + JSON.stringify([
-    pilotId, flight.airline.callsign ?? flight.number, flight.origin, flight.destination,
-    times.offBlockUnix, plan.generatedUnix, plan.release, flight.route, flight.departureRunway, flight.sid,
+    pilotId, nextFlight.airline.callsign ?? nextFlight.number, nextFlight.origin, nextFlight.destination,
+    times.offBlockUnix, plan.generatedUnix, plan.release, nextFlight.route, nextFlight.departureRunway, nextFlight.sid,
   ]) : null;
+  if (key !== nextKey) save(document.activeElement);
+  departurePlan = plan;
+  flight = nextFlight;
   if (key !== nextKey) {
-    save(document.activeElement);
     picker.reset();
     key = nextKey;
     saved = key ? readClearance() : {};
@@ -282,39 +279,13 @@ form.addEventListener('submit', event => {
   save(document.activeElement);
 });
 form.addEventListener('focusout', event => save(event.target));
-form.addEventListener('change', event => {
-  save(event.target);
-  if (event.target.name === 'sid') {
-    const curTrans = form.elements.trans.value.trim().toUpperCase();
-    if (curTrans && curTrans !== 'NONE') {
-      const selected = picker.runway ?? runwayField.value.trim().toUpperCase();
-      const sid = sidField.value.trim().toUpperCase();
-      const valid = (airportData?.procedures ?? [])
-        .filter(row => row.sid === sid && (!selected || row.runways.includes(selected)))
-        .flatMap(row => row.transitions);
-      if (['RV', 'NONE'].includes(sid) || (airportData?.procedures && !valid.includes(curTrans))) {
-        persist({ trans: '' });
-        updateRunwaySelection();
-      }
-    }
-  }
-  if (['rwy', 'sid', 'trans'].includes(event.target.name)) picker.syncFromForm(event.target.name);
-});
-runwayField.addEventListener('input', () => {
-  updateRunwaySelection();
-  picker.syncFromForm('rwy');
-});
-sidField.addEventListener('input', () => {
-  updateRunwaySelection();
-  picker.syncFromForm('sid');
-});
-form.elements.trans.addEventListener('input', () => picker.syncFromForm('trans'));
+form.addEventListener('change', event => save(event.target));
 document.addEventListener('pointerdown', event => {
   const active = document.activeElement;
   if (active !== event.target) save(active);
 }, true);
 $('dep-compare-open')?.addEventListener('click', () => {
-  const rwy = runwayField.value.trim().toUpperCase() || flight?.departureRunway || airportData?.runways?.[0] || '';
+  const rwy = runwayField.value.trim().toUpperCase() || flight?.departureRunway || '';
   picker.open({ rwy });
 });
 setInterval(refreshDeparture, 60_000);

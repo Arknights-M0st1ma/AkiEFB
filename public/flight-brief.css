@@ -515,6 +515,26 @@
   flex: 1;
   min-height: 0;
 }
+.proc-review-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  cursor: pointer;
+}
+.proc-review-row small { font-size: 11px; font-weight: 600; color: var(--muted); }
+.proc-review-row b { font: 600 13px 'EFB Mono', monospace; text-align: right; overflow-wrap: anywhere; }
+.proc-review-row:disabled { color: var(--muted); cursor: default; }
+.proc-review-row:hover:not(:disabled), .proc-review-row:focus-visible {
+  color: var(--brand-accent, var(--green));
+  background: var(--brand-raised, var(--bg));
+}
 .proc-card-list::-webkit-scrollbar { width: 5px }
 .proc-card-list::-webkit-scrollbar-track { background: transparent }
 .proc-card-list::-webkit-scrollbar-thumb {
@@ -1131,21 +1151,11 @@
 .dep-clearance .dep-source { margin-left: auto }
 .dep-clearance-grid [data-picking] dt { color: var(--brand-accent, var(--green)) }
 .dep-clearance-grid [data-picking] input { outline: 1px solid var(--brand-accent, var(--green)) }
-.dep-option-field[data-draft]::after {
-  content: attr(data-draft);
-  position: absolute;
-  inset: 1px;
-  display: flex;
-  align-items: center;
-  pointer-events: none;
-  padding: 0 5px;
-  border-radius: 3px;
-  overflow: hidden;
-  white-space: nowrap;
-  background: var(--brand-raised, var(--line));
-  font: 500 clamp(13px, 1.3vw, 18px) 'EFB Mono', monospace;
+/* Keyboard navigation previews an option without changing the saved selection. */
+.dep-options-popup button:is(:hover, .is-highlighted) {
+  outline: 2px solid var(--brand-accent, var(--green));
+  outline-offset: -3px;
 }
-.dep-option-field:focus-within[data-draft]::after { display: none }
 .arr-clearance-grid { grid-template-columns: .75fr 1.52fr 1.14fr 1.08fr 1.08fr .8fr .72fr }
 .arr-clearance .arr-clearance-extra { grid-template-columns: 1fr .75fr .72fr 1fr 3.6fr }
 .arr-clearance-grid > div, .arr-clearance-extra > div { min-width: 0 }
@@ -1168,6 +1178,7 @@
 @media (max-width: 860px) {
   .departure-view.is-selecting {
     grid-template-rows: auto auto;
+    align-content: start;
     overflow-y: auto;
   }
   .arr-clearance-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
@@ -1222,7 +1233,7 @@
     border-bottom: 1px solid var(--line);
   }
   .proc-map-stage {
-    height: 220px;
+    height: clamp(240px, 25dvh, 300px);
     min-height: 200px;
     flex: none;
   }
@@ -1242,14 +1253,7 @@
     flex: none;
     border-right: 0;
     border-top: 0;
-    max-height: 240px;
-  }
-  .proc-compare-dock {
-    position: static;
-    border-radius: 0;
-    border-inline: 0;
-    border-bottom: 0;
-    box-shadow: none;
+    height: 240px;
   }
   #ofp-open svg { display: none }
 }

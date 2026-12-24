@@ -64,7 +64,7 @@ export function procedureSuggestions(plan, side, runway, procedures) {
   const groups = new Map();
   for (const row of procedures ?? []) {
     const name = upper(row[key]);
-    if (!name || vector.test(name) || !row.runways?.includes(upper(runway))) continue;
+    if (!name || vector.test(name) || (runway && !row.runways?.includes(upper(runway)))) continue;
     if (!groups.has(name)) groups.set(name, { direct: [], branches: new Map() });
     const { direct, branches } = groups.get(name);
     if (!row.transitions?.length) direct.push(row[end]);
@@ -133,19 +133,14 @@ export function matchApproachVias(approaches, starExit) {
     const vias = (app.transitions ?? Object.keys(app.vias ?? {})).map(upper);
     const hits = [];
     for (const via of vias) {
-      if (via === ident) {
+      // Only the first published leg can establish a join. An ident can be reused,
+      // and a vector or a missing fix before the first located point is a gap.
+      const first = app.vias?.[via]?.[0];
+      if (!first?.at || upper(first.ident) !== ident ||
+          (first.type && !['IF', 'TF', 'DF', 'CF', 'RF', 'AF'].includes(first.type))) continue;
+      if (Math.abs(first.at[1] - starExit.lat) < .001 && Math.abs(first.at[0] - starExit.lon) < .001) {
         hits.push(via);
         matchedVias.add(via);
-        continue;
-      }
-      const viaLegs = app.vias?.[via];
-      const first = viaLegs?.find(leg => leg.at && leg.ident);
-      if (first && upper(first.ident) === ident) {
-        if (!Number.isFinite(starExit?.lat) || !Number.isFinite(starExit?.lon) ||
-            (Math.abs(first.at[1] - starExit.lat) < .01 && Math.abs(first.at[0] - starExit.lon) < .01)) {
-          hits.push(via);
-          matchedVias.add(via);
-        }
       }
     }
     if (hits.length) byApproach.set(app.label, hits);
