@@ -814,6 +814,11 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
           const marker = markers.get(key) ?? {
             ident: leg.ident, at, lon, lat, logIndex: leg.logIndex, flyover: false, details: new Set(), altitudes: new Map(), speeds: new Map(),
           };
+          markers.set(key, marker);
+          // A procedure may visit the same fix twice. Keep the dim dot only
+          // if every visit was skipped, and never carry skipped limits forward.
+          if (skipped(leg.logIndex)) continue;
+          marker.logIndex = leg.logIndex;
           if (leg.flyover) marker.flyover = true;
           const rows = procedureAltitudeRows(leg.altitude);
           const speed = procedureSpeedRow(leg.speed);
@@ -823,7 +828,6 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
             for (const row of rows) marker.altitudes.set(row.limit, row);
             if (speed) marker.speeds.set(speed.limit, speed.text);
           }
-          markers.set(key, marker);
         }
       }
     }
