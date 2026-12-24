@@ -23,6 +23,15 @@ namespace AkiEFB
         // When a release ships, add its entry at the top and drop the oldest one.
         public static readonly ReleaseNote[] Releases =
         {
+            new ReleaseNote("0.19.0", "24 Dec 2026", new string[]
+            {
+                "Tap a fix on MAP for EFB Direct To and track it in LOG",
+                "Check skipped fixes, distance, ETA and fuel or cancel the shortcut",
+                "Switch ENROUTE between north up and heading up",
+                "Review DEP and ARR transitions and compare OFP route matches",
+                "Find AIRAC in Layers and keep map credits steady while zooming",
+                "Detect OUT even when parking brake readings are unreliable",
+            }),
             new ReleaseNote("0.18.0", "22 Dec 2026", new string[]
             {
                 "Add 11 Airbus and Boeing checklists (16 fleet packs total)",
@@ -56,15 +65,6 @@ namespace AkiEFB
                 "Auto-supplement uncovered AIRAC stand aprons and update EDDM",
                 "Preserve OOOI detection across mid-flight telemetry gaps",
                 "Resolve IATA callsign logos like CX584 and retry failed loads",
-            }),
-            new ReleaseNote("0.15.0", "12 Dec 2026", new string[]
-            {
-                "Replay the What's new tour from Settings > System",
-                "Open the original SimBrief OFP from the preview or header",
-                "Choose DEP and ARR procedures by runway with OFP suggestions",
-                "Load airport detail on demand and find VATSIM under Layers",
-                "Read international NOTAM headlines alongside the original text",
-                "Improve OPS recovery, AIRAC imports and MSFS radio tuning",
             }),
         };
     }
