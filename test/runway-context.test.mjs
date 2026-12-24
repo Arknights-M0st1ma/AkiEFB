@@ -4,6 +4,8 @@ import {
   normalizeRunwayIdent,
   parseAtisExpectedRunways,
   estimateWindRunways,
+  runwayWindContext,
+  runwayPillText,
   resolveExpectedRunways,
 } from '../public/runway-context.js';
 
@@ -40,6 +42,8 @@ test('D-ATIS abbreviated parallel runways stay on their side and respect publish
   const published = ['07L', '07C', '25L', '25R', '25C'];
   assert.deepEqual(parseAtisExpectedRunways(text, 'departure', published).runways, ['07L', '07C']);
   assert.deepEqual(parseAtisExpectedRunways(text, 'arrival', published).runways, ['25L', '25R']);
+  assert.deepEqual(parseAtisExpectedRunways(text, 'arrival', published).unavailable, ['25C']);
+  assert.deepEqual(parseAtisExpectedRunways(text, 'departure', published).unavailable, []);
   assert.deepEqual(parseAtisExpectedRunways('DEPARTURES, RWY 07C/R.', 'departure').runways, ['07C', '07R']);
 });
 
@@ -122,7 +126,8 @@ test('resolveExpectedRunways prioritizes ATIS over wind estimate and reports Una
   });
   assert.equal(fromWind.source, 'wind');
   assert.equal(fromWind.badge, 'TAF ETA est.');
-  assert.deepEqual(fromWind.runways, ['34R', '34L']);
+  assert.deepEqual(fromWind.runways, ['34R'], 'wind cannot reinstate an explicitly closed runway');
+  assert.deepEqual(fromWind.unavailable, ['34L']);
   assert.equal(fromWind.ignoredClauses.length, 2);
 
   const unavailable = resolveExpectedRunways({
@@ -135,4 +140,135 @@ test('resolveExpectedRunways prioritizes ATIS over wind estimate and reports Una
   assert.equal(unavailable.source, 'none');
   assert.equal(unavailable.badge, 'Unavailable');
   assert.deepEqual(unavailable.runways, []);
+  assert.equal(resolveExpectedRunways({ runwayDetails: null }).source, 'none');
+});
+
+// Synthetic geometry and reports. The airport codes describe runway layouts,
+// not live restrictions or authoritative information for the named airport.
+const haneda = {
+  '34L': { headingTrue: 337, lengthFt: 9843 }, '34R': { headingTrue: 337, lengthFt: 11024 },
+  '16L': { headingTrue: 157 }, '16R': { headingTrue: 157 }, '05': { headingTrue: 46 },
+};
+const now = 1_800_000_000;
+const weather = {
+  metar: { text: 'RJTT 141100Z 33012KT', data: { obsTime: now } },
+  taf: { data: { fcsts: [
+    { timeFrom: now, timeTo: now + 3600, wdir: 310, wspd: 10 },
+    { timeFrom: now + 3600, timeTo: now + 7200, fcstChange: 'FM', wdir: 160, wspd: 10 },
+    { timeFrom: now + 3600, timeTo: now + 7200, fcstChange: 'TEMPO', wdir: 330, wspd: 20, wgst: 30 },
+  ] } },
+};
+
+test('RJTT both sides use METAR near operation, prevailing forecast later, flag temporary reversal', () => {
+  for (const side of ['departure', 'arrival']) {
+    const advice = seconds => resolveExpectedRunways({
+      side, runwayDetails: haneda, ...runwayWindContext({
+        side, liveWeather: weather, targetUnix: now + seconds, nowUnix: now,
+      }),
+    });
+    assert.deepEqual(advice(1800).runways, ['34R', '34L']);
+    const later = advice(5700);
+    assert.deepEqual(later.runways, ['16L', '16R']);
+    assert.equal(later.badge, side === 'departure' ? 'TAF ETD est.' : 'TAF ETA est.');
+    assert.match(later.conflict, /METAR tailwind/u);
+    assert.equal(advice(7200).badge, 'METAR est.', 'TAF end exclusive, no fabricated forecast');
+    const noMetar = runwayWindContext({ side, liveWeather: { taf: weather.taf }, targetUnix: now + 5700, nowUnix: now });
+    assert.match(resolveExpectedRunways({ side, runwayDetails: haneda, ...noMetar }).conflict, /possible TAF tailwind/u);
+  }
+});
+
+test('ARR honors a manual source, including a missing TAF, and does not use stale cached METAR', () => {
+  const args = { side: 'arrival', nowUnix: now, liveWeather: weather, targetUnix: now + 5700 };
+  const pinned = runwayWindContext({ ...args, mode: 'metar' });
+  assert.equal(pinned.windMode, 'metar');
+  assert.equal(pinned.wind.direction, 330);
+  assert.equal(runwayWindContext({ ...args, targetUnix: null, mode: 'eta' }).wind, null);
+  const cached = { metar: { cached: true, text: 'RJTT 33015KT', data: { obsTime: now - 7201 } } };
+  assert.equal(runwayWindContext({ ...args, liveWeather: cached }).wind, null);
+  const ofp = runwayWindContext({ ...args, liveWeather: cached, ofpWeather: { metar: 'RJTT 22005MPS' } });
+  assert.equal(ofp.wind.speed, 10);
+  assert.equal(ofp.windLabel, 'OFP METAR');
+});
+
+test('EDDF restrictions are role specific, survive competing reports and never replace a pilot choice', () => {
+  const inputs = {
+    runwayDetails: { '07C': { headingTrue: 70 }, '07L': { headingTrue: 70 }, '07R': { headingTrue: 70 } },
+    atisReports: [
+      { kind: 'DEP', code: 'A', text: 'DEPG RWYS 07C/R' },
+      { kind: 'ATIS', code: 'B', text: 'ARR RWYS 07L/C/R. RWY 07C CLSD FOR TKOF. RWY 07L FOR LANDING ONLY.' },
+    ],
+    selectedRunway: '7C', plannedRunway: 'RW07L', wind: { direction: 250, speed: 12 },
+  };
+  const dep = resolveExpectedRunways({ ...inputs, side: 'departure' });
+  assert.deepEqual(dep.unavailable, ['07C', '07L']);
+  assert.deepEqual(dep.runways, ['07R']);
+  assert.equal(dep.atisCode, 'A');
+  assert.equal(dep.selected, '07C');
+  assert.match(runwayPillText(dep), /07C restricted · OFP 07L · 07R Wind tailwind/u);
+  const arr = resolveExpectedRunways({ ...inputs, side: 'arrival' });
+  assert.deepEqual(arr.runways, ['07L', '07C', '07R']);
+  assert.deepEqual(arr.unavailable, []);
+});
+
+test('VHHH multiple reported closures suppress both active ATIS and wind fallback, not the ILS outage', () => {
+  const input = {
+    side: 'arrival', atisReports: 'ARR RWYS 07L/R. RWYS 07L/R CLSD. RWY 07C PAPI U/S. TWY A TO RWY 07C CLOSED.',
+    runwayDetails: { '07C': { headingTrue: 71 }, '07L': { headingTrue: 71 }, '07R': { headingTrue: 71 } },
+    wind: { direction: 70, speed: 12 },
+  };
+  assert.deepEqual(resolveExpectedRunways(input).runways, ['07C']);
+  assert.deepEqual(resolveExpectedRunways({ ...input, publishedRunways: ['07L', '07R'] }).runways, []);
+  assert.deepEqual(resolveExpectedRunways({ ...input, publishedRunways: [] }).runways, []);
+  assert.deepEqual(parseAtisExpectedRunways('RWY 07C CLSD FROM 1600Z', 'arrival').unavailable, []);
+});
+
+test('KJFK true headings, explicit preference, OFP and available landing length distinguish parallel runways', () => {
+  const inputs = {
+    side: 'arrival', runwayDetails: {
+      '04L': { headingTrue: 31, lengthFt: 10500, ldaFt: 9500 },
+      '04R': { headingTrue: 31, lengthFt: 10000, ldaFt: 9800 },
+      '22L': { headingTrue: 211 }, '13R': { courseMag: 130 },
+    },
+    wind: { direction: 31, speed: 10 },
+  };
+  assert.deepEqual(resolveExpectedRunways(inputs).runways, ['04R', '04L']);
+  assert.deepEqual(resolveExpectedRunways({ ...inputs, plannedRunway: '4L' }).runways, ['04L', '04R']);
+  const result = resolveExpectedRunways({ ...inputs, atisReports: 'PREFERRED ARR RWY 04L.', selectedRunway: '22L' });
+  assert.deepEqual(result.runways, ['04L', '04R']);
+  assert.equal(result.source, 'wind');
+  assert.match(result.detail, /ATIS preference/u);
+  assert.match(result.conflict, /Selected 22L/u);
+  assert.deepEqual(resolveExpectedRunways({ ...inputs, publishedRunways: ['13R'] }).runways, []);
+});
+
+test('ATIS can use a role suffix and compact labels, unknown active runways do not silently revert to wind', () => {
+  const text = 'RWY34L IN USE FOR ARRIVALS 05012KT. RWY34R IN USE FOR DEPARTURES.';
+  assert.deepEqual(parseAtisExpectedRunways(text, 'departure').runways, ['34R']);
+  assert.deepEqual(parseAtisExpectedRunways(text, 'arrival').runways, ['34L']);
+  const result = resolveExpectedRunways({
+    side: 'arrival', runwayDetails: haneda, atisReports: 'ARR RWY 34C.', wind: { direction: 330, speed: 15 },
+  });
+  assert.equal(result.source, 'none');
+  assert.match(result.conflict, /ATIS runway missing/u);
+});
+
+test('a scheduled ATIS change or closure cannot replace the active runway', () => {
+  const text = 'VHHH ARR ATIS K 1200Z. ARR RWY 07L, EXPECT ILS RWY 25R FROM 1300Z. ' +
+    'RWY 07L CLSD 1300-1430Z. WHEN VIS IMPROVES EXPECT RWY 07R. ARR RWY 25L AT 1600Z.';
+  const info = parseAtisExpectedRunways(text, 'arrival');
+  assert.deepEqual(info.runways, ['07L']);
+  assert.deepEqual(info.unavailable, []);
+  assert.equal(info.ignoredClauses.length, 4);
+});
+
+test('auto wind accepts a covering TAF when the same-day METAR is old, manual METAR stays explicit', () => {
+  const args = {
+    side: 'arrival', nowUnix: now, targetUnix: now + 1200,
+    liveWeather: { ...weather, metar: { data: { wspd: 10, wdir: 160, obsTime: now - 10800 } } },
+  };
+  const auto = runwayWindContext(args);
+  assert.equal(auto.wind.direction, 310);
+  assert.equal(auto.windMode, 'eta');
+  assert.equal(runwayWindContext({ ...args, mode: 'metar' }).wind, null);
+  assert.equal(runwayWindContext({ ...args, targetUnix: now + 86400 }).wind, null);
 });

@@ -14,11 +14,13 @@ export function arrivalKey(plan, pilotId) {
 
 /** Surface wind group from a raw METAR or TAF, in knots and degrees true. */
 export function metarWind(raw) {
-  const match = typeof raw === 'string' && raw.match(/(?:^|\s)(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)(?=\s|$)/u);
-  if (!match) return null;
-  const factor = KNOTS[match[4]];
+  // Do not mistake a trend group for a missing observation.
+  const observation = typeof raw === 'string' && raw.split(/\b(?:BECMG|TEMPO|RMK)\b/iu, 1)[0];
+  const match = observation && observation.match(/(?:^|\s)(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)(?=\s|=|$)/iu);
+  if (!match || Number(match[1]) > 360) return null;
+  const factor = KNOTS[match[4].toUpperCase()];
   return {
-    direction: match[1] === 'VRB' ? 'VRB' : Number(match[1]) % 360,
+    direction: match[1].toUpperCase() === 'VRB' ? 'VRB' : Number(match[1]) % 360,
     speed: Math.round(Number(match[2]) * factor),
     gust: match[3] ? Math.round(Number(match[3]) * factor) : null,
   };
@@ -26,9 +28,12 @@ export function metarWind(raw) {
 
 /** Aviation Weather Center JSON wind first, then the report text. */
 export function reportWind(data, raw) {
-  if (finite(data?.wspd)) {
+  if (finite(data?.wspd) && data.wspd >= 0) {
+    const direction = finite(data.wdir) && data.wdir >= 0 && data.wdir <= 360
+      ? data.wdir % 360 : data.wdir === 'VRB' ? 'VRB' : null;
+    if (direction === null && data.wspd > 0) return metarWind(raw);
     return {
-      direction: finite(data.wdir) ? data.wdir % 360 : data.wdir === 'VRB' ? 'VRB' : null,
+      direction,
       speed: data.wspd, gust: finite(data.wgst) ? data.wgst : null,
     };
   }
@@ -39,19 +44,20 @@ export function reportWind(data, raw) {
 export function tafWindAt(forecasts, unix) {
   if (!finite(unix)) return null;
   const strength = period => period.wgst ?? period.wspd;
-  const periods = (forecasts ?? []).filter(period => finite(period.timeFrom) && finite(period.timeTo) &&
-    unix >= period.timeFrom && unix < period.timeTo && finite(period.wspd));
+  const periods = (forecasts ?? []).filter(period => finite(period?.timeFrom) && finite(period.timeTo) &&
+    unix >= period.timeFrom && unix < period.timeTo && reportWind(period));
   if (!periods.length) return null;
   return reportWind(periods.reduce((worst, period) => strength(period) > strength(worst) ? period : worst));
 }
 
 /** Head and crosswind for a runway. Positive headwind is on the nose; side is where the wind comes from. */
 export function windComponents(wind, runwayHeadingTrue) {
-  if (!wind || !finite(wind.speed)) return null;
+  if (!wind || !finite(wind.speed) || wind.speed < 0) return null;
   if (wind.speed === 0) return { calm: true };
-  if (!finite(wind.direction) || !finite(runwayHeadingTrue)) return { variable: true, speed: wind.speed, gust: wind.gust ?? null };
+  if (!finite(wind.direction)) return { variable: true, speed: wind.speed, gust: wind.gust ?? null };
+  if (wind.direction < 0 || wind.direction > 360 || !finite(runwayHeadingTrue) || runwayHeadingTrue < 0 || runwayHeadingTrue > 360) return null;
   const angle = (wind.direction - runwayHeadingTrue) * Math.PI / 180;
-  const along = speed => Math.round(speed * Math.cos(angle));
+  const along = speed => Math.round(speed * Math.cos(angle)) || 0;
   const across = speed => Math.round(Math.abs(speed * Math.sin(angle)));
   const cross = Math.sin(angle);
   const gust = finite(wind.gust) && wind.gust > wind.speed ? wind.gust : null;

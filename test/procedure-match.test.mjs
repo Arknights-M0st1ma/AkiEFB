@@ -16,7 +16,7 @@ const star = (star, entry, extra) => ({ star, entry, runways: ['18'], ...extra }
 const depart = (ofp, rows) => procedureSuggestions(ofp, 'departure', '07R', rows);
 const arrive = (ofp, rows) => procedureSuggestions(ofp, 'arrival', '18', rows);
 
-test('DEP ranks exact OFP, actual exits and remaining names within the selected runway', () => {
+test('DEP ranks verified exits above a conflicting filed name and excludes the wrong runway', () => {
   const ofp = plan({ route: 'AAAA/07L N0450F330 OLD4.LUMEN/N0420F310 Y1 NIVOR WEST3 BBBB/18', sid: 'old4',
     departureRunway: '07L', star: 'WEST3' }, [point('AAAA'), point('LUMEN', 'OLD4'), point('NIVOR', 'Y1'), point('BBBB')]);
   const rows = [
@@ -28,9 +28,10 @@ test('DEP ranks exact OFP, actual exits and remaining names within the selected 
   const { fix: ident, items } = depart(ofp, rows);
   assert.equal(ident, 'LUMEN');
   assert.deepEqual(items.map(p => [p.name, p.ofp, p.match, p.exit]), [
-    ['OLD4', true, false, 'CHANG'], ['BETA2', false, true, 'LUMEN'], ['ZULU1', false, true, 'LUMEN'],
+    ['BETA2', false, true, 'LUMEN'], ['ZULU1', false, true, 'LUMEN'], ['OLD4', true, false, 'CHANG'],
     ['AAA', false, false, 'LUMEN'], ['LUMEN5', false, false, 'OTHER'],
   ]);
+  assert.ok(items.every(item => !item.recommended), 'two verified exits are tied');
   assert.deepEqual({ ofp, rows }, before);
 });
 
@@ -46,11 +47,14 @@ test('ARR uses the STAR entry or actual transition entry, independent of transit
   const { fix: ident, items } = arrive(ofp, rows);
   assert.equal(ident, 'NIVOR');
   assert.deepEqual(items.map(p => [p.name, p.ofp, p.match, p.entry]), [
-    ['WEST3', true, true, ''], ['DIRECT', false, true, 'NIVOR'], ['OTHER', false, false, ''],
+    ['WEST3', true, true, ''], ['DIRECT', false, true, 'NIVOR'], ['OTHER', false, true, 'NIVOR'],
   ]);
   assert.deepEqual(items[0].transitions.map(t => [t.name, t.ofp, t.match, t.entry]), [
-    ['MAIN', true, false, 'OTHER'], ['Z', false, true, 'NIVOR'], ['NIVOR', false, false, ''],
+    ['Z', false, true, 'NIVOR'], ['MAIN', true, false, 'OTHER'], ['NIVOR', false, false, ''],
   ]);
+  assert.equal(items[0].transitions[0].recommended, true);
+  assert.match(arrive(ofp, rows).warning, /Check OFP WEST3 .* MAIN/);
+  assert.doesNotMatch(matchReason(items[0], 'arrival', ident), /OFP/);
   assert.equal(items[2].transitions[0].ofp, false);
 });
 
@@ -110,7 +114,10 @@ test('a vector transition never borrows the main exit and ambiguous duplicate en
     sid('A', fix('LUMEN'), { transitions: ['LUMEN'], transitionFixes: { LUMEN: null } }),
     sid('B', fix('LUMEN')), sid('B', fix('LUMEN', 45)), sid('C', null),
   ]);
-  assert.deepEqual(items.map(p => [p.name, p.match, p.exit]), [['A', false, ''], ['B', false, ''], ['C', false, '']]);
+  assert.deepEqual(items.map(p => [p.name, p.match, p.exit]), [['A', true, 'LUMEN'], ['B', false, ''], ['C', false, '']]);
+  assert.equal(items[0].direct.recommended, true);
+  assert.equal(items[0].transitions[0].match, false);
+  assert.equal(items[0].transitions[0].exit, '');
 });
 
 test('corridorAnchor, matchReason, matchApproachVias and routeGeometryFromPlan expose map-comparison metadata', () => {

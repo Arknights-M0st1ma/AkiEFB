@@ -7,10 +7,10 @@ import { navlogKey, navlogSignature, navlogRows, navlogEstimates, kgToPlan } fro
 import { tafPeriods, windLabel, visibilityLabel, cloudLabel, weatherTime } from '/wx-model.js';
 import { CLEARANCE_EVENT } from '/clearance-procedures.js';
 import { setupProcedurePicker } from '/procedure-picker.js';
-import { resolveExpectedRunways } from '/runway-context.js';
+import { resolveExpectedRunways, runwayWindContext, runwayPillText } from '/runway-context.js';
 import { bindAirportAtis } from '/airport-atis.js';
 import {
-  arrivalKey, reportWind, tafWindAt, windComponents, componentText, reportQnh,
+  arrivalKey, windComponents, componentText, reportQnh,
   diversionRows, runwayApproaches, arrivalChecks,
 } from '/arrival-model.js';
 
@@ -26,19 +26,19 @@ const atisPanel = bindAirportAtis('arr', reports => {
 }, refreshArrival);
 const WIND_KEY = 'akiefb-arr-wind-v1';
 let key = null, airport = '', plan = null, flight = null, saved = {}, airportData = null, rows = [];
+let windContext = {};
 const picker = setupProcedurePicker({
   side: 'arrival', form, getPlan: () => plan, getAirport: () => airportData,
   save: persist, refresh: updateSelection,
-  getAtis: () => atis,
-  getWind: () => ({
-    wind: currentWind(),
-    label: windSource === 'eta' ? 'TAF ETA est.' : liveWeather?.metar ? 'Wind est.' : ofpWeather?.metar ? 'OFP wind est.' : 'Wind est.',
-  }),
+  getExpected: expectedRunways,
   getClearance: arrivalClearance,
 });
 let dataRequest, weatherRequest, ofpWeather, liveWeather, atis = [];
-let windSource = 'metar';
-try { if (localStorage.getItem(WIND_KEY) === 'eta') windSource = 'eta'; } catch { /* Default to METAR. */ }
+let windSource = 'auto';
+try {
+  const source = localStorage.getItem(WIND_KEY);
+  if (['eta', 'metar'].includes(source)) windSource = source;
+} catch { /* Keep automatic source selection. */ }
 
 const feet = value => value == null ? '—' : `${Math.round(value).toLocaleString('en-US')} ft`;
 const metres = value => Math.round(value * 0.3048).toLocaleString('en-US');
@@ -119,44 +119,35 @@ function arrivalTimes(estimate = liveEstimate()) {
   return { eta, live, onBlock: finite(eta) && finite(times.taxiInSeconds) ? eta + times.taxiInSeconds : times.estimatedOnBlockUnix ?? times.onBlockUnix ?? null };
 }
 
-function currentWind() {
-  if (windSource === 'eta') return tafWindAt(liveWeather?.taf?.data?.fcsts, arrivalTimes().eta);
-  return reportWind(liveWeather?.metar?.data, liveWeather?.metar?.text || ofpWeather?.metar);
-}
-
 function runwayLines(runway, detail) {
   const lines = [];
   if (finite(detail?.ldaFt)) {
     const width = finite(detail.widthFt) ? ` × ${metres(detail.widthFt)}` : '';
-    lines.push(`LDA ${metres(detail.ldaFt)}${width} m${finite(detail.headingTrue) ? ' · ' + three(detail.headingTrue) : ''}`);
+    lines.push(`LDA ${metres(detail.ldaFt)}${width} m${finite(detail.headingTrue) ? ' · ' + three(detail.headingTrue) + '°T' : ''}`);
   }
   const ils = detail?.ils;
   const parts = [finite(detail?.thresholdElevationFt) ? `THR ${Math.round(detail.thresholdElevationFt)} ft` : null,
-    ils ? [ils.ident, ils.frequencyMHz, finite(ils.courseMag) ? three(ils.courseMag) + '°' : null].filter(Boolean).join(' ') : null];
+    ils ? [ils.ident, ils.frequencyMHz, finite(ils.courseMag) ? three(ils.courseMag) + '°M' : null].filter(Boolean).join(' ') : null];
   if (parts.some(Boolean)) lines.push(parts.filter(Boolean).join(' · '));
   if (detail?.thresholdOffsetFt > 0) lines.push(`Displaced THR ${metres(detail.thresholdOffsetFt)} m`);
   return lines;
 }
 
-function renderRunways() {
-  const runways = airportData?.runways ?? [];
-  const wind = currentWind();
-  const expected = resolveExpectedRunways({
-    side: 'arrival',
-    atisReports: atis,
-    wind,
-    windSourceLabel: windSource === 'eta' ? 'TAF ETA est.' : 'Wind est.',
-    runwayDetails: airportData?.runwayDetails ?? {},
-    publishedRunways: runways,
+function expectedRunways() {
+  return resolveExpectedRunways({
+    side: 'arrival', atisReports: atis, ...windContext,
+    runwayDetails: airportData?.runwayDetails ?? {}, publishedRunways: airportData?.runways ?? [],
+    plannedRunway: flight?.arrivalRunway, selectedRunway: saved.rwy,
   });
-  const expPill = $('arr-expected-rwy');
-  if (expPill) {
-    expPill.hidden = !airport;
-    expPill.dataset.source = expected.source;
-    expPill.textContent = expected.runways.length
-      ? `EXP ${expected.runways.join('/')} · ${expected.badge}`
-      : `EXP — · ${expected.badge}`;
-  }
+}
+
+function renderRunways() {
+  windContext = runwayWindContext({
+    side: 'arrival', liveWeather, ofpWeather, targetUnix: arrivalTimes().eta, mode: windSource,
+  });
+  const { wind } = windContext;
+  const runways = airportData?.runways ?? [];
+  const expected = expectedRunways();
   const compareBtn = $('arr-compare-open');
   if (compareBtn) compareBtn.disabled = !plan;
   const status = {
@@ -175,10 +166,12 @@ function renderRunways() {
     button.className = 'dep-runway arr-runway';
     button.value = runway;
     button.append(runway);
-    if (expected.runways.includes(runway)) {
+    const restricted = expected.unavailable.includes(runway);
+    if (restricted || expected.runways.includes(runway)) {
       const expBadge = document.createElement('small');
       expBadge.className = 'rwy-exp-tag';
-      expBadge.textContent = expected.source === 'atis' ? 'ATIS' : 'WIND';
+      expBadge.dataset.restricted = String(restricted);
+      expBadge.textContent = restricted ? 'RESTRICTED' : expected.source === 'atis' ? 'ATIS' : 'WIND';
       button.append(expBadge);
     }
     if (runway === flight?.arrivalRunway) {
@@ -201,7 +194,7 @@ function renderRunways() {
     }
     return button;
   }));
-  const label = windSource === 'eta' ? 'TAF at ETA' : liveWeather?.metar ? 'METAR' : ofpWeather?.metar ? 'OFP METAR' : 'METAR';
+  const label = windContext.windLabel;
   for (const button of document.querySelectorAll('[data-wind]')) button.setAttribute('aria-pressed', String(button.dataset.wind === windSource));
   $('arr-wind-note').textContent = wind ? `Wind ${windLabel({ wdir: wind.direction, wspd: wind.speed, wgst: wind.gust })} kt · ${label}` : `No ${label} wind`;
   updateSelection();
@@ -244,6 +237,12 @@ function renderApproaches(runway) {
 }
 
 function updateSelection() {
+  const expected = expectedRunways();
+  const expPill = $('arr-expected-rwy');
+  expPill.hidden = !airport;
+  expPill.dataset.source = expected.source;
+  expPill.textContent = runwayPillText(expected);
+  expPill.title = expected.detail;
   const runway = picker.runway ?? field('rwy').value.trim().toUpperCase();
   const visible = runway || flight?.arrivalRunway || '';
   for (const button of $('arr-runway-list').querySelectorAll('button')) {
@@ -469,7 +468,10 @@ document.addEventListener('pointerdown', event => {
 for (const button of document.querySelectorAll('[data-wind]')) {
   button.addEventListener('click', () => {
     windSource = button.dataset.wind;
-    try { localStorage.setItem(WIND_KEY, windSource); } catch { /* Keep the choice for this session only. */ }
+    try {
+      if (windSource === 'auto') localStorage.removeItem(WIND_KEY);
+      else localStorage.setItem(WIND_KEY, windSource);
+    } catch { /* Keep the choice for this session only. */ }
     renderRunways();
   });
 }

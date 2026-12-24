@@ -356,7 +356,8 @@
   font: 600 12px 'EFB Mono', monospace;
   cursor: pointer;
 }
-.proc-expected-pill:disabled { cursor: default; opacity: .88 }
+.proc-expected-pill:disabled { cursor: default; opacity: 1; color: var(--text) }
+.proc-expected-pill:disabled .proc-exp-rwys { color: var(--text) }
 .proc-exp-badge {
   padding: 1px 5px;
   border-radius: 4px;
@@ -364,8 +365,8 @@
   font-weight: 700;
   font-family: system-ui, -apple-system, sans-serif;
 }
-.proc-exp-badge.is-atis { background: rgba(34, 197, 94, .18); color: #4ade80 }
-.proc-exp-badge.is-wind { background: rgba(56, 189, 248, .18); color: #7dd3fc }
+.proc-exp-badge.is-atis { background: color-mix(in srgb, currentColor 12%, var(--panel)); color: var(--brand-success, var(--green)) }
+.proc-exp-badge.is-wind { background: color-mix(in srgb, currentColor 12%, var(--panel)); color: var(--brand-accent, #7dd3fc) }
 .proc-exp-badge.is-none { background: rgba(148, 163, 184, .16); color: var(--muted) }
 
 .proc-btn {
@@ -460,6 +461,21 @@
   min-height: 0;
   min-width: 0;
   border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.proc-advice {
+  flex: none;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--brand-raised, var(--panel));
+  color: var(--brand-warning, var(--yellow));
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.proc-list-pane[data-restricted="true"] .is-suggested { display: none }
+.dep-runway .rwy-exp-tag[data-restricted="true"] {
+  color: var(--brand-danger, var(--yellow));
   background: var(--panel);
 }
 .proc-list-toolbar {
@@ -623,9 +639,14 @@
   letter-spacing: .04em;
   flex-shrink: 0;
 }
-.proc-tag.is-active { background: rgba(122, 208, 235, .18); color: #7ad0eb }
+.proc-tag.is-active { background: var(--brand-accent, #7ad0eb); color: var(--brand-on-accent, #0b141e) }
 .proc-tag.is-preview { background: rgba(255, 186, 66, .20); color: #ffba42 }
+.proc-tag.is-suggested {
+  color: var(--brand-accent, var(--green));
+  background: color-mix(in srgb, currentColor 12%, var(--panel));
+}
 .proc-tag.is-ofp { background: color-mix(in srgb, var(--brand-accent, var(--green)) 16%, transparent); color: var(--brand-accent, var(--green)) }
+.proc-tag.is-entry { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line) }
 .proc-tag.is-match { background: rgba(148, 163, 184, .16); color: var(--muted) }
 .proc-preview-btn {
   display: inline-flex;
@@ -664,6 +685,10 @@
   color: #1c1100;
 }
 
+.proc-card.is-recommended .proc-card-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .proc-card-sub {
   font-size: 11.5px;
   color: var(--muted);

@@ -1,5 +1,5 @@
 // Pure expected-runway resolution from live ATIS and METAR/TAF wind (no DOM).
-import { windComponents } from './arrival-model.js';
+import { reportWind, tafWindAt, windComponents } from './arrival-model.js';
 
 const NEGATIVE_CLAUSE = /\b(?:CLSD|CLOSED|CLOSE|NOT\s+AVBL|UNAVAILABLE|UNSERVICEABLE|U\/S|OUT\s+OF\s+SERVICE|WIP|WORK\s+IN\s+PROGRESS|MAINTENANCE|CONSTRUCTION|RVR|TDZ|MIDPOINT|ROLLOUT|BRAKING|BA\s+(?:GOOD|MEDIUM|POOR|NIL)|RSC|RWYCC|FICON|SNOW|SLUSH|ICE|STANDING\s+WATER|CONTAMINATED|NOTAM|CAUTION|BIRD|LASER|CRANE|GLIDESLOPE|LOCALIZER|PAPI|ALS|LIGHTING|REDUCED|SHORTENED|TWY|TAXIWAY|APRON|STAND|GATE)\b/iu;
 
@@ -7,6 +7,8 @@ const DEP_CUE = /\b(?:DEP|DEPS|DEPG|DEPARTURE|DEPARTURES|DEPARTING|TKOF|TAKEOFF|
 const ARR_CUE = /\b(?:ARR|ARRS|ARRVG|ARRIVAL|ARRIVALS|ARRIVING|LDG|LNDG|LANDING|LAND|APCH|APPROACH|APPROACHES|ILS|RNAV|RNP|LOC|VOR|GLS|VISUAL)\b/iu;
 const GENERAL_ACTIVE_CUE = /\b(?:IN\s+USE|ACTIVE|OPERATING|EXPECT)\b/iu;
 const RUNWAY_MENTION = /\b(?:RW?YS?|RUNWAYS?)\b/iu;
+const PREFERENCE = /\b(?:PREFER(?:RED|ENTIAL)|PREF)\b/iu;
+const CONDITIONAL = /\b(?:IF|WHEN|EXCEPT|EXC|FROM|BTN|BETWEEN|AFTER|BEFORE|DURING|WILL|PLANNED|POSSIBLE|SUBJECT\s+TO|(?:AT|WEF|FM)\s*\d{3,4}(?:Z|UTC)?|\d{4}Z?\s*[-/]\s*\d{4}Z?)\b/iu;
 
 export function normalizeRunwayIdent(value) {
   const raw = String(value ?? '').trim().toUpperCase().replace(/^(?:RWY?|RY)\s*/u, '');
@@ -24,7 +26,7 @@ function extractRunwaysFromText(text, publishedSet) {
   text = text.replace(/\b([0-3]?\d)([LCR])\s*\/\s*([LCR])(?:\s*\/\s*([LCR]))?\b/giu,
     (_, number, first, second, third) => number + first + '/' + number + second + (third ? '/' + number + third : ''));
   // US D-ATIS may use RY or RYS in place of RWY or RWYS.
-  const regex = /\b(?:RW?YS?|RUNWAYS?)\s+([0-3]?\d[LCR]?(?:(?:\s*(?:,|\/|&|\bAND\b|\bOR\b)\s*|\s+)[0-3]?\d[LCR]?)*)/giu;
+  const regex = /\b(?:RW?YS?|RUNWAYS?)\s+([0-3]?\d[LCR]?\b(?:(?:\s*(?:,|\/|&|\bAND\b|\bOR\b)\s*|\s+)[0-3]?\d[LCR]?\b)*)/giu;
   for (const match of text.matchAll(regex)) {
     const tokens = match[1].split(/[\s,/&]+/u);
     for (const token of tokens) {
@@ -53,6 +55,7 @@ function extractRunwaysFromText(text, publishedSet) {
 }
 
 function splitRoleSegments(clause) {
+  if (!DEP_CUE.test(clause) || !ARR_CUE.test(clause)) return [clause];
   // Split combined clauses like "ARR RWY 34L 34R DEP RWY 34R 05" so each side stays isolated.
   const markers = /\b(?=(?:ARR(?:IVAL|IVALS|IVING|VG|S)?|LDG|LNDG|LANDING|DEP(?:ARTURE|ARTURES|ARTING|G|S)?|TKOF|TAKEOFF|TAKE-OFF)\b)/giu;
   const parts = clause.split(markers).map(s => s.trim()).filter(Boolean);
@@ -73,9 +76,30 @@ function matchesSide(segment, side) {
   return false;
 }
 
+// Match restrictions on the runway itself. A closed taxiway, ILS outage or
+// conditional/future NOTAM near a runway number is not a runway closure.
+function runwayRestriction(clause, side, publishedSet) {
+  const role = clause.match(/^(DEP(?:ARTURES?|G|S)?|TKOF|TAKE-?OFF|ARR(?:IVALS?|VG|S)?|LNDG|LDG|LANDING)\s+/iu);
+  if (role) {
+    if (!matchesSide(role[1], side)) return [];
+    clause = clause.slice(role[0].length);
+  }
+  const match = clause.match(/^(?:NOTAM\s+)?(?:RW?YS?|RUNWAYS?)\s+(\d{1,2}[LCR]?(?:(?:\s*(?:,|\/|&|AND)\s*|\s+)(?:\d{1,2}[LCR]?|[LCR]\b))*)\s+(?:(?:IS|ARE)\s+)?(.+)$/iu);
+  if (!match) return [];
+  const [, numbers, status] = match;
+  const only = /^(?:FOR\s+)?(?:DEP(?:ARTURES?)?|TKOF|TAKE-?OFF|ARR(?:IVALS?)?|LNDG|LDG|LANDING)\s+ONLY\b/iu.test(status);
+  if (!only && !/^(?:CLSD|CLOSED|NOT\s+(?:AVBL|IN\s+USE)|UNAVAILABLE|UNSERVICEABLE|U\/S)\b/iu.test(status)) return [];
+  const departure = DEP_CUE.test(status), arrival = ARR_CUE.test(status);
+  if (departure !== arrival) {
+    const applies = side === 'departure' ? departure : arrival;
+    if (only ? applies : !applies) return [];
+  }
+  return extractRunwaysFromText('RWY ' + numbers, publishedSet);
+}
+
 /**
  * Conservatively parse active/expected runways from ATIS report(s) for a side ('departure' | 'arrival').
- * Explicitly ignores closures (CLSD/CLOSED), RVR, braking/surface condition, and NOTAM clauses.
+ * Return direct restrictions separately from active runways and ignored clauses.
  */
 export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways = []) {
   const publishedSet = new Set((publishedRunways ?? []).map(normalizeRunwayIdent).filter(Boolean));
@@ -85,10 +109,6 @@ export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways =
   } else if (Array.isArray(reportsOrText)) {
     reports = reportsOrText.filter(r => r && typeof r.text === 'string' && r.text.trim());
   }
-  if (!reports.length) {
-    return { runways: [], sourceReport: null, matchedClauses: [], ignoredClauses: [] };
-  }
-
   const preferredOrder = side === 'departure' ? ['DEP', 'ATIS'] : ['ARR', 'ATIS'];
   const ordered = [];
   for (const kind of preferredOrder) {
@@ -98,29 +118,37 @@ export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways =
     }
   }
   // Never borrow a DEP-only ATIS for arrival or ARR-only ATIS for departure.
-  if (!ordered.length) {
-    return { runways: [], sourceReport: null, matchedClauses: [], ignoredClauses: [] };
-  }
-
   const runways = [];
+  const unavailable = new Set();
+  const preferred = new Set();
   const seen = new Set();
   const matchedClauses = [];
   const ignoredClauses = [];
   let sourceReport = null;
 
   for (const report of ordered) {
-    const clauses = report.text.replace(/\r\n/gu, '\n').split(/(?:[.;\n]+|\s{2,})/u).map(s => s.trim()).filter(Boolean);
+    const clauses = report.text.replace(/\b(RW?YS?|RUNWAYS?)(?=\d)/giu, '$1 ')
+      .split(/[.;\n]+|,\s*(?=EXPECT\b|(?:RW?YS?|RUNWAYS?)\s+\d{1,2}[LCR]?\s+(?:CLSD|CLOSED|IN\s+USE)\b)/iu)
+      .map(s => s.trim()).filter(Boolean);
     let reportMatched = false;
     for (const clause of clauses) {
-      if (NEGATIVE_CLAUSE.test(clause)) {
+      if (CONDITIONAL.test(clause)) {
         if (RUNWAY_MENTION.test(clause)) ignoredClauses.push(clause);
         continue;
       }
+      for (const ident of runwayRestriction(clause, side, publishedSet)) unavailable.add(ident);
+      if (NEGATIVE_CLAUSE.test(clause) || /\b(?:ONLY|NOT\s+IN\s+USE)\b/iu.test(clause)) {
+        if (RUNWAY_MENTION.test(clause)) ignoredClauses.push(clause);
+        continue;
+      }
+      if (PREFERENCE.test(clause)) {
+        const applies = side === 'departure' ? !ARR_CUE.test(clause) : !DEP_CUE.test(clause);
+        if (applies) for (const id of extractRunwaysFromText(clause, publishedSet)) preferred.add(id);
+        if (!GENERAL_ACTIVE_CUE.test(clause)) continue;
+      }
+      // Check combined reports for closures even after a side-specific match.
+      if (sourceReport && report.kind !== sourceReport.kind) continue;
       for (const segment of splitRoleSegments(clause)) {
-        if (NEGATIVE_CLAUSE.test(segment)) {
-          if (RUNWAY_MENTION.test(segment)) ignoredClauses.push(segment);
-          continue;
-        }
         if (!matchesSide(segment, side)) continue;
         const found = extractRunwaysFromText(segment, publishedSet);
         if (!found.length) continue;
@@ -135,98 +163,120 @@ export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways =
       }
     }
     if (reportMatched && !sourceReport) sourceReport = report;
-    // Prefer side-specific report (DEP or ARR) when it already yielded active runways.
-    if (runways.length && String(report.kind || '').toUpperCase() === (side === 'departure' ? 'DEP' : 'ARR')) break;
   }
 
-  return { runways, sourceReport, matchedClauses, ignoredClauses };
-}
-
-/**
- * Estimate expected runway(s) from surface wind when ATIS has no explicit active runway.
- * Returns empty when wind is missing, calm, variable, or < 3 kt (honest unavailable).
- */
-export function estimateWindRunways(wind, runwayDetails, { limit = 3 } = {}) {
-  if (!wind || !Number.isFinite(wind.speed) || wind.speed < 3 || !Number.isFinite(wind.direction)) return [];
-  const entries = Object.entries(runwayDetails ?? {})
-    .map(([ident, detail]) => {
-      const comp = windComponents(wind, detail?.headingTrue);
-      if (!comp || !Number.isFinite(comp.headwind)) return null;
-      return {
-        ident: normalizeRunwayIdent(ident),
-        headwind: comp.headwind,
-        crosswind: comp.crosswind ?? 0,
-        headingTrue: detail.headingTrue,
-        lengthFt: detail.lengthFt ?? 0,
-      };
-    })
-    .filter(item => item && item.ident && item.headwind >= 0);
-  if (!entries.length) return [];
-  entries.sort((a, b) => b.headwind - a.headwind || a.crosswind - b.crosswind || b.lengthFt - a.lengthFt || a.ident.localeCompare(b.ident));
-  const best = entries[0];
-  // Include parallel or closely aligned runways within 15° of best wind alignment (and within 2 kt headwind).
-  const angularDiff = (a, b) => {
-    const d = Math.abs((a - b + 540) % 360 - 180);
-    return d;
+  return {
+    runways: runways.filter(id => !unavailable.has(id)), sourceReport, matchedClauses, ignoredClauses,
+    unavailable: [...unavailable], preferred: [...preferred], report: sourceReport ?? ordered[0] ?? null,
   };
-  return entries
-    .filter(e => angularDiff(e.headingTrue, best.headingTrue) <= 15 && best.headwind - e.headwind <= 2)
-    .slice(0, limit)
-    .map(e => e.ident);
 }
 
 /**
- * Resolve expected runway context with honest provenance:
- * 1. 'atis' (badge: 'ATIS') — conservatively parsed from active ATIS
- * 2. 'wind' (badge: 'Wind est.' / 'TAF ETA est.') — estimated from surface wind
- * 3. 'none' (badge: 'Unavailable') — neither ATIS nor directional wind available
+ * Use a prevailing TAF at the planned takeoff / estimated landing time for
+ * advance planning. One hour is a UI heuristic, not a METAR validity limit.
+ * A pilot's explicit ARR source stays selected even outside TAF coverage.
  */
-export function resolveExpectedRunways({
-  side,
-  atisReports = [],
-  wind = null,
-  windSourceLabel = 'Wind est.',
-  runwayDetails = {},
-  publishedRunways = [],
-} = {}) {
-  const known = publishedRunways.length ? publishedRunways : Object.keys(runwayDetails ?? {});
-  const atis = parseAtisExpectedRunways(atisReports, side, known);
-  const firstReport = atis.sourceReport ?? (Array.isArray(atisReports) ? atisReports[0] ?? null : null);
-  if (atis.runways.length) {
-    return {
-      source: 'atis',
-      badge: 'ATIS',
-      runways: atis.runways,
-      atisCode: atis.sourceReport?.code ?? null,
-      atisText: atis.sourceReport?.text ?? null,
-      matchedClauses: atis.matchedClauses,
-      ignoredClauses: atis.ignoredClauses,
-      detail: atis.sourceReport?.code ? `Info ${atis.sourceReport.code}` : 'Live ATIS',
-    };
+export function runwayWindContext({ side, liveWeather, ofpWeather, targetUnix, mode = 'auto', nowUnix = Date.now() / 1000 }) {
+  const { metar, taf } = liveWeather ?? {};
+  const observed = reportWind(metar?.data, metar?.text);
+  const obsTime = Number.isFinite(metar?.data?.obsTime) ? metar.data.obsTime : Date.parse(metar?.issued) / 1000;
+  const stale = Number.isFinite(obsTime) ? nowUnix - obsTime > 7200 : Boolean(metar?.cached);
+  const ofp = !observed || stale ? reportWind(null, ofpWeather?.metar) : null;
+  const current = ofp ?? (stale ? null : observed);
+  const periods = Array.isArray(taf?.data?.fcsts) ? taf.data.fcsts : [];
+  const conditional = p => p?.probability || /PROB|TEMPO|INTER/iu.test(p?.fcstChange);
+  const forecast = tafWindAt(periods.filter(p => !conditional(p)), targetUnix);
+  const temporary = tafWindAt(periods.filter(conditional), targetUnix);
+  const advance = Number.isFinite(targetUnix) && targetUnix - nowUnix > 3600;
+  const autoForecast = forecast && (advance || !current || ofp);
+  const useTaf = mode === 'eta' || (mode === 'auto' && autoForecast);
+  const forecastLabel = (taf?.cached ? 'Cached ' : '') + (side === 'departure' ? 'TAF ETD' : 'TAF ETA');
+  const observedLabel = ofp ? 'OFP METAR' : metar?.cached ? 'Cached METAR' : 'METAR';
+  const windLabel = useTaf ? forecastLabel : observedLabel;
+  return {
+    wind: useTaf ? forecast : current,
+    windMode: useTaf ? 'eta' : 'metar',
+    windLabel,
+    windSourceLabel: windLabel + ' est.',
+    checkWind: useTaf ? current : forecast,
+    checkLabel: useTaf ? observedLabel : forecastLabel,
+    temporaryWind: temporary,
+  };
+}
+
+/** Estimate only from directional wind and published true runway headings. */
+export function estimateWindRunways(wind, runwayDetails, { limit = 3, preferred = [], planned, side } = {}) {
+  if (!wind || !Number.isFinite(wind.speed) || wind.speed < 3 || !Number.isFinite(wind.direction)) return [];
+  const entries = [];
+  for (const [name, detail] of Object.entries(runwayDetails ?? {})) {
+    const ident = normalizeRunwayIdent(name);
+    const comp = windComponents(wind, detail?.headingTrue);
+    if (!ident || !Number.isFinite(comp?.headwind) || comp.headwind < 0) continue;
+    // A small preference can break a near-tie but cannot admit a tailwind.
+    const score = comp.headwind - 0.5 * (comp.gustCrosswind ?? comp.crosswind)
+      + (preferred.includes(ident) ? 2 : 0) + (ident === planned ? 0.5 : 0);
+    const length = (side === 'arrival' ? detail.ldaFt : null) ?? detail.lengthFt ?? 0;
+    entries.push({ ident, score, length, heading: detail.headingTrue });
   }
-  const windRunways = estimateWindRunways(wind, runwayDetails);
-  if (windRunways.length) {
+  entries.sort((a, b) => b.score - a.score || b.length - a.length || a.ident.localeCompare(b.ident));
+  const best = entries[0];
+  return entries.filter(e => Math.abs((e.heading - best.heading + 540) % 360 - 180) <= 15 && best.score - e.score <= 3)
+    .slice(0, limit).map(e => e.ident);
+}
+
+function conflicts({ selected, planned, runways, unavailable, source, details, wind, windLabel, checkWind, checkLabel, temporaryWind }) {
+  const choice = selected || planned;
+  const messages = [];
+  if (choice && unavailable.includes(choice)) messages.push(`${choice} restricted`);
+  else if (choice && runways.length && !runways.includes(choice)) {
+    messages.push(`${selected ? 'Selected' : 'OFP'} ${choice} differs`);
+  }
+  if (planned && selected && selected !== planned) messages.push(`OFP ${planned}`);
+  // Compare unlike sources rather than treating either as a clearance.
+  const reference = details[selected] ? selected : runways[0] ?? choice;
+  const heading = details[reference]?.headingTrue;
+  const tail = sample => windComponents(sample, heading)?.headwind < 0;
+  if ((source === 'atis' || selected) && tail(wind)) messages.push(`${reference} ${windLabel} tailwind`);
+  else if (tail(checkWind)) messages.push(`${reference} ${checkLabel} tailwind`);
+  else if (tail(temporaryWind)) messages.push(`${reference} possible TAF tailwind`);
+  return messages.join(' · ');
+}
+
+/** Keep pilot input, plan and operating advice distinct. No selection writes. */
+export function resolveExpectedRunways({
+  side, atisReports = [], wind = null, windSourceLabel = 'Wind est.', windLabel = 'Wind',
+  checkWind, checkLabel, temporaryWind, runwayDetails = {}, publishedRunways,
+  plannedRunway, selectedRunway,
+} = {}) {
+  const known = (publishedRunways ?? Object.keys(runwayDetails ?? {})).map(normalizeRunwayIdent).filter(Boolean);
+  const atis = parseAtisExpectedRunways(atisReports, side);
+  const { unavailable, report, preferred } = atis;
+  const details = Object.fromEntries(Object.entries(runwayDetails ?? {})
+    .map(([name, detail]) => [normalizeRunwayIdent(name), detail])
+    .filter(([id]) => known.includes(id) && !unavailable.includes(id)));
+  const selected = normalizeRunwayIdent(selectedRunway);
+  const planned = normalizeRunwayIdent(plannedRunway);
+  // Keep the ATIS report visible even if none of its numbers exist in this AIRAC.
+  const active = atis.runways.filter(id => known.includes(id));
+  const runways = atis.runways.length ? active : estimateWindRunways(wind, details, { preferred, planned, side });
+  const source = active.length ? 'atis' : runways.length ? 'wind' : 'none';
+  const badge = source === 'atis' ? 'ATIS' : source === 'wind' ? windSourceLabel : 'Unavailable';
+  const conflict = atis.runways.length && !active.length ? 'ATIS runway missing in navdata'
+    : conflicts({ selected, planned, runways, unavailable, source, details, wind, windLabel, checkWind, checkLabel, temporaryWind });
+  let detail = atis.ignoredClauses.length ? 'No active RWY in ATIS' : 'No reliable wind or active runway';
+  if (source === 'atis') detail = report?.code ? 'Info ' + report.code : 'ATIS';
+  if (source === 'wind') {
     const dir = String(Math.round(wind.direction) % 360 || 360).padStart(3, '0');
-    const gust = Number.isFinite(wind.gust) && wind.gust > wind.speed ? `G${wind.gust}` : '';
-    return {
-      source: 'wind',
-      badge: windSourceLabel || 'Wind est.',
-      runways: windRunways,
-      atisCode: firstReport?.code ?? null,
-      atisText: firstReport?.text ?? null,
-      matchedClauses: [],
-      ignoredClauses: atis.ignoredClauses,
-      detail: `${dir}/${wind.speed}${gust}kt`,
-    };
+    const gust = Number.isFinite(wind.gust) && wind.gust > wind.speed ? 'G' + wind.gust : '';
+    detail = `${dir}°T/${wind.speed}${gust}kt` + (preferred.includes(runways[0]) ? ' · ATIS preference' : '');
   }
   return {
-    source: 'none',
-    badge: 'Unavailable',
-    runways: [],
-    atisCode: firstReport?.code ?? null,
-    atisText: firstReport?.text ?? null,
-    matchedClauses: [],
-    ignoredClauses: atis.ignoredClauses,
-    detail: atis.ignoredClauses.length ? 'No active RWY in ATIS' : 'No ATIS or wind',
+    source, badge, runways, selected, conflict, unavailable, detail,
+    atisCode: report?.code ?? null, atisText: report?.text ?? null,
+    matchedClauses: atis.matchedClauses, ignoredClauses: atis.ignoredClauses,
   };
+}
+
+export function runwayPillText({ runways, badge, conflict }) {
+  return ['EXP ' + (runways.join('/') || '—'), badge, conflict].filter(Boolean).join(' · ');
 }

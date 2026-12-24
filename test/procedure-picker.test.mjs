@@ -189,6 +189,8 @@ test('APP to STAR guidance only recommends a verified connection and retains oth
   }).candidates.find(c => c.id === (stage === 'via' ? 'ROSEL' : 'OTHER'));
   assert.match(other('star').reason, /APP via ROSEL/);
   assert.equal(other('star').active, false);
+  assert.equal(other('star').match, false);
+  assert.equal(other('star').entryOnly, false);
   assert.equal(other('star', 'MAVEN').match, false);
   assert.equal(other('via').match, true);
   catalog.approaches[0].vias.ROSEL[0].at = [120, 34];

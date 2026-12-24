@@ -16,7 +16,7 @@ const plan = {
     departureRunway: '34R', sid: 'DEPA1', sidTransition: 'LUMEN',
     arrivalRunway: '24L', arrivalApproach: 'ILS Z', star: 'WEST3', starTransition: 'NIVOR',
   },
-  generatedUnix: 1720000000, release: 1, weather: [], alternates: [],
+  airac: '2612', generatedUnix: 1720000000, release: 1, weather: [], alternates: [],
   planned: {
     fuel: {}, weights: {}, weightUnit: 'kg', times: { offBlockUnix: 1720001000, onBlockUnix: 1720008000 },
     navlog: [fix('OLD', 130.1, 'DEPA1'), fix('LUMEN', 130.5, 'LUMEN'), fix('MID', 132, 'J1'),
@@ -32,11 +32,11 @@ const departure = {
   ],
 };
 const arrival = {
-  runways: ['24L', '24R'], frequencies: [], allStars: ['WEST3', 'EAST2'],
-  stars: { '24L': ['WEST3', 'EAST2'], '24R': ['WEST3'] },
+  runways: ['24L', '24R'], frequencies: [], allStars: ['WEST3', 'EAST2', 'BOTH1', 'PART1'],
+  stars: { '24L': ['WEST3', 'EAST2', 'BOTH1', 'PART1'], '24R': ['WEST3'] },
   starProcedures: [
     { star: 'WEST3', runways: ['24L', '24R'], transitions: ['NIVOR', 'NORTH'] },
-    { star: 'EAST2', runways: ['24L'], transitions: [] },
+    ...['EAST2', 'BOTH1', 'PART1'].map(star => ({ star, runways: ['24L'], transitions: [] })),
   ],
   approaches: [
     { label: 'ILS Z 24L', type: 'ILS', suffix: 'Z', runway: '24L', transitions: ['ROSEL', 'MAVEN'] },
@@ -58,6 +58,10 @@ function preview({ side, runway }) {
       ? [leg('TURN', 130.2, 35.15), leg(name, 130.5, 35 - i * .1)]
       : [leg(name, 133.4, 35 + i * .1), leg('JOIN', 133.6)]])),
   }));
+  for (const row of procedures) {
+    if (row.name === 'BOTH1' || row.name === 'PART1') row.legs.unshift(leg('NIVOR', 133.4));
+    if (row.name === 'PART1') row.legs[2] = leg('ELSE', 133.8, 35.15);
+  }
   const approaches = (data.approaches || []).filter(row => row.runway === runway).map(row => ({
     ...row, legs: [leg('FAF', 133.9), leg('RW' + runway, 134)],
     vias: Object.fromEntries(row.transitions.map(name => [name, [leg(name, 133.8, 35.1), leg('FAF', 133.9)]])),
@@ -84,7 +88,7 @@ function chart(query) {
   return { status: 'ready', paths, runway, unresolved: [], missed: [] };
 }
 
-async function mockBridge(page) {
+async function mockBridge(page, plan) {
   const { resolveDeparture, resolveArrival } = await load('src/navlog-procedures.mjs');
   const { withProcedures } = await load('public/navlog-procedures.js');
   const { navlogKey, navlogSignature } = await load('public/navlog-model.js');
@@ -114,9 +118,11 @@ async function mockBridge(page) {
       case '/api/airport-arrival': {
         const data = path.endsWith('runways') ? departure : arrival;
         const runwayDetails = Object.fromEntries(data.runways.map(id => [id, { headingTrue: parseInt(id) * 10 }]));
-        return json({ ...data, status: 'ready', runwayDetails });
+        return json({ ...data, airac: '2611', status: 'ready', runwayDetails });
       }
-      case '/api/airport-atis': return json({ reports: [] });
+      case '/api/airport-atis': return json(query.icao === 'BBBB'
+        ? { source: 'VATSIM', reports: [{ kind: 'ARR', text: 'ARR RWY 24L. RWY 24R CLSD.' }] }
+        : { reports: [] });
       case '/api/airport-procedure-preview': return json(preview(query));
       case '/api/chart': return json({ status: 'ready', layers: {}, incomplete: [] });
       case '/api/chart/procedures': return json(chart(query));
@@ -139,7 +145,8 @@ async function exercise(browser, theme, touch, viewport) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
-  await mockBridge(page);
+  const imported = structuredClone(plan);
+  await mockBridge(page, imported);
   await page.addInitScript(preference => {
     localStorage.setItem('akiefb-airline-theme', JSON.stringify(preference));
     localStorage.setItem('akiefb-update-tour:0.18.99', 'true');
@@ -176,8 +183,20 @@ async function exercise(browser, theme, touch, viewport) {
     await checkFields('dep', { rwy: '34R', sid: '' });
     assert.equal(await locate('.proc-card.is-active:visible').count(), 0);
     assert.equal(await locate('.proc-card:visible').first().getAttribute('data-id'), dep.sid);
+    const advice = id => locate(card(id) + ' .is-suggested').waitFor();
+    const badges = id => locate(card(id) + ' .proc-tag').allTextContents();
+    await advice(dep.sid);
+    assert.deepEqual(await badges('DEP2'), []);
+    if (!touch) {
+      await locate(card(dep.sid) + ' .proc-card-title').hover();
+      await locate('.proc-detail-pane:visible .proc-detail-title').filter({ hasText: 'DEPA1 · LUMEN' }).waitFor();
+      await checkFields('dep', { sid: '', trans: '' });
+    }
+    assert.match(await locate('.proc-advice:visible').innerText(), /2612.*2611/);
     await choose(dep.sid);
     await stage('trans');
+    await advice('LUMEN');
+    assert.deepEqual(await badges('SOUTH'), []);
     await choose(dep.trans);
     await stage('review');
     await checkFields('dep', dep);
@@ -196,11 +215,23 @@ async function exercise(browser, theme, touch, viewport) {
     await checkFields('dep', dep);
 
     await open('arrival');
+    await locate('#arr-runway-list [value="24R"] [data-restricted="true"]').waitFor();
+    for (const mode of ['metar', 'eta', 'auto']) {
+      await click('[data-wind="' + mode + '"]');
+      assert.equal(await locate('[data-wind][aria-pressed="true"]').getAttribute('data-wind'), mode);
+    }
     await click('#arr-runway-list [value="24L"]');
     await stage('app');
     assert.equal(await locate('.proc-card.is-active:visible').count(), 0);
     for (const name of ['app', 'star', 'via', 'trans']) {
       await stage(name);
+      if (name !== 'app') await advice(name === 'trans' ? 'NIVOR' : arr[name]);
+      if (name === 'star') {
+        assert.deepEqual(await badges('WEST3'), ['SUGGESTED']);
+        assert.deepEqual(await badges('BOTH1'), ['MATCH']);
+        assert.deepEqual(await badges('PART1'), ['ENTRY']);
+        assert.deepEqual(await badges('EAST2'), []);
+      }
       await choose(arr[name]);
     }
     await stage('review');
@@ -208,6 +239,10 @@ async function exercise(browser, theme, touch, viewport) {
     await locate('.proc-detail-pane:visible').getByText('ROSEL', { exact: true }).waitFor();
     await click('#arr-runway-list [value="24R"]');
     await checkFields('arr', { ...arr, rwy: '24R', app: '', via: '' });
+    await click('.proc-step-btn[data-stage="trans"]:visible');
+    await stage('trans');
+    assert.match(await locate('.proc-advice:visible').innerText(), /24R restricted/);
+    assert.equal(await locate('.is-suggested:visible').count(), 0);
     await click('.proc-list-footer button:visible:text-is("Undo")');
     await checkFields('arr', arr);
 
@@ -224,6 +259,27 @@ async function exercise(browser, theme, touch, viewport) {
     for (const fix of ['TURN', 'MID', 'JOIN', 'ROSEL', 'FAF']) {
       await locate('#chart-route-points').filter({ hasText: fix }).waitFor();
     }
+    // A re-dispatch may change only the release number. Both plans must
+    // keep separate saved choices regardless of localStorage key order.
+    async function reloadRelease(release) {
+      imported.release = release;
+      await page.reload();
+      await locate('#app-loader').waitFor({ state: 'detached' });
+      await open('departure');
+    }
+    await reloadRelease(2);
+    await checkFields('dep', { rwy: '', sid: '', trans: '' });
+    await checkFields('arr', { rwy: '', app: '', star: '', trans: '', via: '' });
+    await click('#dep-runway-list [value="34R"]');
+    await advice(dep.sid);
+    await choose('DEP2');
+    await stage('review');
+    await checkFields('dep', { sid: 'DEP2', trans: '' });
+    await reloadRelease(1);
+    await checkFields('dep', dep);
+    await checkFields('arr', arr);
+    await reloadRelease(2);
+    await checkFields('dep', { sid: 'DEP2', trans: '' });
     assert.deepEqual(errors, []);
     console.log('PASS', theme, touch ? 'touch' : 'mouse', viewport);
   } finally {
