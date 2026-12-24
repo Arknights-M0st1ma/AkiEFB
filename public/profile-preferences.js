@@ -21,6 +21,7 @@ const fields = {
     'akiefb-chart-preset': oneOf(...Object.keys(CHART_PRESETS)),
     'akiefb-chart-layers': json(list => Array.isArray(list) && list.every(layer) && new Set(list).size === list.length),
     'akiefb-chart-aircraft-symbol': oneOf('jet', 'arrow', 'target'),
+    'akiefb-chart-heading-up': flag,
     'akiefb-chart-runway-filter': flag,
     'akiefb-chart-runway-mode': oneOf('auto', 'heavy', 'medium'),
     'akiefb-chart-track-visible': flag,

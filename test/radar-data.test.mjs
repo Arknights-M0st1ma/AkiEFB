@@ -8,6 +8,7 @@ import {
   validateRadarTileParams,
 } from '../src/radar-data.mjs';
 import {
+  createChartRadar,
   createTileLru,
   radarTileZoom,
   shouldFallbackToGfs,
@@ -25,6 +26,59 @@ const SAMPLE_META = {
 };
 
 const FAKE_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+
+for (const mode of ['rainviewer', 'gfs']) {
+  test(`ENROUTE ${mode} radar covers the rotated viewport and turns around the chart center`, async t => {
+    const calls = [], tiles = [];
+    let bounds;
+    const ctx = {
+      setTransform() {}, clearRect() { calls.length = 0; }, save() {}, restore() {},
+      translate(x, y) { calls.push(['translate', Math.round(x), Math.round(y)]); },
+      rotate(angle) { calls.push(['rotate', angle]); },
+      drawImage(source, ...args) { calls.push(['draw', ...args.map(Math.round)]); },
+      createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
+      putImageData() {},
+    };
+    globalThis.window = { devicePixelRatio: 2 };
+    globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+    globalThis.createImageBitmap = async () => ({ width: 512, height: 512 });
+    t.after(() => {
+      delete globalThis.window;
+      delete globalThis.document;
+      delete globalThis.createImageBitmap;
+    });
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url === '/api/radar/meta') return Response.json({ available: mode === 'rainviewer', timestamp: 1796700600 });
+      if (url.startsWith('/api/radar/tile/')) {
+        tiles.push(url.split('/').slice(-2).map(Number));
+        return new Response(FAKE_PNG);
+      }
+      bounds = Object.fromEntries([...new URL(url, 'http://localhost').searchParams].map(([k, v]) => [k, Number(v)]));
+      return Response.json({ bounds, times: [0], cols: 2, rows: 2, points: Array(4).fill({ rain: [1] }) });
+    });
+
+    const box = { clientWidth: 1024, clientHeight: 512 };
+    const radar = createChartRadar({ box, canvas: { getContext: () => ctx } });
+    t.after(() => radar.setEnabled(false));
+    const view = { lat: 0, lon: 0, zoom: 6 };
+    radar.syncView({ ...view, bearing: 90 });
+    radar.setEnabled(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(radar.getState().mode, mode);
+    assert.deepEqual(calls.slice(0, 3), [['translate', 512, 256], ['rotate', -Math.PI / 2], ['translate', -256, -512]]);
+    if (mode === 'rainviewer') {
+      assert.equal(new Set(tiles.map(([x]) => x)).size, 2);
+      assert.equal(new Set(tiles.map(([, y]) => y)).size, 4);
+      assert.ok(calls.some(([type]) => type === 'draw'));
+    } else {
+      assert.ok(bounds.north - bounds.south > 1.9 * (bounds.east - bounds.west));
+      assert.deepEqual(calls.at(-1), ['draw', 0, 0, 512, 1024]);
+    }
+    radar.syncView(view);
+    assert.equal(calls[0][0], 'draw');
+    assert.ok(!calls.some(([type]) => type === 'rotate'));
+  });
+}
 
 test('validateRadarTileParams enforces integer bounds, zoom clamp 1..7, and blocks SSRF/traversal', () => {
   assert.deepEqual(validateRadarTileParams({ ts: '1796700600', z: '7', x: '127', y: '0' }), {

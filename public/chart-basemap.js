@@ -1,4 +1,4 @@
-import { TILE } from './map-projection.js';
+import { TILE, mapRotation } from './map-projection.js';
 
 const svgNs = 'http://www.w3.org/2000/svg';
 const detailZoom = 6;
@@ -13,6 +13,8 @@ function svgNode(tag, attributes) {
 
 export function createChartBasemap(base) {
   const tiles = new Map();
+  const geography = svgNode('g', {});
+  base.replaceChildren(geography);
   let frame, displayed;
 
   function overview(left, width) {
@@ -23,7 +25,7 @@ export function createChartBasemap(base) {
     base.dataset.detail = 'overview';
     // Reference only the geometry. External SVG styles on #world can fall
     // back to its own palette instead of inheriting the chart's night colors.
-    base.replaceChildren(...['land', 'lakes'].flatMap(layer =>
+    geography.replaceChildren(...['land', 'lakes'].flatMap(layer =>
       Array.from({ length: last - first + 1 }, (_, i) => svgNode('use', {
         href: `/otp-basemap.svg#${layer}`, class: `chart-base-${layer}`, x: (first + i) * TILE,
       }))));
@@ -71,7 +73,7 @@ export function createChartBasemap(base) {
     ] : []));
     displayed = key;
     base.dataset.detail = 'detail';
-    base.replaceChildren(...paths);
+    geography.replaceChildren(...paths);
     return true;
   }
 
@@ -79,9 +81,13 @@ export function createChartBasemap(base) {
     const { left, top, width, height, zoom } = frame;
     if (zoom < detailZoom || !detailed(left, top, width, height)) overview(left, width);
   }
-  return (left, top, width, height, zoom) => {
-    frame = { left, top, width, height, zoom };
+  return (left, top, width, height, zoom, bearing = 0) => {
+    // Keep the SVG scale fixed. Only tile selection needs the larger footprint.
+    const cx = left + width / 2, cy = top + height / 2;
+    const extent = mapRotation(bearing).extent(width, height);
+    frame = { left: cx - extent.width / 2, top: cy - extent.height / 2, ...extent, zoom };
     base.setAttribute('viewBox', `${left} ${top} ${width} ${height}`);
+    geography.setAttribute('transform', `rotate(${-bearing} ${cx} ${cy})`);
     render();
   };
 }
