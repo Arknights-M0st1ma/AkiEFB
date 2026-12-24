@@ -297,34 +297,34 @@ function defaultStation() {
   return list[0];
 }
 
+// Only a new airport or a successfully loaded layout changes these sources.
+function renderSources() {
+  $('gm-state').textContent = [airport, data.airport.name].filter(Boolean).join(' · ');
+  const osm = data.layoutSource === 'osm';
+  const hasNavdata = data.runways?.length || (data.stands?.length && data.standSource === 'littlenavmap');
+  const nav = data.airac ? `Little Navmap AIRAC ${data.airac}` : hasNavdata ? 'Little Navmap' : '—';
+  const sources = { osm: 'OpenStreetMap', littlenavmap: 'Little Navmap', navigraph: 'Navigraph' };
+  const hasTaxiIds = data.layout?.taxiwayguidanceline?.some(item => taxiwayName(item.p?.idlin));
+  $('gm-source').textContent = nav;
+  $('gm-taxi-source').textContent = hasTaxiIds ? sources[data.layoutSource] ?? '—' : '—';
+  $('gm-stand-source').textContent = data.stands?.length ? sources[data.standSource] ?? '—' : '—';
+  const credit = $('gm-attribution');
+  const label = data.tileDetail ? '© OpenStreetMap · © OpenMapTiles'
+    : osm ? '© OpenStreetMap contributors'
+    : sources[data.layoutSource] ?? (data.airac || hasNavdata ? 'Little Navmap' : '—');
+  if (credit.textContent !== label) credit.textContent = label;
+  $('gm-osm-credit').hidden = !osm;
+  $('gm-tile-credit').hidden = $('gm-schema-credit').hidden = !data.tileDetail;
+}
+
 function renderState() {
   const empty = $('gm-empty');
   const ready = data?.status === 'ready';
   empty.hidden = ready;
-  gmInfo.hidden = !ready && !loading;
+  if (gmInfo.hidden !== !ready) gmInfo.hidden = !ready;
   if (gmTrafficLegend) gmTrafficLegend.hidden = !(ready && getTrafficPrefs().enabled);
-  $('gm-sources').hidden = !ready;
-  if (loading) {
-    $('gm-attribution').textContent = `Loading ${airport}…`;
-    $('gm-state').textContent = `Loading ${airport}…`;
-  }
-  if (ready) {
-    $('gm-state').textContent = [airport, data.airport.name].filter(Boolean).join(' · ');
-    const osm = data.layoutSource === 'osm';
-    const hasNavdata = data.runways?.length || (data.stands?.length && data.standSource === 'littlenavmap');
-    const nav = data.airac ? `Little Navmap AIRAC ${data.airac}` : hasNavdata ? 'Little Navmap' : '—';
-    const sources = { osm: 'OpenStreetMap', littlenavmap: 'Little Navmap', navigraph: 'Navigraph' };
-    const hasTaxiIds = data.layout?.taxiwayguidanceline?.some(item => taxiwayName(item.p?.idlin));
-    $('gm-source').textContent = nav;
-    $('gm-taxi-source').textContent = hasTaxiIds ? sources[data.layoutSource] ?? '—' : '—';
-    $('gm-stand-source').textContent = data.stands?.length ? sources[data.standSource] ?? '—' : '—';
-    $('gm-attribution').textContent = data.tileDetail ? '© OpenStreetMap · © OpenMapTiles'
-      : osm ? ['© OpenStreetMap', data.airac && `AIRAC ${data.airac}`].filter(Boolean).join(' · ') : nav;
-    $('gm-osm-credit').hidden = !osm;
-    $('gm-tile-credit').hidden = $('gm-schema-credit').hidden = !data.tileDetail;
-    return;
-  }
-  if (!loading) gmInfo.open = false;
+  if (ready) return;
+  gmInfo.open = false;
   empty.textContent = !airport ? 'Select a flight airport or enter an ICAO code.' : loading ? `Loading ${airport}…`
     : data?.status === 'navdata-missing' ? `No local airport data for ${airport}. Load navdata on this PC.`
       : loadError ? `Unable to load ${airport} · ${loadError}` : `No map data for ${airport}.`;
@@ -346,7 +346,7 @@ async function addDetail() {
         detail.icao !== airport || detail.airac !== base.airac) return;
     data = { ...base, layout: detail.layout, layoutSource: 'osm', tileDetail: true };
     map.setData(data, { preserveView: true });
-    renderState();
+    renderSources();
   } catch { /* The basic map is already usable offline. */ }
   finally {
     clearTimeout(hint);
@@ -386,6 +386,7 @@ async function load(icao) {
   }
   if (id !== request) return;
   map.setData(data?.status === 'ready' ? data : null);
+  if (data?.status === 'ready') renderSources();
   showTrafficInspect(null);
   applyFocus();
   updateAircraft();

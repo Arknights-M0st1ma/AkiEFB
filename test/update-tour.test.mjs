@@ -169,7 +169,7 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   assert.ok(dialog.open);
 });
 
-test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure workspace, ATIS, and LOG sync', t => {
+test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure workspace, ATIS, LOG sync and MAP sources', t => {
   const { el, dialog } = fixture(t);
   const monitor = createVersionMonitor();
   const stored = new Map();
@@ -187,9 +187,10 @@ test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure worksp
     el('tour-next').onclick();
   }
   assert.ok(!dialog.open);
-  assert.equal(seen.length, 4);
+  assert.equal(seen.length, 5);
   assert.match(seen[0], /CHECKLIST/i);
   assert.match(seen[1], /DEP.*ATIS.*RWY › SID › TRANS/i);
   assert.match(seen[2], /ARR.*RWY › APP › STAR › VIA/i);
   assert.match(seen[3], /LOG/i);
+  assert.match(seen[4], /MAP.*Layers.*AIRAC.*AIRPORT MAP/);
 });

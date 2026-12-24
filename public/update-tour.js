@@ -8,6 +8,8 @@ const highlights = [
     text: 'On ARR, step through RWY › APP › STAR › VIA with bidirectional top-dropdown sync, leg constraints, ±NM preview delta and subtle Undo.' },
   { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
     text: 'Open LOG to verify the updated SID and arrival fixes synced from DEP and ARR. Use Undo on DEP or ARR to revert.' },
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Map sources',
+    text: 'On MAP, open Layers to check the AIRAC cycle under Airways & Nav. On AIRPORT MAP, tap the source credit for airport details.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
