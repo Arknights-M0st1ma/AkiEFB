@@ -4,7 +4,7 @@
 // RainViewer metadata or >50% of visible tiles fail/timeout (e.g. Mainland China peak jitter).
 // Strictly zero overhead (no timers, no requests, purged bitmap cache) when toggled OFF.
 
-import { TILE, project, unproject, wrapNear } from './map-projection.js';
+import { TILE, mapRotation, project, unproject, wrapNear } from './map-projection.js';
 import { weatherFrame } from './wx-model.js';
 
 export const MIN_RADAR_ZOOM = 1;
@@ -199,6 +199,13 @@ export function createChartRadar({ box, canvas, panel, onStatus } = {}) {
     gfsController = null;
   }
 
+  // Both sources are north-up rasters. Request the same geographic footprint we
+  // composite, with a small margin between settled layer queries during a turn.
+  function footprint(prefetch = false) {
+    const pad = prefetch && view.bearing ? 1.18 : 1;
+    return mapRotation(view.bearing).extent(box.clientWidth * pad, box.clientHeight * pad);
+  }
+
   function viewBounds(currentView, width, height) {
     const center = project(currentView.lat, currentView.lon, currentView.zoom);
     const nw = unproject(center.x - width / 2, center.y - height / 2, currentView.zoom);
@@ -296,19 +303,26 @@ export function createChartRadar({ box, canvas, panel, onStatus } = {}) {
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
+    const area = footprint();
+    ctx.save();
+    if (view.bearing) {
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(-view.bearing * Math.PI / 180);
+      ctx.translate(-area.width / 2, -area.height / 2);
+    }
     const night = panel?.dataset?.theme === 'night';
     const alpha = night ? 0.50 : 0.58;
     if (mode === 'gfs') {
-      renderGfsFallback(width, height, alpha);
+      renderGfsFallback(area.width, area.height, alpha);
     } else if (mode === 'rainviewer') {
-      renderRainViewerTiles(width, height, alpha);
+      renderRainViewerTiles(area.width, area.height, alpha);
     }
+    ctx.restore();
   }
 
   async function loadGfsFallback(force = false) {
     if (!enabled || !view || !box || panel?.hidden) return;
-    const width = box.clientWidth;
-    const height = box.clientHeight;
+    const { width, height } = footprint(true);
     if (!width || !height) return;
     const b = viewBounds(view, width, height);
     const key = [b.south, b.north, b.west, b.east].map(n => n.toFixed(1)).join(':');
@@ -359,8 +373,7 @@ export function createChartRadar({ box, canvas, panel, onStatus } = {}) {
       await loadMeta();
       if (!enabled || mode !== 'rainviewer' || !meta?.timestamp) return;
     }
-    const width = box.clientWidth;
-    const height = box.clientHeight;
+    const { width, height } = footprint(true);
     if (!width || !height) return;
 
     const maxZoom = meta.maxZoom ?? MAX_RADAR_ZOOM;
@@ -491,7 +504,7 @@ export function createChartRadar({ box, canvas, panel, onStatus } = {}) {
   }
 
   function syncView(nextView, { settled = false } = {}) {
-    view = nextView ? { lat: nextView.lat, lon: nextView.lon, zoom: nextView.zoom } : null;
+    view = nextView ? { ...nextView } : null;
     if (!enabled || !view) return;
     // Active pan/zoom: synchronously composite cached tiles / parent fallback with zero network requests.
     render();

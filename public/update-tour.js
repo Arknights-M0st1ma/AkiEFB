@@ -1,15 +1,9 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
-  { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
-    text: 'Open CHECKLIST on DASH. Check the matched aircraft or switch among 16 Airbus, Boeing and E-Jets packs, including 747 freighters.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures and ATIS',
-    text: 'On DEP, choose Real-world or VATSIM ATIS, then tap a runway or Compare map to step through RWY › SID › TRANS with live leg details and map auto-fit.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival procedure workspace',
-    text: 'On ARR, step through RWY › APP › STAR › VIA with bidirectional top-dropdown sync, leg constraints, ±NM preview delta and subtle Undo.' },
-  { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
-    text: 'Open LOG to verify the updated SID and arrival fixes synced from DEP and ARR. Use Undo on DEP or ARR to revert.' },
-  { selector: '.bottom-nav [data-view="chart"]', label: 'Map sources',
-    text: 'On MAP, open Layers to check the AIRAC cycle under Airways & Nav. On AIRPORT MAP, tap the source credit for airport details.' },
+  { selector: '#chart-heading', label: 'Enroute map orientation', action: 'chart-heading',
+    text: 'On MAP › ENROUTE, tap N ↑ to keep the aircraft pointing up. Tap HDG ↑ to return to north up.' },
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Map data sources', action: 'map-sources',
+    text: 'On MAP, find AIRAC in Layers. Tap the AIRPORT MAP credit to see its sources.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -77,9 +71,10 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     pending = false;
     automatic = auto;
     steps = items.map(step => {
-      // When replaying from another page, spotlight the route back to DASH.
-      const selector = step.action === 'checklist' && $('workspace').hidden
-        ? '.bottom-nav [data-view="overview"]' : step.selector;
+      // Spotlight the control itself on the page, or the tab that opens it.
+      let selector = step.selector;
+      if (step.action === 'checklist' && $('workspace').hidden) selector = '.bottom-nav [data-view="overview"]';
+      if (step.action === 'chart-heading' && $('chart-view').hidden) selector = '.bottom-nav [data-view="chart"]';
       return { ...step, control: document.querySelector(selector) };
     })
       .filter(({ control }) => control && !control.disabled && control.getClientRects().length);
@@ -132,6 +127,16 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     control.focus({ preventScroll: true });
     control.click();
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
+    if (action === 'chart-heading' && control !== $('chart-heading')) {
+      // MAP can default to the airport when the aircraft is on the ground.
+      if ($('chart-view').hidden) $('gm-chart').click();
+      $('chart-heading').focus({ preventScroll: true });
+    }
+    if (action === 'map-sources') {
+      if ($('chart-view').hidden) $('gm-chart').click();
+      const layers = $('chart-layers-toggle');
+      if (layers.getAttribute('aria-expanded') !== 'true') layers.click();
+    }
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);
