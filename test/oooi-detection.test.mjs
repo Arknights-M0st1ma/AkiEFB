@@ -150,14 +150,15 @@ test('one false airborne frame during taxi-in cannot erase ON, but a confirmed g
   assert.equal(l.events.on?.unix, 1021);
 });
 
-test('OUT needs actual brake telemetry, IN waits for noncontradictory shutdown and all four events latch once', () => {
+test('the fast OUT path needs actual brake telemetry, IN waits for noncontradictory shutdown and events latch once', () => {
   const l = new LiveFlight(plan);
   assert.equal(state(l), 'waiting');
   for (const s of [depart(0, { parkingBrake: 1 }), depart(1, { parkingBrake: null }), depart(2, { parkingBrake: null })]) l.update(s);
   assert.equal(l.events.out, null);
   assert.match(l.result().detection.reason, /brake/i);
   assert.equal(state(l), 'ground');
-  for (const s of [depart(3, { parkingBrake: 1 }), depart(4), depart(5), air(6), air(7), frame(8)]) l.update(s);
+  for (const s of [depart(3, { parkingBrake: 1, groundSpeedMps: 0 }),
+    depart(4, { groundSpeedMps: 1 }), depart(5, { groundSpeedMps: 1 }), air(6), air(7), frame(8)]) l.update(s);
   assert.equal(state(l), 'touchdown');
   l.update(frame(11, { engineN1: [0, 0], engineRunning: [1, 0] }));
   assert.equal(l.events.in, null);

@@ -42,14 +42,14 @@ MDD has no confirmed mapping and stays blank. ADD commonly means Acceptable Defe
 
 | Event | Capture |
 |---|---|
-| OUT | Manual Mark OUT or first ground speed above 1.5 kt, marked inferred. |
+| OUT | Manual Mark OUT or first observed roll confirmed by [brake release or sustained displacement](oooi-states.md#departing-the-stand). |
 | OFF | Transition from ground contact to airborne. |
 | ON | Start of sustained touchdown, confirmed after three valid simulator seconds. A go-around clears ON and IN. |
-| IN | Within 5 NM of destination, on the ground at 0.1 kt or less for 60 valid simulator seconds. The displayed inferred time is the beginning of that stop. |
+| IN | After ON, on the ground within 5 NM of destination with confirmed engine shutdown. |
 
-The IN rule can classify a long airport stop as arrival. Recording starts near the departure airport on the ground. A mid-flight connection cannot reconstruct earlier events. OTP shows actual and OFP times side by side, in UTC and local time, with placeholders before capture. OUT/OFF use the departure time zone, and ON/IN use the destination time zone. Offsets and time differences use the event date and IANA rules. Captured times survive a brief disconnection. [FAA OOOI definitions](https://aspmhelp.faa.gov/index/OOOI_Data.html)
+Recording starts near the departure airport on the ground. A mid-flight connection cannot reconstruct earlier events. OTP shows actual and OFP times side by side, in UTC and local time, with placeholders before capture. OUT/OFF use the departure time zone, and ON/IN use the destination time zone. Offsets and time differences use the event date and IANA rules. Captured times survive a brief disconnection. [FAA OOOI definitions](https://aspmhelp.faa.gov/index/OOOI_Data.html)
 
-In Settings, **Record time** selects simulator or PC receipt UTC. The shared setting persists in `.local/settings.json`. Simulator time uses `sim/time/zulu_time_sec` anchored to the OFP departure date and handles UTC midnight. It has no independent simulator year. The PC clock uses the actual date. OOOI and new PTS events save both clocks, while legacy simulator-only PTS records are blank in PC-clock mode. OFP times, Efficiency durations and ON/IN confirmation use their existing bases. Tracking excludes pause and replay from confirmation, and movement restarts the IN timer.
+In Settings, **Record time** selects simulator or PC receipt UTC. The shared setting persists in `.local/settings.json`. Simulator time uses `sim/time/zulu_time_sec` anchored to the OFP departure date and handles UTC midnight. It has no independent simulator year. The PC clock uses the actual date. OOOI and new PTS events save both clocks, while legacy simulator-only PTS records are blank in PC-clock mode. OFP times, Efficiency durations and ON/IN confirmation use their existing bases. Tracking excludes pause and replay from confirmation.
 
 Each newly captured OUT, OFF, ON or IN opens a **Detected** notification with the actual UTC time and the matching OFP time minus actual time. Positive differences are early and negative differences are late. The progress bar runs for five seconds. Tapping outside dismisses the notification, and reopening the EFB seeds the notification history from the recorded events.
 

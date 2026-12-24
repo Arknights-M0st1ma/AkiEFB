@@ -129,9 +129,12 @@ struct State {
     void output() {
         if (!running || !pauseKnown || loading || relocating || !hasSample) { gap(); return; }
         const bool unusable = replay || sample[Slew] != 0 || sample[CameraState] == 15;
-        std::printf("{\"paused\":%s,\"replay\":%s,\"onGround\":%s,\"gearHandle\":%d,\"parkingBrake\":%d",
+        std::printf("{\"paused\":%s,\"replay\":%s,\"onGround\":%s,\"gearHandle\":%d",
             paused ? "true" : "false", unusable ? "true" : "false",
-            sample[OnGround] != 0 ? "true" : "false", sample[GearHandle] != 0 ? 1 : 0, sample[ParkingBrake] != 0 ? 1 : 0);
+            sample[OnGround] != 0 ? "true" : "false", sample[GearHandle] != 0 ? 1 : 0);
+        // An unavailable add-on brake must neither suppress the frame nor imply release.
+        if (std::isfinite(sample[ParkingBrake]))
+            std::printf(",\"parkingBrake\":%d", sample[ParkingBrake] != 0 ? 1 : 0);
         const double lightStates = sample[LightStates];
         if (lightStates >= 0 && lightStates <= MAXDWORD) {
             const DWORD mask = static_cast<DWORD>(lightStates);
@@ -356,7 +359,7 @@ int collect(HANDLE sim, HANDLE* signals, CommandChannel& channel) {
                     std::memcpy(state.sample, bytes, sizeof(state.sample));
                     state.hasSample = state.sample[Mass] > 0 && state.sample[SimTime] > 0 &&
                         std::isfinite(state.sample[OnGround]) && std::isfinite(state.sample[Slew]) &&
-                        std::isfinite(state.sample[CameraState]) && std::isfinite(state.sample[ParkingBrake]);
+                        std::isfinite(state.sample[CameraState]);
                     const bool frameSampling = state.needsFrames();
                     if (frameSampling != state.frameSampling && SUCCEEDED(SimConnect_RequestDataOnSimObject(
                         sim, Sample, Aircraft, SIMCONNECT_OBJECT_ID_USER,

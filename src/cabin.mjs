@@ -664,6 +664,7 @@ export class Cabin {
     const flight = this.flight;
     const manualAfterIn = Boolean(flight.finished && flight.manualMusicAfterIn);
     if (!sample && !manualAfterIn) {
+      flight.outDetector?.reset();
       if (this.music?.exclusive) {
         flight.shutdownAt = null;
         this.pauseArrival(this.music, true);
@@ -679,8 +680,9 @@ export class Cabin {
       const observed = name => events?.[name] && events[name] !== flight.eventsAtStart[name];
       const time = sample.simTimeSec;
       flight.lastSimTime = time;
-      flight.outDetector ??= new OutDetector();
-      const outRolled = Boolean(flight.outDetector.update(sample));
+      // Use the same departure decision as PA and OPS. Older snapshots lack a live detector.
+      const outRolled = !state.live?.detection && !flight.boardingClosed &&
+        Boolean((flight.outDetector ??= new OutDetector()).update(sample));
       // ON is conclusive even if a telemetry gap covered the entire airborne segment.
       flight.airborne ||= Boolean(observed('off') || observed('on') || !sample.onGround);
       flight.boardingClosed ||= flight.out || flight.airborne || outRolled;
@@ -862,8 +864,9 @@ export class Cabin {
       this.rules.gap();
       return;
     }
-    if (this.flight.out && !this.rules.out) this.skipBoarding();
-    if (this.flight.airborne && !this.rules.airborne && sample.onGround) {
+    if ((this.flight.out || this.flight.airborne) && !this.rules.out) this.skipBoarding();
+    // A missed OUT must not queue pushback if its timestamp is edited during flight.
+    if (this.flight.airborne && !this.rules.airborne && (sample.onGround || !this.flight.out)) {
       this.rules.airborne = true;
       this.rules.skipDeparture();
     }

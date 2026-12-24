@@ -77,7 +77,7 @@ export class LiveFlight {
   setTimeSource(source) {
     if(!['simulator','real'].includes(source))throw new Error('Invalid time source');
     this.timeSource=source;
-    for(const event of [...Object.values(this.events),...Object.values(this.autoEvents),this.outDetector.candidate,this.airCandidate?.event,this.onCandidate?.event]) {
+    for(const event of [...Object.values(this.events),...Object.values(this.autoEvents),this.outDetector.candidate,this.outDetector.motion?.event,this.airCandidate?.event,this.onCandidate?.event]) {
       if(event && event.source!=='manual')event.unix=source==='real'?event.realUnix:event.simulatorUnix;
     }
     this.unix=source==='real'?this.realUnix:this.simulatorUnix;
@@ -205,11 +205,10 @@ export class LiveFlight {
     if (s.paused || s.replay) {
       // Paused time never counts. A replay cannot supply either side of a transition.
       this.previous = s.replay || !this.previous ? null : s;
-      this.outDetector.clearRoll();
+      this.outDetector.reset();
       this.airCandidate = null;
       if (this.phase === 'liftoff') this.phase = this.resumePhase();
       if (s.replay) {
-        this.outDetector.reset();
         this.onCandidate = null;
         if (this.phase !== 'touchdown') this.phase = this.resumePhase();
       }
@@ -272,7 +271,7 @@ export class LiveFlight {
   }
 
   observeAir(s, prev) {
-    this.outDetector.clearRoll();
+    this.outDetector.reset();
     this.onCandidate = null;
     // A bounce, or a known flight reconnecting in air, needs no second takeoff.
     if (this.phase === 'airborne' || this.phase === 'touchdown' || (this.phase === 'waiting' && this.sawSustainedFlight)) {
@@ -329,7 +328,7 @@ export class LiveFlight {
   detection() {
     const s = this.latest;
     const state = this.phase;
-    const status = reason => ({ state, reason });
+    const status = reason => ({ state, reason, outDisplacementM: this.outDetector.motion?.distanceM ?? null });
     if (state === 'complete') return status('IN recorded');
     if (s?.replay) return status('Replay · Detection suspended');
     if (s?.paused) return status('Paused · Detection suspended');
@@ -348,12 +347,14 @@ export class LiveFlight {
     }
     if (this.sawSustainedFlight || this.events.off) return status('Touchdown not observed · Enter ON manually');
     if (!this.armed) return status('OUT · Outside departure area');
-    if (this.events.out || this.autoEvents.out) return status('OUT recorded · Awaiting liftoff');
-    if (!finite(s.parkingBrake)) return status('OUT · Parking brake data unavailable');
-    if (!this.outDetector.brakeReleased) return status('OUT · Awaiting parking brake cycle');
-    if (s.beaconLightsOn === false) return status('OUT · Awaiting beacon');
-    if (!finite(s.groundSpeedMps)) return status('OUT · Ground speed unavailable');
-    return status('OUT · Awaiting sustained roll');
+    if (this.events.out || this.autoEvents.out) {
+      const method = this.outDetector.method;
+      return status(method ? 'OUT recorded by ' + method + ' · Awaiting liftoff' : 'OUT recorded · Awaiting liftoff');
+    }
+    if (this.outDetector.candidate) return status('OUT · Confirming brake release roll');
+    if (this.outDetector.motion) return status('OUT · Confirming ground displacement');
+    if (!finite(s.parkingBrake)) return status('OUT · Brake unavailable · Watching ground movement');
+    return status('OUT · Awaiting sustained ground movement');
   }
   distance(s) {
     const f=this.plan.flight;

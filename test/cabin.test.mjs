@@ -786,6 +786,7 @@ test('Cathay boarding music loops before departure and leaves arrival quiet', as
   assert.equal(played[0].signal.aborted, false);
   await settle();
   cabin.command({ action: 'auto', enabled: true });
+  cabin.update(state(7, true, {}, 0, { parkingBrake: 1, beaconLightsOn: false }));
   cabin.update(state(8, true, {}, 2 * 1852 / 3600, { parkingBrake: 0, beaconLightsOn: false }));
   assert.equal(played[0].signal.aborted, false);
   cabin.update(state(9, true, {}, 1 * 1852 / 3600, { parkingBrake: 0, beaconLightsOn: true }));
