@@ -83,6 +83,53 @@ export function sampleArcPoints(prevAt, endAt, arc) {
   return sampleArcLeg(prevAt, endAt, arc);
 }
 
+const fixedTypes = new Set(['IF', 'TF', 'DF', 'CF', 'RF', 'AF']);
+const validPoint = at => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite);
+const samePoint = (a, b, tolerance = .001) => validPoint(a) && validPoint(b) &&
+  a.every((v, i) => Math.abs(v - b[i]) < tolerance);
+const canDrawLeg = leg => leg.connect && leg.type !== 'IF' &&
+  (!['RF', 'AF'].includes(leg.type) || validPoint(leg.arc?.center));
+
+/** Match the automatic VIA rule in readChartProcedures. A suggestion alone cannot add a track. */
+export function exactApproachVia(starEntry, approachEntry, transitionName = '') {
+  const end = (starEntry?.branchPaths?.[transitionName] ?? starEntry)?.legs?.at(-1);
+  if (!end?.ident || !fixedTypes.has(end.type)) return '';
+  const start = approachEntry?.vias?.[end.ident]?.[0];
+  return start?.ident === end.ident && fixedTypes.has(start.type) && samePoint(end.at, start.at)
+    ? end.ident : '';
+}
+
+/** REVIEW retains independent published paths. Never bridge a STAR and an approach by proximity. */
+export function combineProcedureGeometry(parts) {
+  const tracks = parts.filter(part => part?.hasGeometry);
+  const distance = tracks.reduce((total, track) => total + (track.distanceNm ?? 0), 0);
+  const discontinuous = tracks.some((track, i) => track.discontinuous ||
+    (i > 0 && !samePoint(tracks[i - 1].endAt, track.startAt)));
+  // A VIA often restates the STAR exit as its initial fix. Drop only the
+  // redundant row, preserving distinct fixes and restrictions on either side.
+  const repeated = tracks.map((track, i) => {
+    const prev = tracks[i - 1]?.fixes.at(-1);
+    const next = track.fixes[0];
+    return prev && next && prev.ident === next.ident && samePoint(prev.at, next.at, 1e-5) &&
+      samePoint(tracks[i - 1].endAt, track.startAt, 1e-5) &&
+      (!next.altText || next.altText === prev.altText) && (!next.spdText || next.spdText === prev.spdText) &&
+      (!next.flyover || prev.flyover);
+  });
+  return {
+    segments: tracks.flatMap(track => track.segments),
+    missedSegments: tracks.flatMap(track => track.missedSegments),
+    missedHoldings: tracks.flatMap(track => track.missedHoldings),
+    missedFixes: tracks.flatMap(track => track.missedFixes),
+    fixes: tracks.flatMap((track, i) => repeated[i] ? track.fixes.slice(1) : track.fixes),
+    legRows: tracks.flatMap((track, i) => repeated[i] ? track.legRows.slice(1) : track.legRows),
+    constraints: tracks.flatMap(track => track.constraints),
+    endpointIdent: tracks[0]?.endpointIdent ?? '',
+    distanceNm: distance > 0 ? Math.round(distance * 10) / 10 : null,
+    hasGeometry: tracks.length > 0,
+    discontinuous,
+  };
+}
+
 /** Assemble ordered geometry segments, fixes, constraints, and Haversine distance for a procedure. */
 export function collectProcedureGeometry(entry, {
   side = 'departure',
@@ -92,31 +139,15 @@ export function collectProcedureGeometry(entry, {
   runwayObj = null,
   transitionAltFt = 18000,
 } = {}) {
-  if (!entry) {
-    return {
-      segments: [], missedSegments: [], missedHoldings: [], missedFixes: [],
-      fixes: [], distanceNm: null, constraints: [], endpointIdent: '', hasGeometry: false,
-    };
-  }
-  const sections = [];
-  const normBranch = String(transitionName || '').trim().toUpperCase();
-  const normVia = String(viaName || '').trim().toUpperCase();
-  if (kind === 'approach') {
-    if (normVia && normVia !== 'NONE' && entry.vias?.[normVia]?.length) {
-      sections.push({ role: 'via', legs: entry.vias[normVia] });
-    }
-    if (entry.legs?.length) sections.push({ role: 'approach', legs: entry.legs });
-  } else if (side === 'departure') {
-    if (entry.legs?.length) sections.push({ role: 'sid', legs: entry.legs });
-    if (normBranch && normBranch !== 'NONE' && entry.transitions?.[normBranch]?.length) {
-      sections.push({ role: 'transition', legs: entry.transitions[normBranch] });
-    }
-  } else {
-    if (normBranch && normBranch !== 'NONE' && entry.transitions?.[normBranch]?.length) {
-      sections.push({ role: 'transition', legs: entry.transitions[normBranch] });
-    }
-    if (entry.legs?.length) sections.push({ role: 'star', legs: entry.legs });
-  }
+  if (!entry) return combineProcedureGeometry([]);
+  const isApproach = kind === 'approach';
+  const name = String((isApproach ? viaName : transitionName) ?? '').trim().toUpperCase();
+  const selected = name && name !== 'NONE';
+  const branch = selected ? (isApproach ? entry.vias : entry.transitions)?.[name] : null;
+  // Secondary variants own their runway link and missed legs as well as their main path.
+  if (selected && entry.branchPaths?.[name]) entry = entry.branchPaths[name];
+  const sections = side === 'departure' && !isApproach ? [entry.legs, branch] : [branch, entry.legs];
+  let discontinuous = Boolean((selected && !branch?.length) || !entry.legs?.length);
 
   const segments = [];
   const fixes = [];
@@ -125,46 +156,35 @@ export function collectProcedureGeometry(entry, {
   const constraints = [];
   let totalNm = 0;
   let lastPt = null;
-  let depRunwayDist = null;
-  let depRunwayTrack = null;
-
-  // For departure SIDs, connect from the departure end of the selected runway when available.
-  if (side === 'departure' && kind === 'sid' && runwayObj?.ends?.length === 2) {
-    const depEnd = runwayObj.ends[1];
-    const firstFix = sections.flatMap(s => s.legs).find(l => l.at)?.at;
-    if (firstFix) {
-      segments.push({ pts: [depEnd, firstFix], approximate: Boolean(entry.runwayLink?.approximate) });
-      depRunwayDist = haversineNm(depEnd, firstFix);
-      depRunwayTrack = bearingDeg(depEnd, firstFix);
-      totalNm += depRunwayDist;
-      lastPt = depEnd;
-    }
-  }
+  let startAt = null;
+  const depEnd = kind === 'sid' && side === 'departure' ? runwayObj?.ends?.[1] : null;
 
   for (const section of sections) {
-    let sectionPrev = lastPt;
-    for (let i = 0; i < section.legs.length; i++) {
-      const leg = section.legs[i];
-      if (!leg.at) continue;
+    if (!Array.isArray(section)) continue;
+    for (const leg of section) {
+      if (!validPoint(leg?.at) || (leg.type && !fixedTypes.has(leg.type))) {
+        lastPt = null;
+        discontinuous = true;
+        continue;
+      }
+      // The catalog explicitly identifies the few SIDs with a valid runway-to-fix link.
+      const runwayLink = !startAt && section === entry.legs && validPoint(depEnd) &&
+        samePoint(leg.at, entry.runwayLink?.to);
+      const previous = runwayLink ? depEnd : lastPt;
       let segDist = null;
       let segTrack = null;
-      if (sectionPrev && (leg.connect !== false || i === 0)) {
-        const same = Math.abs(sectionPrev[0] - leg.at[0]) < 1e-5 && Math.abs(sectionPrev[1] - leg.at[1]) < 1e-5;
-        if (!same) {
-          const pts = leg.arc ? sampleArcLeg(sectionPrev, leg.at, leg.arc) : [sectionPrev, leg.at];
-          segments.push({ pts, approximate: false });
+      if (previous && !samePoint(previous, leg.at, 1e-5)) {
+        if (runwayLink || canDrawLeg(leg)) {
+          const pts = leg.arc ? sampleArcLeg(previous, leg.at, leg.arc) : [previous, leg.at];
+          segments.push({ pts, approximate: Boolean(runwayLink && entry.runwayLink.approximate) });
           let d = 0;
           for (let j = 1; j < pts.length; j++) d += haversineNm(pts[j - 1], pts[j]);
           totalNm += d;
           segDist = d;
-          segTrack = bearingDeg(sectionPrev, leg.at);
-        }
+          segTrack = bearingDeg(previous, leg.at);
+        } else discontinuous = true;
       }
-      if (segDist == null && legRows.length === 0 && depRunwayDist != null) {
-        segDist = depRunwayDist;
-        segTrack = depRunwayTrack;
-      }
-      sectionPrev = leg.at;
+      startAt ??= leg.at;
       lastPt = leg.at;
       const ident = String(leg.ident || '').trim().toUpperCase();
       const altText = formatAltitudeConstraint(leg.altitude, transitionAltFt);
@@ -195,26 +215,6 @@ export function collectProcedureGeometry(entry, {
     }
   }
 
-  // For approaches, connect last fix to landing threshold if close and not already at threshold.
-  if (kind === 'approach' && runwayObj?.ends?.length === 2 && lastPt) {
-    const thr = runwayObj.ends[0];
-    const dist = haversineNm(lastPt, thr);
-    if (dist > 0.15 && dist < 12) {
-      segments.push({ pts: [lastPt, thr], approximate: false });
-      totalNm += dist;
-      legRows.push({
-        ident: `RW${runwayObj.ident}`,
-        type: 'THR',
-        flyover: false,
-        curved: false,
-        distNm: Math.round(dist * 10) / 10,
-        trackDeg: bearingDeg(lastPt, thr),
-        altText: '',
-        spdText: '',
-      });
-    }
-  }
-
   // Missed approach segments, holdings, and fixes (approaches only).
   const missedSegments = [];
   const missedHoldings = [];
@@ -222,8 +222,11 @@ export function collectProcedureGeometry(entry, {
   if (kind === 'approach' && entry.missed?.length) {
     let mPrev = runwayObj?.ends?.[0] ?? lastPt;
     for (const leg of entry.missed) {
-      if (!leg.at) continue;
-      if (mPrev) {
+      if (!validPoint(leg?.at) || (leg.type !== 'HM' && !fixedTypes.has(leg.type))) {
+        mPrev = null;
+        continue;
+      }
+      if (validPoint(mPrev) && canDrawLeg(leg) && leg.type !== 'HM') {
         const pts = leg.arc ? sampleArcLeg(mPrev, leg.at, leg.arc) : [mPrev, leg.at];
         missedSegments.push({ pts });
       }
@@ -253,6 +256,9 @@ export function collectProcedureGeometry(entry, {
     constraints,
     endpointIdent,
     hasGeometry,
+    startAt,
+    endAt: lastPt,
+    discontinuous,
   };
 }
 

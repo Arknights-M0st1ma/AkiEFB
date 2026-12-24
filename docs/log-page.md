@@ -12,7 +12,7 @@ Actual fuel, GS, TAS and weight come from simulator telemetry. The active target
 
 ## Departure clearance
 
-On DEP, select a runway, SID and transition, then apply the selection. LOG updates as soon as the bridge resolves the departure using local Little Navmap navdata. You can also enter a clearance directly. **RV** and **NO SID** remove the filed departure legs. Use **Undo** after a selection or clear the runway, SID and transition to return to the filed departure.
+On DEP, select a runway, SID and transition. Each selection saves immediately. LOG updates as soon as the bridge resolves the departure using local Little Navmap navdata. You can also enter a clearance directly. **RV** and **NO SID** remove the filed departure legs. Use **Undo** after a selection or clear the runway, SID and transition to return to the filed departure.
 
 LOG replaces the leading SID and transition fixes and keeps the remaining route. A shared exit appears once. New fixes show coordinates and calculated distances. Planned time, altitude and fuel remain blank where the OFP supplies no values. The original OFP stays available for comparison.
 
@@ -20,9 +20,9 @@ Checks and Direct to targets follow matching waypoints. If the bridge cannot res
 
 ## Arrival clearance
 
-On ARR, apply a runway, STAR, STAR TRANS, APP or APP VIA. You can also type a clearance and leave the field to save it. Preview leaves LOG unchanged. **Undo** reverses the last picker selection. Clear the five fields to restore the filed arrival while keeping any changes on DEP.
+On ARR, choose a runway, APP, STAR, APP VIA and STAR VIA. LOG calls the last field STAR TRANS. You can also type a clearance and leave the field to save it. Preview leaves LOG unchanged. **Undo** reverses the last picker selection. Clear the five fields to restore the filed arrival while keeping any changes on DEP.
 
-Blank fields inherit the OFP when applicable. Changing the runway drops the previous runway's approach. A blank VIA lets the bridge match the STAR exit to an approach entry, as on MAP. Choose **NO VIA** to suppress that connection. **NO STAR**, **NO TRANS** and **NO APP** explicitly omit those sections.
+Blank fields inherit the OFP when applicable. Changing the runway drops the previous runway's approach. A blank APP VIA or AUTO lets the bridge match the STAR exit to an approach entry, as on MAP. Choose **NO VIA** to suppress that connection. **NO STAR**, **NO STAR VIA** and **NO APP** explicitly omit those sections.
 
 LOG replaces the filed arrival legs with the selected fixed waypoints and landing runway end from local Little Navmap navdata. Shared fixes appear once at each join. Vectors and missed approach legs are excluded. New fixes have coordinates and distances, with blank time and fuel where the OFP has no comparison. An existing destination airport row retains its OFP values and checks without adding distance beyond the runway.
 

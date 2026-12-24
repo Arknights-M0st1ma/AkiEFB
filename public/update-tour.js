@@ -1,5 +1,9 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures',
+    text: 'On DEP, check ATIS and choose RWY › SID › TRANS. MATCH checks the exit. Compare SUGGESTED with OFP and ATC. ACTIVE means saved.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Review your arrival',
+    text: 'ARR · AUTO, METAR or TAF ETA. RWY › APP › STAR › APP VIA › STAR VIA › REVIEW. With APP, MATCH fits both ends. ENTRY fits only the route.' },
   { selector: '#chart-heading', label: 'Enroute map orientation', action: 'chart-heading',
     text: 'On MAP › ENROUTE, tap N ↑ to keep the aircraft pointing up. Tap HDG ↑ to return to north up.' },
 ];

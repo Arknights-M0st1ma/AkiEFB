@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { resolveArrival, resolveDeparture } from '../src/navlog-procedures.mjs';
+import { collectProcedureGeometry, exactApproachVia } from '../public/procedure-map.js';
 import {
   chartProcedureQuery, chartQuery, chartRouteQuery, procedurePreviewQuery,
   readAirportNavdata, readArrivalNavdata, readChartNavdata, readChartProcedures, readProcedureCatalog,
@@ -575,4 +576,50 @@ test('procedurePreviewQuery validates parameters and readProcedureCatalog batch-
   assert.deepEqual(Object.keys(arrCat.approaches[0].vias), ['CREAM']);
   assert.equal(arrCat.approaches[0].missed.length, 1);
   assert.equal(arrCat.ils['34R']?.ident, 'ITC');
+
+  // Duplicate labels may represent distinct procedure records. A transition selects its own trunk.
+  const chart = selection => readChartProcedures({ icao: 'RJTT', side: 'arrival', runway: '34R', ...selection }, path);
+  assert.equal(chart({ approach: 'ILS' }).paths[0].legs[0].ident, 'FAF34R', 'a single suffix is unambiguous');
+  const variants = new DatabaseSync(path);
+  try {
+    variants.exec(`
+      INSERT INTO approach VALUES
+        (4, 1, NULL, 'GPS', 'A', 'ARLNE1', 'ALL', NULL),
+        (5, 1, 1, 'ILS', 'Z', 'FAF2', 'I34RZ', '34R'),
+        (6, 1, NULL, 'GPS', 'D', 'PLUTO2', 'ALL', NULL);
+      INSERT INTO approach_leg (approach_leg_id, approach_id, is_missed, type, fix_ident, fix_lonx, fix_laty) VALUES
+        (9, 4, 0, 'TF', 'JOIN', 139.90, 35.3),
+        (10, 5, 0, 'IF', 'FAF2', 139.84, 35.49),
+        (11, 5, 1, 'TF', 'MISSED2', 139.86, 35.9),
+        (12, 6, 0, 'IF', 'SOUTH', 139.73, 35.3);
+      INSERT INTO transition VALUES (13, 4, 'WEST'), (14, 5, 'JOIN'), (15, 6, 'SOUTH1');
+      INSERT INTO transition_leg (transition_leg_id, transition_id, type, fix_ident, fix_lonx, fix_laty) VALUES
+        (7, 13, 'IF', 'WEST', 139.01, 35.5),
+        (8, 14, 'IF', 'JOIN', 139.90, 35.3),
+        (9, 15, 'TF', 'SOUTH1', 139.67, 35.2);
+    `);
+    const { procedures: [star], approaches: [app] } = readProcedureCatalog({ icao: 'RJTT', side: 'arrival', runway: '34R' }, path);
+    const viaName = exactApproachVia(star, app, 'WEST');
+    assert.equal(viaName, 'JOIN');
+    assert.equal(exactApproachVia(star, app, 'NORTH'), 'CREAM');
+    const selected = chart({ procedure: 'ARLNE1', transition: 'WEST', approach: 'ILS' });
+    const approach = collectProcedureGeometry(app, { side: 'arrival', kind: 'approach', viaName });
+    const arrival = collectProcedureGeometry(star, { side: 'arrival', kind: 'star', transitionName: 'WEST' });
+    assert.deepEqual([...arrival.fixes, ...approach.fixes].map(f => f.ident),
+      selected.paths.flatMap(p => p.legs.map(l => l.ident)));
+    assert.deepEqual(approach.missedFixes.map(f => f.ident), ['MISSED2']);
+    const dep = readProcedureCatalog({ icao: 'RJTT', side: 'departure', runway: '34R' }, path);
+    const sid = collectProcedureGeometry(dep.procedures[0], { transitionName: 'SOUTH1', runwayObj: dep.runways[0] });
+    assert.deepEqual(sid.fixes.map(f => f.ident), ['SOUTH', 'SOUTH1']);
+    assert.equal(sid.segments.length, 1, 'do not inherit the runway link of the other SID');
+    variants.exec("INSERT INTO approach VALUES (7, 1, 1, 'ILS', 'Y', 'OTHER', 'I34RY', '34R')");
+    for (const approach of ['ILS', 'ILS 34R']) {
+      const unresolved = chart({ approach });
+      assert.deepEqual(unresolved.paths, []);
+      assert.deepEqual(unresolved.unresolved, [approach]);
+    }
+    assert.equal(chart({ approach: 'ILS Z 34R', via: 'JOIN' }).paths.at(-1).legs[0].ident, 'FAF2');
+  } finally {
+    variants.close();
+  }
 });

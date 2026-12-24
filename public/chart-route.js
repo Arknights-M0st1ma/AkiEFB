@@ -1,6 +1,22 @@
+import { runwayFix } from './navlog-procedures.js';
+
 function sameFix(a, b) {
   return a?.located && b?.located && a.ident === b.ident &&
     Math.abs(a.lat - b.lat) < .01 && Math.abs(a.lon - b.lon) < .01;
+}
+
+// SimBrief can mix named procedures, generic stages and runway-qualified APP
+// labels in one arrival. Strip only contiguous filed legs at the affected end.
+function replacedLeg(point, names, fromStart) {
+  if (!names?.length || point.airport || point.connector) return false;
+  if (runwayFix(point.ident)) return true;
+  const label = point.viaAirway?.trim().toUpperCase();
+  if (!label || label === 'DCT' || label === 'NONE') return false;
+  if (names.includes(label)) return true;
+  if (fromStart) return false;
+  return ['APP', 'APPR', 'APPROACH', 'APP VIA'].includes(label) ||
+    (label === 'STAR TRANS' && names.includes('STAR')) ||
+    names.includes(label.replace(/ \d{1,2}[LCR]?$/u, ''));
 }
 
 export function joinMapRoute(base, departure = [], arrival = [], planned = {}) {
@@ -11,8 +27,7 @@ export function joinMapRoute(base, departure = [], arrival = [], planned = {}) {
     // On a direct route the next airport is already the opposite endpoint.
     const start = ordered[0]?.airport ? 1 : 0;
     let count = start;
-    while (count < ordered.length && !ordered[count].airport &&
-      names?.includes(ordered[count].viaAirway?.trim().toUpperCase())) count++;
+    while (count < ordered.length && replacedLeg(ordered[count], names, fromStart)) count++;
     // NONE or RV can remove a published procedure even without a runway threshold.
     if (!terminal.length) {
       if (count === start) return points;
@@ -21,6 +36,16 @@ export function joinMapRoute(base, departure = [], arrival = [], planned = {}) {
     }
     const boundary = ordered[count - 1];
     const anchor = fromStart ? terminal.at(-1) : terminal[0];
+    // A transition may repeat several consecutive enroute fixes. Retain the
+    // common anchor on the main polyline and draw the rest only as procedure.
+    const path = fromStart ? terminal : terminal.slice().reverse();
+    for (let shared = Math.min(path.length, ordered.length - count); shared > 1; shared--) {
+      if (!sameFix(anchor, ordered[count + shared - 1])) continue;
+      if (path.slice(-shared).every((fix, i) => sameFix(fix, ordered[count + i]))) {
+        count += shared - 1;
+        break;
+      }
+    }
     const rest = ordered.slice(count);
     if (sameFix(anchor, rest[0])) return fromStart ? rest : rest.reverse();
     const connector = { ...anchor, connector: true, viaAirway: fromStart ? null : 'DCT' };

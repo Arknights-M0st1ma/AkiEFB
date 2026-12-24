@@ -41,6 +41,17 @@ test('splits wind into head and crosswind, naming the side the wind comes from',
   assert.equal(windComponents(null, 40), null);
 });
 
+test('missing or invalid wind and heading data do not fabricate a directional component', () => {
+  assert.equal(metarWind('AUTO /////KT CAVOK TEMPO 23012KT'), null);
+  assert.equal(reportWind({ wdir: 999, wspd: 24 }, '99924KT'), null);
+  assert.deepEqual(reportWind({ wdir: null, wspd: 10 }, '28010kt='), { direction: 280, speed: 10, gust: null });
+  assert.equal(windComponents({ direction: 20, speed: 8 }, null), null);
+  assert.equal(windComponents({ direction: 20, speed: 8 }, 999), null);
+  assert.equal(windComponents({ direction: 999, speed: 8 }, 20), null);
+  assert.deepEqual(windComponents({ direction: 10, speed: 20, gust: 30 }, 350),
+    { headwind: 19, crosswind: 7, side: 'R', gustCrosswind: 10 });
+});
+
 test('takes the strongest TAF group in force at the ETA', () => {
   const hour = 3600, base = 1_800_000_000;
   const fcsts = [

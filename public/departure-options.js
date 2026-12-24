@@ -31,7 +31,7 @@ export function setupDepartureOptions(form,prefix='dep') {
   }
   function highlight(index) {
     selected=index;
-    [...popup.querySelectorAll('[role=option]')].forEach((node,i)=>node.setAttribute('aria-selected',String(i===selected)));
+    [...popup.querySelectorAll('[role=option]')].forEach((node,i)=>node.classList.toggle('is-highlighted',i===selected));
     if(selected<0){active?.removeAttribute('aria-activedescendant');return;}
     const node=popup.children[selected];
     active.setAttribute('aria-activedescendant',node.id);

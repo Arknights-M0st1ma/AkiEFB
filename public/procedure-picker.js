@@ -1,79 +1,17 @@
-import { arrivalRunwayPatch, procedureName as upper } from './clearance-procedures.js';
+import { procedureName as upper } from './clearance-procedures.js';
 import {
   procedureSuggestions, corridorAnchor, matchReason, matchApproachVias, routeGeometryFromPlan,
 } from './procedure-match.js';
-import { runwayApproaches, arrivalChecks } from './arrival-model.js';
-import { resolveExpectedRunways } from './runway-context.js';
+import { procedurePatch, procedureState, resolveApproachRow } from './procedure-selection.js';
+import { runwayApproaches } from './arrival-model.js';
+import { legFix } from './procedure-track.js';
 import {
-  createProcedureMap, collectProcedureGeometry, summarizeConstraints,
+  createProcedureMap, collectProcedureGeometry, combineProcedureGeometry, exactApproachVia, summarizeConstraints,
 } from './procedure-map.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** Match an approach row against either a full label ("ILS Y 34L") or short OFP/manual label ("ILS Y" + runway). */
-export function resolveApproachRow(airport, label, runway = '') {
-  const target = upper(label);
-  const rwy = upper(runway);
-  if (!target || target === 'NONE') return null;
-  const rows = airport?.approaches ?? [];
-  return rows.find(row => row.label === target)
-    ?? (rwy ? rows.find(row => row.label === `${target} ${rwy}`) : null)
-    ?? (rwy ? rows.find(row => row.runway === rwy && upper(row.type) === target) : null)
-    ?? null;
-}
-
-const appVias = (airport, label, runway = '') => resolveApproachRow(airport, label, runway)?.transitions ?? [];
-
-// A choice either advances a draft or supplies the complete patch to save, never both.
-export function procedurePage(plan, airport, side, draft) {
-  const arrival = side === 'arrival';
-  const proc = arrival ? 'star' : 'sid';
-  const { rwy, app } = draft;
-  if (draft.editVia) {
-    const choices = appVias(airport, app, rwy).map(label => ({ label, patch: { via: label } }));
-    choices.push({ label: 'AUTO', patch: { via: '' } }, { label: 'NO VIA', patch: { via: 'NONE' } });
-    return { field: 'via', title: 'APP VIA', choices };
-  }
-  if (arrival && !app) {
-    const planned = plan.flight.arrivalRunway === rwy ? upper(plan.flight.arrivalApproach) : '';
-    const choices = runwayApproaches(airport.approaches, rwy).map(row => {
-      const ils = row.ils;
-      const detail = [ils?.ident, ils?.frequencyMHz, Number.isFinite(ils?.courseMag) && 'CRS ' + Math.round(ils.courseMag),
-        row.transitions.length && row.transitions.length + ' VIA'].filter(Boolean).join(' · ');
-      return { label: row.label, detail, ofp: Boolean(planned && (row.label === planned || row.label === planned + ' ' + rwy)),
-        next: { rwy, app: row.label, via: '' } };
-    });
-    choices.push({ label: 'NO APP', next: { rwy, app: 'NONE', via: '' } });
-    return { field: 'app', title: 'APP', choices };
-  }
-
-  const { items, fix } = procedureSuggestions(plan, side, rwy, arrival ? airport.starProcedures : airport.procedures);
-  if (draft[proc]) {
-    const selected = items.find(item => item.name === draft[proc]);
-    const choices = (selected?.transitions ?? []).map(branch => ({
-      label: branch.name, ofp: branch.ofp, match: branch.match, patch: { ...draft, trans: branch.name },
-    }));
-    choices.push({ label: 'NO TRANS', patch: { ...draft, trans: 'NONE' } });
-    return { field: 'trans', title: arrival ? 'STAR TRANS' : 'TRANS', fix, choices };
-  }
-  const choices = items.map(item => {
-    const next = { ...draft, [proc]: item.name };
-    const branches = item.transitions;
-    const endpoint = arrival ? item.entry : item.exit;
-    const detail = branches.length > 1 ? branches.length + ' TRANS ›'
-      : branches.length ? 'TRANS ' + branches[0].name : endpoint && (arrival ? 'Entry ' : 'Exit ') + endpoint;
-    // If navdata no longer has the planned branch, don't silently reattach it via a blank field.
-    const planned = arrival ? plan.flight.star : plan.flight.sid;
-    const plannedTrans = arrival ? plan.flight.starTransition : plan.flight.sidTransition;
-    const trans = branches[0]?.name ?? (item.name === upper(planned) && plannedTrans ? 'NONE' : '');
-    return { label: item.name, detail, ofp: item.ofp, match: item.match,
-      ...(branches.length > 1 ? { next } : { patch: { ...next, trans } }) };
-  });
-  if (!arrival) choices.push({ label: 'RV', detail: 'Radar vectors', patch: { rwy, sid: 'RV', trans: '' } });
-  const title = proc.toUpperCase();
-  choices.push({ label: 'NO ' + title, patch: { ...draft, [proc]: 'NONE', trans: '' } });
-  return { field: proc, title, fix, choices };
-}
+export { resolveApproachRow };
 
 /** Combine match reason and secondary detail without repeating the same entry/exit fix or transition. */
 export function formatCardSubtitle(reason, detail) {
@@ -89,31 +27,22 @@ export function formatCardSubtitle(reason, detail) {
   return `${r} · ${d}`;
 }
 
-/**
- * Compute the contextual next-step CTA for the list footer bar.
- * Returns empty ctaLabel on the final step (no redundant Done button; top-right ✕ closes).
- */
-export function computeNextStep({ side, stage, effective = {}, savedValues = {}, hasTransitions = false, hasVias = false }) {
-  if (side === 'departure') {
-    if (stage === 'sid' && hasTransitions && !savedValues.trans) {
-      return { nextStage: 'trans', ctaLabel: 'Next: TRANS →' };
-    }
-    return { nextStage: null, ctaLabel: '' };
-  }
-  if (stage === 'app') {
-    if (!savedValues.star) return { nextStage: 'star', ctaLabel: 'Next: STAR →' };
-    if (hasVias && !savedValues.via && effective.app && effective.app !== 'NONE') {
-      return { nextStage: 'via', ctaLabel: 'Next: VIA →' };
-    }
-    return { nextStage: null, ctaLabel: '' };
-  }
-  if (stage === 'star') {
-    if (hasVias && !savedValues.via && effective.app && effective.app !== 'NONE') {
-      return { nextStage: 'via', ctaLabel: 'Next: VIA →' };
-    }
-    return { nextStage: null, ctaLabel: '' };
-  }
-  return { nextStage: null, ctaLabel: '' };
+const stageLabels = { sid: 'SID', app: 'APPROACH', star: 'STAR', via: 'APP VIA', trans: 'TRANS', review: 'REVIEW' };
+
+function stepsFor(side, eff) {
+  const arrival = side === 'arrival';
+  const steps = arrival ? ['app', 'star', 'via', 'trans', 'review'] : ['sid', 'trans', 'review'];
+  return steps.map(id => ({
+    id, label: arrival && id === 'trans' ? 'STAR VIA' : stageLabels[id],
+    disabled: (id === 'via' && !eff.hasVias) || (id === 'trans' && !eff.hasTransitions),
+  }));
+}
+
+export function computeNextStep({ side, stage, effective = {} }) {
+  const steps = stepsFor(side, effective);
+  const i = steps.findIndex(step => step.id === stage);
+  const next = steps.slice(i + 1).find(step => !step.disabled);
+  return { nextStage: next?.id ?? null, ctaLabel: next ? next.label + ' →' : '' };
 }
 
 /**
@@ -122,7 +51,7 @@ export function computeNextStep({ side, stage, effective = {}, savedValues = {},
  */
 export function createPickerPreviewState({ previewOnTap = false } = {}) {
   let state = {
-    stage: 'sid', // DEP: 'sid' | 'trans'; ARR: 'app' | 'star' | 'via'
+    stage: 'sid',
     runway: '',
     hovered: null, // { id, branch } — ephemeral mouse hover preview (never commits)
     focused: null, // { id, branch } — pinned preview (eye icon, Preview on tap, or keyboard)
@@ -133,9 +62,7 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
 
   function defaultBranchFor(candidate) {
     if (!candidate) return '';
-    if (candidate.defaultBranch !== undefined) return candidate.defaultBranch;
-    const best = (candidate.branches ?? []).find(b => b.ofp || b.match) ?? candidate.branches?.[0];
-    return best?.id ?? '';
+    return candidate.defaultBranch ?? '';
   }
 
   return {
@@ -206,7 +133,7 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
     },
     cardTapAction(candidate, branch) {
       const nextBranch = branch !== undefined ? branch : defaultBranchFor(candidate);
-      if (state.previewOnTap) {
+      if (state.previewOnTap && state.focused?.id !== candidate.id) {
         this.focus(candidate, nextBranch);
         return { action: 'preview', preview: state.focused };
       }
@@ -250,73 +177,28 @@ export function createPickerPreviewState({ previewOnTap = false } = {}) {
     },
     buildApplyPatch({ side, stage, runway, candidate, branch, plan, airport = null, currentValues = {} }) {
       if (!candidate) return null;
-      const rwy = upper(runway);
       const flight = plan?.flight ?? {};
-
-      if (side === 'departure') {
-        if (stage === 'trans') {
-          const effSid = upper(currentValues.sid) || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
-          const transVal = candidate.id === 'NONE' ? 'NONE' : candidate.id;
-          return { rwy, ...(effSid ? { sid: effSid } : {}), trans: transVal };
-        }
-        if (candidate.id === 'RV') return { rwy, sid: 'RV', trans: '' };
-        if (candidate.id === 'NONE') return { rwy, sid: 'NONE', trans: '' };
-        const plannedSid = upper(flight.sid);
-        const plannedTrans = upper(flight.sidTransition);
-        let trans = upper(branch ?? defaultBranchFor(candidate));
-        if (!trans && candidate.id === plannedSid && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
-          trans = 'NONE';
-        }
-        return { rwy, sid: candidate.id, trans };
-      }
-
-      if (stage === 'app') {
-        const patch = candidate.id === 'NONE'
-          ? { rwy, app: 'NONE', via: '' }
-          : { rwy, app: candidate.id, via: upper(branch ?? defaultBranchFor(candidate)) };
-        // Reconcile cross-runway STAR: clear previously saved STAR/TRANS if it does not serve the new runway.
-        const savedStar = upper(currentValues.star);
-        if (savedStar && savedStar !== 'NONE') {
-          const checks = arrivalChecks(airport, { rwy, star: savedStar, app: patch.app });
-          const starRows = (airport?.starProcedures ?? []).filter(row => upper(row.star) === savedStar);
-          const starServesRunway = !starRows.length || starRows.some(row => !row.runways?.length || row.runways.map(upper).includes(rwy));
-          const runwayChanged = Boolean(upper(currentValues.rwy)) && upper(currentValues.rwy) !== rwy;
-          if (checks.starMismatch || !starServesRunway || (!airport && runwayChanged)) {
-            patch.star = '';
-            patch.trans = '';
-          }
-        }
-        return patch;
-      }
-
-      if (stage === 'via') {
-        const viaVal = candidate.id === 'AUTO' ? '' : candidate.id;
-        const effAppRaw = upper(currentValues.app) || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
-        const canonicalApp = resolveApproachRow(airport, effAppRaw, rwy)?.label ?? effAppRaw;
-        const patch = { via: viaVal };
-        if (rwy && upper(currentValues.rwy) !== rwy) patch.rwy = rwy;
-        if (canonicalApp && upper(currentValues.app) !== canonicalApp) patch.app = canonicalApp;
-        return patch;
-      }
-
-      // stage === 'star'
-      const plannedStar = upper(flight.star);
-      const plannedTrans = upper(flight.starTransition);
-      let trans = candidate.id === 'NONE' ? '' : upper(branch ?? defaultBranchFor(candidate));
-      if (!trans && candidate.id === plannedStar && plannedTrans && !(candidate.branches ?? []).some(b => b.id === plannedTrans)) {
-        trans = 'NONE';
-      }
-      const patch = { ...arrivalRunwayPatch(rwy, currentValues, flight), star: candidate.id, trans };
-      // Also catch a mismatched approach when the runway field was already edited.
-      const savedApp = upper(currentValues.app);
-      if (savedApp && savedApp !== 'NONE') {
-        const row = airport?.approaches?.find(item => upper(item.label) === savedApp);
-        if (row?.runway && upper(row.runway) !== rwy) {
-          patch.app = '';
-          patch.via = '';
+      const key = side === 'arrival' ? 'star' : 'sid';
+      const rwy = upper(runway);
+      const eff = procedureState(side, flight, airport, { ...currentValues, rwy });
+      const edit = { rwy, [stage]: candidate.id };
+      if (stage === 'trans') {
+        if (!eff[key] || ['NONE', 'RV'].includes(eff[key])) return null;
+        edit[key] = eff[key];
+      } else if (stage === 'via') {
+        if (!eff.app || eff.app === 'NONE') return null;
+        if (upper(currentValues.app) !== eff.app) edit.app = eff.app;
+        if (upper(currentValues.rwy) === rwy) delete edit.rwy;
+      } else {
+        const child = stage === 'app' ? 'via' : 'trans';
+        const options = candidate.branches ?? [];
+        // Keep compatible choices when changing parents. Never commit a ranking as a selection.
+        if (branch) edit[child] = branch;
+        else if (!['NONE', 'AUTO'].includes(currentValues[child]) && candidate.id !== eff[stage] && !options.some(opt => opt.id === upper(currentValues[child]))) {
+          edit[child] = '';
         }
       }
-      return patch;
+      return procedurePatch(side, flight, airport, currentValues, edit);
     },
   };
 }
@@ -348,202 +230,133 @@ function eyeIcon() {
   return svg;
 }
 
-/** Build structured candidates for the current stage (DEP: SID / TRANS; ARR: APP / STAR / VIA). */
-export function buildStageCandidates({ side, stage, runway, plan, airport, catalog, current }) {
-  const arrival = side === 'arrival';
-  const rwy = upper(runway);
-  const flight = plan?.flight ?? {};
+function option(id, label, kind, activeId, detail = '', flags = {}) {
+  const { ofp = false, match = false, entryOnly = false, recommended = false, reason = '', branches = [], defaultBranch = '', endpoint = '' } = flags;
+  return { id, label, kind, active: Boolean(activeId) && id === activeId, ofp, match: match && !entryOnly, entryOnly, recommended,
+    reason, detail, previewBranch: flags.previewBranch || defaultBranch, subtitle: formatCardSubtitle(reason, detail), branches, defaultBranch, endpoint };
+}
 
-  if (!arrival) {
-    const { fix, items } = procedureSuggestions(plan, 'departure', rwy, airport?.procedures);
-    const activeSid = upper(current.sid) || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
-    const activeTrans = upper(current.trans) || (activeSid === upper(flight.sid) ? upper(flight.sidTransition) : '');
+function starEndpoint(catalog, eff) {
+  const entry = catalog?.procedures?.find(row => row.name === eff.star);
+  if (eff.trans && eff.trans !== 'NONE' && !entry?.transitions?.[eff.trans]?.length) return null;
+  const leg = (entry?.branchPaths?.[eff.trans]?.legs ?? entry?.legs)?.at(-1);
+  return legFix(leg);
+}
 
-    if (stage === 'trans') {
-      const selected = items.find(item => item.name === activeSid);
-      const candidates = (selected?.transitions ?? []).map(t => {
-        const active = upper(activeTrans) === upper(t.name);
-        const reason = [t.ofp ? 'OFP' : '', t.match && fix ? `Matches exit ${fix}` : ''].filter(Boolean).join(' · ');
-        const detail = t.exit ? `Exit ${t.exit}` : `${activeSid} transition`;
-        return {
-          id: t.name, label: t.name, kind: 'trans', active, ofp: t.ofp, match: t.match,
-          reason, detail, subtitle: formatCardSubtitle(reason, detail),
-          branches: [], defaultBranch: '',
-        };
-      });
-      candidates.push({
-        id: 'NONE', label: 'NO TRANS', kind: 'trans', active: upper(current.trans) === 'NONE' || !activeTrans,
-        ofp: false, match: false, reason: '', detail: 'Direct / end at SID exit', subtitle: 'Direct / end at SID exit',
-        branches: [], defaultBranch: '',
-      });
-      return { fix, candidates, activeId: activeTrans || 'NONE', activeBranch: '' };
-    }
-
-    const candidates = items.map(item => {
-      const branches = item.transitions.map(t => ({
-        id: t.name, label: t.name, ofp: t.ofp, match: t.match,
-      }));
-      if (branches.length) branches.push({ id: 'NONE', label: 'NO TRANS', ofp: false, match: false });
-      const active = item.name === activeSid;
-      const reason = matchReason(item, 'departure', fix);
-      const bestBranch = active && activeTrans
-        ? activeTrans
-        : (branches.find(b => b.ofp)?.id ?? branches.find(b => b.match)?.id ?? branches[0]?.id ?? '');
-      const detail = branches.length > 1
-        ? `${item.transitions.length} TRANS`
-        : item.transitions.length === 1
-          ? `TRANS ${item.transitions[0].name}`
-          : item.exit ? `Exit ${item.exit}` : '';
-      return {
-        id: item.name,
-        label: item.name,
-        kind: 'sid',
-        active,
-        ofp: item.ofp,
-        match: item.match,
-        reason,
-        detail,
-        subtitle: formatCardSubtitle(reason, detail),
-        endpoint: item.exit || '',
-        branches,
-        defaultBranch: bestBranch,
-      };
-    });
-    candidates.push(
-      { id: 'RV', label: 'RV', kind: 'special', active: activeSid === 'RV', ofp: false, match: false, reason: '', detail: 'Radar vectors', subtitle: 'Radar vectors', branches: [], defaultBranch: '' },
-      { id: 'NONE', label: 'NO SID', kind: 'special', active: upper(current.sid) === 'NONE', ofp: false, match: false, reason: '', detail: 'No departure procedure', subtitle: 'No departure procedure', branches: [], defaultBranch: '' },
-    );
-    return { fix, candidates, activeId: activeSid, activeBranch: activeTrans };
+export function buildStageCandidates({ side, stage, runway, plan, airport, catalog, current = {}, effective }) {
+  const arrival = side === 'arrival', key = arrival ? 'star' : 'sid';
+  const rwy = upper(runway), flight = plan?.flight ?? {};
+  const eff = effective ?? procedureState(side, flight, airport, { ...current, rwy });
+  const activeId = upper(current[stage]) ? eff[stage] : '';
+  const activeBranch = activeId ? (stage === 'app' ? eff.via : stage === key ? upper(current.trans) : '') : '';
+  if (!rwy && airport?.runways?.length && stage !== 'review') {
+    return {
+      candidates: [], fix: '', needsRunway: true, activeId: '', activeBranch: '', warning: '',
+      anchor: corridorAnchor(plan, side, arrival ? airport.starProcedures : airport.procedures),
+    };
   }
-
-  const activeStar = upper(current.star) || (rwy === upper(flight.arrivalRunway) ? upper(flight.star) : '');
-  const activeStarTrans = upper(current.trans) || (activeStar === upper(flight.star) ? upper(flight.starTransition) : '');
-  const rawActiveApp = upper(current.app) || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
-  const resolvedActiveApp = resolveApproachRow(airport, rawActiveApp, rwy);
-  const activeApp = resolvedActiveApp?.label ?? rawActiveApp;
-  const activeVia = upper(current.via);
-
-  const starEntry = catalog?.procedures?.find(p => p.name === activeStar);
-  const starExitLeg = starEntry?.legs?.filter(l => l.at && l.ident).at(-1);
-  const starExit = starExitLeg ? { ident: starExitLeg.ident, lat: starExitLeg.at[1], lon: starExitLeg.at[0] } : null;
-
-  if (stage === 'app') {
-    const plannedApp = rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '';
-    const appRows = runwayApproaches(airport?.approaches, rwy);
-    const viaMatch = matchApproachVias(
-      appRows.map(r => ({ ...r, vias: catalog?.approaches?.find(a => a.label === r.label)?.vias })),
-      starExit,
-    );
-    const candidates = appRows.map(row => {
-      const ofp = Boolean(plannedApp && (row.label === plannedApp || row.label === `${plannedApp} ${rwy}`));
-      const active = Boolean(activeApp && (row.label === activeApp || row.label === `${activeApp} ${rwy}`));
-      const connectedVias = viaMatch.byApproach.get(row.label) ?? [];
+  const { items, fix, warning, anchor } = procedureSuggestions(plan, side, rwy, eff.rows, {
+    airport, catalog, app: eff.app, via: eff.via,
+  });
+  const proc = items.find(item => item.name === eff[key]);
+  const selected = eff.trans && eff.trans !== 'NONE' ? proc?.transitions.find(t => t.name === eff.trans) : proc?.direct;
+  const suggested = items.find(item => item.recommended);
+  const messages = [warning];
+  const filed = items.find(item => item.ofp);
+  if (current[key] && filed && filed !== proc && filed.eligible) messages.push('OFP ' + filed.name);
+  if (current[key] && suggested && suggested !== proc && suggested !== filed) messages.push('Route fits ' + suggested.name);
+  const needsBranch = proc && !eff.trans && !proc.direct.match && proc.transitions.some(t => t.eligible);
+  if (needsBranch || (current.trans && selected && !selected.recommended &&
+      (proc.direct.recommended || proc.transitions.some(t => t.recommended)))) {
+    messages.push('Check ' + (arrival ? 'STAR VIA' : 'TRANS') + ' at ' + fix);
+  }
+  if (selected?.join.gap) messages.push('Check STAR / APP join');
+  if (selected?.join.manual) messages.push('Select APP via ' + selected.join.via);
+  if (selected?.reversal) messages.push('Check turn at ' + fix);
+  if (selected?.disconnected) messages.push('Check ' + key.toUpperCase() + ' track discontinuity');
+  const result = (candidates, fix = '') => ({
+    candidates, fix, activeId, activeBranch, warning: messages.filter(Boolean).join(' · '), anchor,
+  });
+  if (stage === 'review') return result([]);
+  if (stage === 'app' || stage === 'via') {
+    const rows = runwayApproaches(airport?.approaches, rwy);
+    const matched = matchApproachVias(rows.map(row => ({
+      ...row, ...catalog?.approaches?.find(entry => entry.label === row.label),
+    })), starEndpoint(catalog, eff));
+    const exit = matched.starExitIdent;
+    if (stage === 'via') {
+      if (!eff.hasVias) return result([]);
+      const hits = matched.byApproach.get(eff.app) ?? [];
+      const candidates = eff.vias.map(name => option(name, name, 'via', activeId, '', {
+        match: hits.includes(name), recommended: hits.length === 1 && hits.includes(name),
+        reason: hits.includes(name) ? 'From STAR exit ' + exit : '',
+      })).sort((a, b) => Number(b.match) - Number(a.match));
+      candidates.push(option('AUTO', 'AUTO', 'via', activeId, 'Exact STAR connection only'),
+        option('NONE', 'NO VIA', 'via', activeId, 'Vectors to final'));
+      return result(candidates, exit);
+    }
+    const planned = rwy === upper(flight.arrivalRunway) ? resolveApproachRow(airport, flight.arrivalApproach, rwy) : null;
+    const candidates = rows.map(row => {
+      const hits = matched.byApproach.get(row.label) ?? [];
+      const vias = row.transitions ?? [];
       const ils = row.ils;
       const detail = [
-        ils?.ident,
-        ils?.frequencyMHz,
-        Number.isFinite(ils?.courseMag) && `CRS ${String(Math.round(ils.courseMag) % 360 || 360).padStart(3, '0')}°`,
-        row.type !== 'LOC' && ils?.glideslopeDeg ? `GS ${ils.glideslopeDeg.toFixed(1)}°` : null,
+        ils?.ident, ils?.frequencyMHz,
+        Number.isFinite(ils?.courseMag) && 'CRS ' + String(Math.round(ils.courseMag) % 360 || 360).padStart(3, '0') + '°M',
+        row.type !== 'LOC' && ils?.glideslopeDeg ? 'GS ' + ils.glideslopeDeg.toFixed(1) + '°' : '',
+        vias.length ? vias.length + ' VIA' : 'No VIA',
       ].filter(Boolean).join(' · ');
-      const branches = row.transitions.length
-        ? [
-          { id: '', label: 'AUTO', ofp: false, match: false },
-          ...row.transitions.map(v => ({ id: v, label: v, ofp: false, match: connectedVias.includes(v) })),
-          { id: 'NONE', label: 'NO VIA', ofp: false, match: false },
-        ]
-        : [];
-      const reason = [
-        ofp ? 'OFP' : '',
-        connectedVias.length ? `Connects from ${viaMatch.starExitIdent} (${connectedVias[0]})` : '',
-      ].filter(Boolean).join(' · ');
-      const finalDetail = detail || (row.transitions.length ? `${row.transitions.length} VIA` : row.type);
-      const defaultBranch = active ? activeVia : (connectedVias[0] ?? '');
-      return {
-        id: row.label,
-        label: row.label,
-        kind: 'approach',
-        active,
-        ofp,
-        match: connectedVias.length > 0,
-        reason,
-        detail: finalDetail,
-        subtitle: formatCardSubtitle(reason, finalDetail),
-        branches,
-        defaultBranch,
-      };
+      return option(row.label, row.label, 'approach', activeId, detail, {
+        ofp: planned === row, match: hits.length > 0, reason: hits.length ? 'From ' + exit : '',
+        defaultBranch: row.label === activeId ? activeBranch : '',
+        branches: vias.map(id => ({ id, label: id, match: hits.includes(id) })),
+      });
     });
-    candidates.push({
-      id: 'NONE', label: 'NO APP', kind: 'special', active: upper(current.app) === 'NONE',
-      ofp: false, match: false, reason: '', detail: 'Visual / no approach', subtitle: 'Visual / no approach', branches: [], defaultBranch: '',
-    });
-    return { fix: viaMatch.starExitIdent, candidates, activeId: activeApp, activeBranch: activeVia };
+    candidates.sort((a, b) => Number(b.ofp) - Number(a.ofp) || Number(b.match) - Number(a.match));
+    candidates.push(option('NONE', 'NO APP', 'special', activeId, 'Visual / no approach'));
+    return result(candidates, exit);
   }
 
-  if (stage === 'via') {
-    const appRow = resolvedActiveApp;
-    const vias = appRow?.transitions ?? [];
-    const viaMatch = appRow
-      ? matchApproachVias([{ ...appRow, vias: catalog?.approaches?.find(a => a.label === appRow.label)?.vias }], starExit)
-      : { starExitIdent: '', matchedVias: new Set() };
-    const candidates = [
-      { id: 'AUTO', label: 'AUTO', kind: 'via', active: !activeVia, ofp: false, match: false, reason: '', detail: 'Auto-join STAR exit when exact', subtitle: 'Auto-join STAR exit when exact', branches: [], defaultBranch: '' },
-      ...vias.map(v => {
-        const matched = viaMatch.matchedVias.has(v);
-        const reason = matched ? `Connects from STAR exit ${viaMatch.starExitIdent}` : '';
-        const detail = appRow ? `${appRow.label} transition` : 'Approach VIA';
-        return {
-          id: v, label: v, kind: 'via', active: activeVia === v, ofp: false, match: matched,
-          reason, detail, subtitle: formatCardSubtitle(reason, detail),
-          branches: [], defaultBranch: '',
-        };
-      }),
-      { id: 'NONE', label: 'NO VIA', kind: 'via', active: activeVia === 'NONE', ofp: false, match: false, reason: '', detail: 'Vectors to final / no VIA', subtitle: 'Vectors to final / no VIA', branches: [], defaultBranch: '' },
-    ];
-    return { fix: viaMatch.starExitIdent, candidates, activeId: activeVia || 'AUTO', activeBranch: '' };
+  const end = arrival ? 'entry' : 'exit';
+  if (stage === 'trans') {
+    if (!proc?.transitions.length) return result([]);
+    const candidates = proc.transitions.map(t => option(t.name, t.name, 'trans', activeId,
+      t[end] ? (arrival ? 'Entry ' : 'Exit ') + t[end] : '', {
+        ofp: t.ofp, match: t.match, entryOnly: t.entryOnly, recommended: t.recommended, reason: matchReason(t, side, fix),
+      }));
+    const direct = option('NONE', arrival ? 'NO STAR VIA' : 'NO TRANS', 'trans', activeId, '', {
+      match: proc.direct.match, entryOnly: proc.direct.entryOnly, recommended: proc.direct.recommended,
+      reason: proc.direct.match ? matchReason(proc.direct, side, fix) : '',
+    });
+    if (direct.recommended) candidates.unshift(direct);
+    else candidates.push(direct);
+    return result(candidates, fix);
   }
-
-  // stage === 'star'
-  const { fix, items } = procedureSuggestions(plan, 'arrival', rwy, airport?.starProcedures);
   const candidates = items.map(item => {
-    const branches = item.transitions.map(t => ({
-      id: t.name, label: t.name, ofp: t.ofp, match: t.match,
-    }));
-    if (branches.length) branches.push({ id: 'NONE', label: 'NO TRANS', ofp: false, match: false });
-    const active = item.name === activeStar;
-    const reason = matchReason(item, 'arrival', fix);
-    const bestBranch = active && activeStarTrans
-      ? activeStarTrans
-      : (branches.find(b => b.ofp)?.id ?? branches.find(b => b.match)?.id ?? branches[0]?.id ?? '');
-    const detail = branches.length > 1
-      ? `${item.transitions.length} TRANS`
-      : item.transitions.length === 1
-        ? `TRANS ${item.transitions[0].name}`
-        : item.entry ? `Entry ${item.entry}` : '';
-    return {
-      id: item.name,
-      label: item.name,
-      kind: 'star',
-      active,
-      ofp: item.ofp,
-      match: item.match,
-      reason,
-      detail,
-      subtitle: formatCardSubtitle(reason, detail),
-      endpoint: item.entry || '',
-      branches,
-      defaultBranch: bestBranch,
-    };
+    const branches = item.transitions.map(t => ({ id: t.name, label: t.name, ofp: t.ofp, match: t.match && !t.entryOnly }));
+    const name = arrival ? 'STAR VIA' : 'TRANS';
+    const detail = branches.length ? branches.length + ' ' + name : 'No ' + name;
+    // Keep the saved branch visible even if another branch ranks higher.
+    const displayed = item === proc && current.trans ? selected : item;
+    const join = displayed?.join ?? {};
+    const connection = join.direct ? 'Direct APP' : join.via ? (join.manual ? 'Select APP via ' : 'APP via ') + join.via : '';
+    const reason = [matchReason(displayed, side, fix), connection].filter(Boolean).join(' · ');
+    return option(item.name, item.name, key, activeId, detail, {
+      ofp: item.ofp, match: displayed?.match, entryOnly: displayed?.entryOnly,
+      recommended: item.recommended && Boolean(displayed?.eligible), reason,
+      branches, defaultBranch: activeId === item.name ? activeBranch : '', endpoint: displayed?.[end],
+      previewBranch: item === proc && current.trans ? current.trans :
+        item.eligible && !item.ambiguousBranch ? item.bestBranch : '',
+    });
   });
-  candidates.push({
-    id: 'NONE', label: 'NO STAR', kind: 'special', active: upper(current.star) === 'NONE',
-    ofp: false, match: false, reason: '', detail: 'Direct / radar vectors', subtitle: 'Direct / radar vectors', branches: [], defaultBranch: '',
-  });
-  return { fix, candidates, activeId: activeStar, activeBranch: activeStarTrans };
+  if (!arrival) candidates.push(option('RV', 'RV', 'special', activeId, 'Radar vectors'));
+  candidates.push(option('NONE', 'NO ' + key.toUpperCase(), 'special', activeId));
+  return result(candidates, fix);
 }
 
 export function setupProcedurePicker({
   side, form, getPlan, getAirport, save, refresh,
-  getAtis = () => [], getWind = () => ({ wind: null, label: 'Wind est.' }), getClearance = () => ({}),
+  getExpected, getClearance = () => ({}),
 }) {
   const arrival = side === 'arrival';
   const prefix = arrival ? 'arr' : 'dep';
@@ -572,7 +385,6 @@ export function setupProcedurePicker({
   let mapInstance = null;
   let lastCandidates = [];
   let lastTouchAt = 0;
-  let internalWrite = false;
 
   const markTouch = event => {
     if (!event || event.type === 'touchstart' || event.pointerType === 'touch') {
@@ -585,17 +397,18 @@ export function setupProcedurePicker({
 
   // Persistent header controls on the clearance form (Undo + APP VIA).
   const undo = btn('Undo', () => {
-    if (previous) {
-      internalWrite = true;
-      const ok = save(previous);
-      internalWrite = false;
-      if (ok) {
-        previous = null;
-        undo.hidden = true;
-        refresh();
-        if (open) renderAll({ autoFit: true, forceFit: true, animate: true });
-      }
+    if (!previous || !save(previous.values)) return;
+    const stage = previous.stage;
+    previous = null;
+    undo.hidden = true;
+    const eff = effectiveValues(currentClearanceValues());
+    if (open) {
+      const reload = previewState.get().runway !== eff.rwy;
+      previewState.open({ runway: eff.rwy, stage });
+      if (reload) fetchCatalog(currentAirportIcao(), eff.rwy);
+      else showStage(stage);
     }
+    refresh();
   }, 'proc-action proc-undo');
   undo.hidden = true;
   const heading = form.querySelector('.panel-heading');
@@ -652,7 +465,9 @@ export function setupProcedurePicker({
     listFooter.append(footerUndo, footerNext);
     listFooter.hidden = true;
 
-    listPane.append(listToolbar, cardList, listFooter);
+    const advice = el('div', '', 'proc-advice');
+    advice.setAttribute('role', 'status');
+    listPane.append(listToolbar, cardList, advice, listFooter);
 
     // Middle pane: compact Procedure Brief / Legs Inspector.
     const detailPane = el('div', '', 'proc-detail-pane');
@@ -691,7 +506,7 @@ export function setupProcedurePicker({
 
     ui = {
       header, stepper, expectedWrap, closeIcon,
-      atisDrawer, listPane, anchorChip, tapPreviewBtn, cardList,
+      atisDrawer, listPane, advice, anchorChip, tapPreviewBtn, cardList,
       listFooter, footerUndo, footerNext,
       detailPane,
       mapPane, mapStage, baseSvg, canvas, legend, mapBanner, compareDock,
@@ -700,36 +515,12 @@ export function setupProcedurePicker({
   }
 
   function currentClearanceValues() {
-    const c = getClearance() ?? {};
-    return {
-      rwy: current('rwy') || upper(c.rwy),
-      sid: arrival ? '' : (current('sid') || upper(c.sid)),
-      star: arrival ? (current('star') || upper(c.star)) : '',
-      trans: current('trans') || upper(c.trans),
-      app: arrival ? (current('app') || upper(c.app)) : '',
-      via: arrival ? (current('via') || upper(c.via)) : '',
-    };
+    const saved = getClearance();
+    return Object.fromEntries(fields.map(name => [name, upper(saved[name])]));
   }
 
-  function effectiveValues(curVals) {
-    const s = previewState.get();
-    const flight = getPlan()?.flight ?? {};
-    const airport = getAirport();
-    const rwy = s.runway || curVals.rwy || upper(arrival ? flight.arrivalRunway : flight.departureRunway);
-    if (!arrival) {
-      const sid = curVals.sid || (rwy === upper(flight.departureRunway) ? upper(flight.sid) : '');
-      const trans = curVals.trans || (sid === upper(flight.sid) ? upper(flight.sidTransition) : '');
-      const { items } = procedureSuggestions(getPlan(), 'departure', rwy, airport?.procedures);
-      const sidRow = items.find(i => i.name === sid);
-      return { rwy, sid, trans, hasTransitions: Boolean(sidRow?.transitions?.length) };
-    }
-    const rawApp = curVals.app || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
-    const appRow = resolveApproachRow(airport, rawApp, rwy);
-    const app = appRow?.label ?? rawApp;
-    const star = curVals.star || (rwy === upper(flight.arrivalRunway) ? upper(flight.star) : '');
-    const trans = curVals.trans || (star === upper(flight.star) ? upper(flight.starTransition) : '');
-    const via = curVals.via;
-    return { rwy, app, star, trans, via, hasVias: Boolean(appRow?.transitions?.length) };
+  function effectiveValues(saved) {
+    return procedureState(side, getPlan()?.flight, getAirport(), saved);
   }
 
   function currentAirportIcao() {
@@ -738,6 +529,10 @@ export function setupProcedurePicker({
   }
 
   async function fetchCatalog(icao, runway) {
+    catalogController?.abort();
+    catalogController = null;
+    activeCatalog = null;
+    catalogLoading = false;
     if (!icao) return;
     const cacheKey = `${icao}|${side}|${runway}`;
     if (catalogCache.has(cacheKey)) {
@@ -746,7 +541,6 @@ export function setupProcedurePicker({
       renderAll({ autoFit: true, forceFit: true, animate: false });
       return;
     }
-    catalogController?.abort();
     const ctrl = catalogController = new AbortController();
     catalogLoading = true;
     activeCatalog = null;
@@ -773,22 +567,9 @@ export function setupProcedurePicker({
     }
   }
 
-  function resolveExpected() {
-    const airport = getAirport();
-    const { wind, label } = getWind() ?? {};
-    return resolveExpectedRunways({
-      side,
-      atisReports: getAtis() ?? [],
-      wind,
-      windSourceLabel: label || 'Wind est.',
-      runwayDetails: airport?.runwayDetails ?? {},
-      publishedRunways: airport?.runways ?? [],
-    });
-  }
-
   function renderAtisDrawer() {
     if (!ui) return;
-    const exp = resolveExpected();
+    const exp = getExpected();
     const s = previewState.get();
     if (!s.atisOpen || (!exp.atisText && !exp.ignoredClauses.length)) {
       ui.atisDrawer.hidden = true;
@@ -809,10 +590,28 @@ export function setupProcedurePicker({
     ui.atisDrawer.replaceChildren(...nodes);
   }
 
-  function formatStepVal(val, fallback = 'Select…') {
-    if (!val) return fallback;
+  function stepValue(step, eff, saved) {
+    if (step.id === 'review') return step.label;
+    const val = eff[step.id];
     if (val === 'NONE') return 'None';
-    return val;
+    if (val) return (saved[step.id] ? '' : 'OFP ') + val;
+    if (step.disabled) {
+      const parent = step.id === 'via' ? eff.app : (arrival ? eff.star : eff.sid);
+      if (!parent) return '—';
+      if (['NONE', 'RV'].includes(parent)) return 'N/A';
+      const known = step.id === 'via' ? eff.appRow?.transitions : eff.transitionsKnown;
+      return known ? 'None' : 'Unknown';
+    }
+    return step.id === 'via' ? 'Auto' : 'Select…';
+  }
+
+  function renderAdvice(exp) {
+    const restricted = exp.unavailable.includes(previewState.get().runway);
+    const message = [exp.conflict, ui.advice.dataset.notice].filter(Boolean).join(' · ');
+    ui.advice.hidden = !message;
+    if (ui.advice.textContent !== message) ui.advice.textContent = message;
+    // A live ATIS may change while the pointer is down. Update in place.
+    ui.listPane.dataset.restricted = String(restricted);
   }
 
   function renderStepperAndFooter(exp, curVals, eff) {
@@ -824,31 +623,21 @@ export function setupProcedurePicker({
     rwyChip.append(el('small', currentAirportIcao() || 'RWY'), el('b', s.runway ? `RWY ${s.runway}` : 'ALL'));
     stepNodes.push(rwyChip);
 
-    const steps = arrival
-      ? [
-        { id: 'app', label: 'APP', val: formatStepVal(eff.app), done: Boolean(curVals.app) },
-        { id: 'star', label: 'STAR', val: formatStepVal(eff.star), done: Boolean(curVals.star) },
-        { id: 'via', label: 'VIA', val: eff.via ? formatStepVal(eff.via) : 'AUTO', done: Boolean(curVals.via), disabled: !eff.app || eff.app === 'NONE' || !eff.hasVias },
-      ]
-      : [
-        { id: 'sid', label: 'SID', val: formatStepVal(eff.sid), done: Boolean(curVals.sid) },
-        ...(eff.hasTransitions ? [{ id: 'trans', label: 'TRANS', val: formatStepVal(eff.trans, 'Direct'), done: Boolean(curVals.trans) }] : []),
-      ];
+    const steps = stepsFor(side, eff);
 
     steps.forEach(st => {
       stepNodes.push(el('span', '›', 'proc-step-sep'));
-      const tab = btn('', () => {
-        if (st.disabled) return;
-        previewState.setStage(st.id);
-        renderAll({ autoFit: true, forceFit: true, animate: true });
-      }, 'proc-step-btn');
+      const tab = btn('', () => showStage(st.id), 'proc-step-btn');
+      tab.dataset.stage = st.id;
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(s.stage === st.id));
       tab.disabled = Boolean(st.disabled);
-      if (st.done) tab.classList.add('is-done');
-      const top = el('small', st.done ? `${st.label} ✓` : st.label);
-      const val = el('b', st.val);
-      tab.append(top, val);
+      const done = Boolean(curVals[st.id]);
+      if (done) tab.classList.add('is-done');
+      const top = el('small', st.label + (done ? ' ✓' : ''));
+      const val = el('b', stepValue(st, eff, curVals));
+      if (st.id !== 'review') tab.append(top);
+      tab.append(val);
       stepNodes.push(tab);
     });
     ui.stepper.replaceChildren(...stepNodes);
@@ -863,85 +652,76 @@ export function setupProcedurePicker({
     ui.expectedWrap.title = exp.atisText ? 'Inspect ATIS text & ignored clauses' : (exp.detail || '');
 
     // Compact footer: only visible when Undo or a contextual Next step is available (no redundant Done button).
-    const next = computeNextStep({
-      side,
-      stage: s.stage,
-      effective: eff,
-      savedValues: curVals,
-      hasTransitions: Boolean(eff.hasTransitions),
-      hasVias: Boolean(eff.hasVias),
-    });
+    const next = computeNextStep({ side, stage: s.stage, effective: eff });
     const showUndo = Boolean(previous);
-    const showNext = Boolean(next.nextStage);
+    const showNext = Boolean(next.nextStage) && Boolean(eff.rwy || !getAirport()?.runways?.length);
     ui.footerUndo.hidden = !showUndo;
     ui.footerNext.hidden = !showNext;
     ui.listFooter.hidden = !showUndo && !showNext;
     if (showNext) {
       ui.footerNext.textContent = next.ctaLabel;
-      ui.footerNext.onclick = () => {
-        previewState.setStage(next.nextStage);
-        renderAll({ autoFit: true, forceFit: true, animate: true });
-      };
+      ui.footerNext.onclick = () => showStage(next.nextStage);
     }
+  }
+
+  function showStage(stage) {
+    previewState.setStage(stage);
+    ui.cardList.scrollTop = 0;
+    renderAll({ autoFit: true, forceFit: true, animate: true });
   }
 
   function geometryFor(stage, id, branch, eff) {
-    if (!activeCatalog || activeCatalog.status !== 'ready' || !id || id === 'NONE' || id === 'RV') return null;
+    if (activeCatalog?.status !== 'ready') return null;
     const s = previewState.get();
-    const rwyObj = activeCatalog.runways?.find(r => r.ident === s.runway) ?? null;
-    const transAlt = activeCatalog.airport?.transitionAltitudeFt ?? 18000;
-    if (stage === 'trans' && !arrival) {
-      const entry = activeCatalog.procedures?.find(p => p.name === eff.sid);
-      if (!entry) return null;
-      return collectProcedureGeometry(entry, {
-        side: 'departure', kind: 'sid', transitionName: id, runwayObj: rwyObj, transitionAltFt: transAlt,
-      });
+    const key = arrival ? 'star' : 'sid';
+    const options = {
+      side, runwayObj: activeCatalog.runways?.find(r => r.ident === s.runway),
+      transitionAltFt: activeCatalog.airport?.transitionAltitudeFt ?? 18000,
+    };
+    if (stage === 'review') {
+      const parts = [geometryFor(key, eff[key], eff.trans, eff)];
+      if (arrival) parts.push(geometryFor('app', eff.app, eff.via, eff));
+      const geom = combineProcedureGeometry(parts);
+      const expected = [eff[key], eff.app].filter(name => name && !['NONE', 'RV'].includes(name));
+      if (parts.filter(part => part?.hasGeometry).length < expected.length) geom.incomplete = true;
+      return geom;
     }
+    if (stage === 'trans') return geometryFor(key, eff[key], id, eff);
+    if (stage === 'via') return geometryFor('app', eff.app, id, eff);
+    if (!id || id === 'NONE' || id === 'RV') return null;
     if (stage === 'app') {
-      const entry = activeCatalog.approaches?.find(a => a.label === id || a.label === `${id} ${s.runway}`);
+      const entry = resolveApproachRow(activeCatalog, id, s.runway);
       if (!entry) return null;
-      return collectProcedureGeometry(entry, {
-        side: 'arrival', kind: 'approach', viaName: branch, runwayObj: rwyObj, transitionAltFt: transAlt,
-      });
-    }
-    if (stage === 'via') {
-      const appId = eff.app;
-      if (!appId || appId === 'NONE') return null;
-      const entry = activeCatalog.approaches?.find(a => a.label === appId || a.label === `${appId} ${s.runway}`);
-      if (!entry) return null;
-      const via = id === 'AUTO' ? '' : id;
-      return collectProcedureGeometry(entry, {
-        side: 'arrival', kind: 'approach', viaName: via, runwayObj: rwyObj, transitionAltFt: transAlt,
-      });
+      const star = activeCatalog.procedures?.find(p => p.name === eff.star);
+      const viaName = !branch || branch === 'AUTO' ? exactApproachVia(star, entry, eff.trans) : branch;
+      return collectProcedureGeometry(entry, { ...options, kind: 'approach', viaName });
     }
     const entry = activeCatalog.procedures?.find(p => p.name === id);
     if (!entry) return null;
-    return collectProcedureGeometry(entry, {
-      side, kind: arrival ? 'star' : 'sid', transitionName: branch, runwayObj: rwyObj, transitionAltFt: transAlt,
-    });
+    return collectProcedureGeometry(entry, { ...options, kind: key, transitionName: branch });
+  }
+
+  function commit(patch, stage) {
+    const saved = currentClearanceValues();
+    const before = Object.fromEntries(Object.keys(patch).map(name => [name, saved[name]]));
+    if (Object.keys(before).some(name => before[name] !== patch[name])) {
+      if (!save(patch)) return false;
+      previous = { values: before, stage };
+    }
+    return true;
   }
 
   function applySelection(candidate, branch) {
-    if (!candidate) return;
     const s = previewState.get();
-    const curVals = currentClearanceValues();
     const patch = previewState.buildApplyPatch({
       side, stage: s.stage, runway: s.runway, candidate, branch,
-      plan: getPlan(), airport: getAirport(), currentValues: curVals,
+      plan: getPlan(), airport: getAirport(), currentValues: currentClearanceValues(),
     });
-    if (!patch) return;
-    const before = Object.fromEntries(Object.keys(patch).map(name => [name, input(name)?.value ?? '']));
-    const changed = Object.keys(before).some(name => before[name] !== patch[name]);
-    if (changed) {
-      internalWrite = true;
-      const ok = save(patch);
-      internalWrite = false;
-      if (!ok) return;
-      previous = before;
-    }
-    previewState.clearPreview();
+    if (!patch || !commit(patch, s.stage)) return;
     refresh();
-    renderAll({ autoFit: true, forceFit: true, animate: true });
+    const effective = effectiveValues(currentClearanceValues());
+    const { nextStage } = computeNextStep({ side, stage: s.stage, effective });
+    showStage(nextStage ?? 'review');
   }
 
   function renderLegend() {
@@ -966,9 +746,8 @@ export function setupProcedurePicker({
     ui.legend.replaceChildren(...items, ghostBtn);
   }
 
-  function renderCompareDock(stageData, activeGeom, previewGeom) {
+  function renderCompareDock(stageData, activeGeom, previewGeom, eff, activePreview) {
     const s = previewState.get();
-    const activePreview = previewState.activePreview();
     if (!activePreview) {
       ui.compareDock.hidden = true;
       ui.compareDock.classList.remove('is-interactive');
@@ -990,7 +769,7 @@ export function setupProcedurePicker({
 
     const activeName = stageData.activeId
       ? [stageData.activeId, stageData.activeBranch && stageData.activeBranch !== 'NONE' && stageData.activeBranch].filter(Boolean).join(' · ')
-      : 'None';
+      : (eff[s.stage] ? 'OFP ' + eff[s.stage] : s.stage === 'via' && eff.hasVias ? 'Auto' : 'None');
     const previewName = [cand.label, activePreview.branch && activePreview.branch !== 'NONE' && activePreview.branch].filter(Boolean).join(' · ');
 
     let distText = '—';
@@ -1012,7 +791,7 @@ export function setupProcedurePicker({
     }
 
     const metaBits = [
-      cand.reason,
+      (!cand.previewBranch || cand.previewBranch === activePreview.branch) && cand.reason,
       previewGeom ? summarizeConstraints(previewGeom.constraints, 2) : '',
     ].filter(Boolean);
 
@@ -1034,14 +813,15 @@ export function setupProcedurePicker({
     return true;
   }
 
-  function renderDetailPane(stageData, eff, activeGeom, previewGeom) {
+  function renderDetailPane(stageData, eff, activeGeom, previewGeom, activePreview) {
     if (!ui) return;
     const s = previewState.get();
-    const activePreview = previewState.activePreview();
     const isPreviewing = Boolean(
       activePreview && !(activePreview.id === stageData.activeId && upper(activePreview.branch) === upper(stageData.activeBranch)),
     );
-    const targetId = isPreviewing ? activePreview.id : stageData.activeId;
+    const reviewing = s.stage === 'review';
+    const inherited = !isPreviewing && !reviewing && !stageData.activeId && eff[s.stage];
+    const targetId = reviewing ? 'REVIEW' : isPreviewing ? activePreview.id : stageData.activeId || inherited;
     const targetBranch = isPreviewing ? activePreview.branch : stageData.activeBranch;
     const targetCand = stageData.candidates.find(c => c.id === targetId) ?? null;
     const geom = isPreviewing ? previewGeom : activeGeom;
@@ -1052,8 +832,9 @@ export function setupProcedurePicker({
       ? [targetCand.label, targetBranch && targetBranch !== 'NONE' && targetBranch !== 'AUTO' ? targetBranch : ''].filter(Boolean).join(' · ')
       : (targetId || 'No procedure');
     titleRow.append(el('strong', displayName, 'proc-detail-title'));
-    if (targetCand || targetId) {
-      titleRow.append(el('small', isPreviewing ? 'PREVIEW' : 'ACTIVE', `proc-tag ${isPreviewing ? 'is-preview' : 'is-active'}`));
+    if (!reviewing && (targetCand || targetId)) {
+      const status = isPreviewing ? 'PREVIEW' : inherited ? 'OFP' : 'ACTIVE';
+      titleRow.append(el('small', status, 'proc-tag is-' + status.toLowerCase()));
     }
     if (s.runway) titleRow.append(el('span', `RWY ${s.runway}`, 'proc-detail-rwy'));
     head.append(titleRow);
@@ -1075,8 +856,8 @@ export function setupProcedurePicker({
     const legsCell = el('div', '', 'proc-detail-stat');
     legsCell.append(el('small', 'LEGS'), el('b', legCount > 0 ? String(legCount) : '—'));
 
-    const metaLabel = s.stage === 'app' || s.stage === 'via' ? 'INFO' : (arrival ? 'ENTRY' : 'EXIT');
-    const metaValue = s.stage === 'app' || s.stage === 'via'
+    const metaLabel = reviewing ? 'RWY' : s.stage === 'app' || s.stage === 'via' ? 'INFO' : (arrival ? 'ENTRY' : 'EXIT');
+    const metaValue = reviewing ? eff.rwy || '—' : s.stage === 'app' || s.stage === 'via'
       ? (targetCand?.detail || '—')
       : (geom?.endpointIdent || targetCand?.endpoint || targetCand?.detail || '—');
     const metaCell = el('div', '', 'proc-detail-stat proc-detail-stat-wide');
@@ -1091,6 +872,8 @@ export function setupProcedurePicker({
       body.append(el('p', 'Install Navigraph navdata to inspect published legs.', 'proc-detail-empty'));
     } else if (activeCatalog?.status === 'airport-missing') {
       body.append(el('p', 'Airport procedures absent from navdata.', 'proc-detail-empty'));
+    } else if (activeCatalog?.status === 'error') {
+      body.append(el('p', 'Could not load procedure geometry.', 'proc-detail-empty'));
     } else if (!targetId || targetCand?.kind === 'special' || targetId === 'NONE' || targetId === 'RV') {
       body.append(el('p', targetCand?.detail || 'Select a published procedure to inspect legs.', 'proc-detail-empty'));
     } else if (!geom?.legRows?.length) {
@@ -1150,8 +933,14 @@ export function setupProcedurePicker({
     const data = stageData ?? buildStageCandidates({
       side, stage: s.stage, runway: s.runway, plan, airport: getAirport(), catalog: activeCatalog, current: vals,
     });
-    const activePreview = previewState.activePreview();
-    const activeGeom = geometryFor(s.stage, data.activeId, data.activeBranch, effective);
+    // Show the path behind a match, but leave the explicit choice used by
+    // Apply, keyboard Enter and branch chips untouched.
+    const preview = previewState.activePreview();
+    const hint = preview && data.candidates.find(c => c.id === preview.id)?.previewBranch;
+    const activePreview = hint && !preview.branch ? { ...preview, branch: hint } : preview;
+    const key = arrival ? 'star' : 'sid';
+    const activeGeom = data.needsRunway ? null : geometryFor(s.stage, data.activeId || effective[s.stage],
+      s.stage === key ? effective.trans : effective.via, effective);
     const isDifferentPreview = activePreview && !(activePreview.id === data.activeId && upper(activePreview.branch) === upper(data.activeBranch));
     const previewGeom = isDifferentPreview
       ? geometryFor(s.stage, activePreview.id, activePreview.branch, effective)
@@ -1162,13 +951,13 @@ export function setupProcedurePicker({
       for (const cand of data.candidates) {
         if (!cand.match || cand.kind === 'special') continue;
         if (cand.id === data.activeId || cand.id === activePreview?.id) continue;
-        const g = geometryFor(s.stage, cand.id, cand.defaultBranch, effective);
+        const g = geometryFor(s.stage, cand.id, cand.previewBranch, effective);
         if (g?.hasGeometry) ghostGeoms.push({ ...g, label: cand.label });
       }
     }
 
-    renderDetailPane(data, effective, activeGeom, previewGeom);
-    const showCompareDock = renderCompareDock(data, activeGeom, previewGeom);
+    renderDetailPane(data, effective, activeGeom, previewGeom, activePreview);
+    const showCompareDock = renderCompareDock(data, activeGeom, previewGeom, effective, activePreview);
 
     if (catalogLoading) {
       ui.mapBanner.textContent = 'Loading procedure geometry…';
@@ -1179,14 +968,19 @@ export function setupProcedurePicker({
     } else if (activeCatalog?.status === 'airport-missing') {
       ui.mapBanner.textContent = 'Airport procedures not found in navdata — showing OFP route context.';
       ui.mapBanner.hidden = false;
+    } else if (activeCatalog?.status === 'error' || activeGeom?.incomplete) {
+      ui.mapBanner.textContent = 'Published track unavailable or incomplete';
+      ui.mapBanner.hidden = false;
+    } else if (s.stage === 'review' && activeGeom?.discontinuous) {
+      ui.mapBanner.textContent = 'Track discontinuity · check published legs';
+      ui.mapBanner.hidden = false;
     } else {
       ui.mapBanner.hidden = true;
     }
 
-    const anchor = corridorAnchor(plan, side);
+    const anchor = data.anchor;
     const ofpRoute = routeGeometryFromPlan(plan);
     const ilsFeather = arrival && s.runway ? (activeCatalog?.ils?.[s.runway] ?? null) : null;
-    const dockOverCanvas = showCompareDock && window.innerWidth > 860;
 
     mapInstance.setData({
       side,
@@ -1196,19 +990,38 @@ export function setupProcedurePicker({
       selectedRunway: s.runway,
       ofpRoute,
       anchor,
-      activeGeom,
+      activeGeom: s.stage === 'star' && vals.app
+        ? combineProcedureGeometry([activeGeom, geometryFor('app', effective.app, effective.via, effective)])
+        : activeGeom,
       previewGeom,
       ghostGeoms,
       showGhosts: s.showGhosts,
       ilsFeather,
-      showCompareDock: dockOverCanvas,
+      showCompareDock,
     }, fitOpts);
   }
 
   function renderCards(stageData, curVals, eff) {
     const s = previewState.get();
     lastCandidates = stageData.candidates;
+    ui.advice.dataset.notice = stageData.warning;
 
+    const reviewing = s.stage === 'review';
+    ui.tapPreviewBtn.hidden = reviewing;
+    ui.cardList.setAttribute('role', reviewing ? 'group' : 'listbox');
+    if (reviewing) {
+      ui.anchorChip.textContent = (arrival ? 'ARR' : 'DEP') + ' · ' + currentAirportIcao();
+      const rows = stepsFor(side, eff).filter(step => step.id !== 'review').map(step => {
+        const row = btn('', () => showStage(step.id), 'proc-review-row');
+        row.dataset.stage = step.id;
+        row.disabled = Boolean(step.disabled);
+        const val = stepValue(step, eff, curVals);
+        row.append(el('small', step.label), el('b', val === 'Select…' ? 'Not selected' : val));
+        return row;
+      });
+      ui.cardList.replaceChildren(...rows);
+      return;
+    }
     ui.anchorChip.textContent = stageData.fix
       ? `${arrival ? (s.stage === 'app' || s.stage === 'via' ? 'STAR EXIT' : 'OFP ENTRY') : 'OFP EXIT'} ${stageData.fix}`
       : (arrival ? 'Arrival options' : 'Departure options');
@@ -1226,16 +1039,19 @@ export function setupProcedurePicker({
       card.setAttribute('aria-selected', String(cand.active));
       card.dataset.id = cand.id;
       if (cand.active) card.classList.add('is-active');
-      if (cand.ofp || cand.match) card.classList.add('is-recommended');
+      const suggest = cand.recommended && !catalogLoading &&
+        (!activeCatalog?.airac || !getAirport()?.airac || activeCatalog.airac === getAirport().airac);
+      if (suggest) card.classList.add('is-recommended');
       if (isFocused) card.classList.add('is-focused');
       else if (isHovered && !cand.active) card.classList.add('is-hovered');
 
       const topRow = el('div', '', 'proc-card-head');
       const titleWrap = el('span', '', 'proc-card-title-wrap');
       titleWrap.append(el('b', cand.label, 'proc-card-title'));
-      // Calm, restrained badges (max 2: status + single OFP/MATCH cue).
       if (cand.active) titleWrap.append(el('small', 'ACTIVE', 'proc-tag is-active'));
-      else if (cand.ofp) titleWrap.append(el('small', 'OFP', 'proc-tag is-ofp'));
+      else if (suggest) titleWrap.append(el('small', 'SUGGESTED', 'proc-tag is-suggested'));
+      else if (cand.entryOnly) titleWrap.append(el('small', 'ENTRY', 'proc-tag is-entry'));
+      else if (cand.ofp && cand.kind === 'approach') titleWrap.append(el('small', 'OFP', 'proc-tag is-ofp'));
       else if (cand.match) titleWrap.append(el('small', 'MATCH', 'proc-tag is-match'));
       topRow.append(titleWrap);
 
@@ -1254,10 +1070,14 @@ export function setupProcedurePicker({
       }
       card.append(topRow);
 
-      if (cand.subtitle) card.append(el('div', cand.subtitle, 'proc-card-sub'));
+      if (cand.subtitle) {
+        const sub = el('div', cand.subtitle, 'proc-card-sub');
+        sub.title = cand.subtitle;
+        card.append(sub);
+      }
 
-      // Inline TRANS / VIA chips on active, focused, or hovered cards.
-      if (cand.branches.length && (cand.active || isFocused || isHovered)) {
+      // A pinned preview can inspect a branch without committing the parent.
+      if (cand.branches.length && isFocused) {
         const chipRow = el('div', '', 'proc-chip-row');
         for (const br of cand.branches) {
           const chip = btn(br.label, event => {
@@ -1266,12 +1086,10 @@ export function setupProcedurePicker({
             if (outcome.action === 'preview') renderAll({ autoFit: true, forceFit: true, animate: true });
             else applySelection(cand, outcome.branch);
           }, 'proc-chip');
-          const isSelectedChip = isFocused
-            ? upper(s.focused.branch) === upper(br.id)
-            : (cand.active && upper(stageData.activeBranch) === upper(br.id));
+          const isSelectedChip = upper(s.focused.branch) === upper(br.id);
           chip.setAttribute('aria-pressed', String(isSelectedChip));
-          if (isFocused && isSelectedChip) chip.classList.add('is-preview-chip');
-          if (br.ofp || br.match) chip.classList.add('is-match');
+          if (isSelectedChip) chip.classList.add('is-preview-chip');
+          if (br.match) chip.classList.add('is-match');
           chip.addEventListener('pointerenter', event => {
             if (!isTrueMouseHover(event)) return;
             previewState.hover(cand, br.id);
@@ -1287,13 +1105,12 @@ export function setupProcedurePicker({
         const isSame = cand.active && upper(chosenBranch) === upper(stageData.activeBranch);
         const actionRow = el('div', '', 'proc-card-actions');
         const applyLabel = isSame
-          ? 'Active'
+          ? 'Continue'
           : `Apply ${cand.label}${chosenBranch && chosenBranch !== 'NONE' ? ' · ' + chosenBranch : ''}`;
         const applyBtn = btn(applyLabel, event => {
           event.stopPropagation();
           applySelection(cand, chosenBranch);
         }, 'proc-btn proc-btn-apply');
-        applyBtn.disabled = isSame;
         const clearBtn = btn('Cancel', event => {
           event.stopPropagation();
           previewState.clearPreview();
@@ -1327,6 +1144,12 @@ export function setupProcedurePicker({
       return card;
     });
 
+    if (!lastCandidates.some(c => c.kind !== 'special')) {
+      const message = stageData.needsRunway ? 'Select a runway first' : getAirport()?.status === 'ready'
+        ? 'No published ' + stageLabels[s.stage] + (s.runway ? ' for RWY ' + s.runway : '')
+        : 'Procedure data unavailable';
+      cards.unshift(el('p', message, 'proc-detail-empty'));
+    }
     ui.cardList.replaceChildren(...cards);
     const focusEl = ui.cardList.querySelector('.proc-card.is-focused') ?? ui.cardList.querySelector('.proc-card.is-active');
     if (s.focused) focusEl?.scrollIntoView({ block: 'nearest' });
@@ -1338,29 +1161,22 @@ export function setupProcedurePicker({
     const s = previewState.get();
     const curVals = currentClearanceValues();
     const eff = effectiveValues(curVals);
-    // If DEP switched to a SID with no transitions while on 'trans', return cleanly to 'sid'.
-    if (!arrival && s.stage === 'trans' && !eff.hasTransitions) {
-      previewState.setStage('sid');
+    if (stepsFor(side, eff).some(step => step.id === s.stage && step.disabled)) {
+      previewState.setStage('review');
     }
     const stageData = buildStageCandidates({
-      side, stage: previewState.get().stage, runway: s.runway, plan: getPlan(), airport: getAirport(), catalog: activeCatalog, current: curVals,
+      side, stage: previewState.get().stage, runway: s.runway, plan: getPlan(), airport: getAirport(), catalog: activeCatalog, current: curVals, effective: eff,
     });
-    renderStepperAndFooter(resolveExpected(), curVals, eff);
+    const exp = getExpected();
+    renderStepperAndFooter(exp, curVals, eff);
     renderAtisDrawer();
     renderLegend();
     renderCards(stageData, curVals, eff);
+    renderAdvice(exp);
     updateMap(stageData, curVals, eff, { autoFit, forceFit, animate });
 
-    // Reflect active workspace runway as a non-persisted visual draft on top RWY field if unsaved/different.
-    const rwyParent = input('rwy')?.parentElement;
-    if (rwyParent) {
-      if (s.runway && s.runway !== current('rwy')) rwyParent.dataset.draft = s.runway;
-      else rwyParent.removeAttribute('data-draft');
-    }
     form.querySelector('[data-picking]')?.removeAttribute('data-picking');
-    const stage = previewState.get().stage;
-    const fieldName = stage === 'via' ? 'via' : stage;
-    input(fieldName)?.closest('dl > div')?.setAttribute('data-picking', '');
+    input(previewState.get().stage)?.closest('dl > div')?.setAttribute('data-picking', '');
     undo.hidden = true;
   }
 
@@ -1373,7 +1189,6 @@ export function setupProcedurePicker({
     layout.classList.remove('selecting');
     view.classList.remove('is-selecting');
     form.querySelector('[data-picking]')?.removeAttribute('data-picking');
-    for (const name of fields) input(name)?.parentElement?.removeAttribute('data-draft');
     undo.hidden = !previous;
   }
 
@@ -1389,7 +1204,7 @@ export function setupProcedurePicker({
     refresh();
   }
 
-  function start({ rwy, stage, app }) {
+  function start({ rwy, stage }) {
     if (!getPlan()) return;
     const targetRunway = upper(rwy);
     const defaultStage = stage || (arrival ? 'app' : 'sid');
@@ -1399,47 +1214,45 @@ export function setupProcedurePicker({
     view.classList.add('is-selecting');
     ensureShell();
     previewState.open({ runway: targetRunway, stage: defaultStage });
-    if (app && arrival) {
-      previewState.focus({ id: upper(app), branches: [] }, '');
-    }
-    renderAll({ autoFit: true, forceFit: true, animate: false });
     refresh();
+    ui.cardList.scrollTop = 0;
     fetchCatalog(currentAirportIcao(), targetRunway);
     panel.scrollIntoView({ block: 'nearest' });
     list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   }
 
-  /** Synchronize the open workspace when a user edits RWY/SID/TRANS/APP/STAR/VIA in the top form. */
-  function syncFromForm(changedField) {
-    if (internalWrite) return;
-    if (previous && changedField && syncedFieldSet.has(changedField)) {
-      previous = null;
-      undo.hidden = true;
+  function saveField(name, value) {
+    const saved = currentClearanceValues();
+    const patch = procedurePatch(side, getPlan()?.flight, getAirport(), saved, { [name]: value });
+    if (!commit(patch, name === 'rwy' ? (arrival ? 'app' : 'sid') : name)) {
+      input(name).value = saved[name];
+      return;
     }
-    if (!open || panel.hidden) return;
-    const s = previewState.get();
-    if (changedField === 'rwy') {
-      const nextRwy = current('rwy');
-      if (nextRwy && nextRwy !== s.runway) {
-        previewState.setRunway(nextRwy);
-        refresh();
-        renderAll({ autoFit: true, forceFit: true, animate: false });
-        fetchCatalog(currentAirportIcao(), nextRwy);
-        return;
-      }
-    }
+    input(name).value = patch[name];
+    const eff = effectiveValues(currentClearanceValues());
+    const reload = open && previewState.get().runway !== eff.rwy;
+    if (reload) previewState.open({ runway: eff.rwy, stage: arrival ? 'app' : 'sid' });
     previewState.clearPreview();
-    renderAll({ autoFit: true, forceFit: true, animate: true });
+    refresh();
+    if (!open) undo.hidden = !previous;
+    else if (reload) fetchCatalog(currentAirportIcao(), eff.rwy);
+    else showStage(name === 'rwy' ? (arrival ? 'app' : 'sid') : name);
   }
 
   list.addEventListener('click', event => {
     const runway = event.target.closest('button');
-    if (runway) start({ rwy: runway.value });
+    if (!runway) return;
+    const stage = arrival ? 'app' : 'sid';
+    const patch = procedurePatch(side, getPlan()?.flight, getAirport(), currentClearanceValues(), { rwy: runway.value });
+    if (commit(patch, stage)) start({ rwy: patch.rwy, stage });
   });
   if (arrival) {
     document.getElementById('arr-approach-list')?.addEventListener('click', event => {
       const row = getAirport()?.approaches?.find(r => r.label === event.target.closest('button')?.value);
-      if (row) start({ rwy: row.runway || current('rwy') || getPlan()?.flight?.arrivalRunway || '', stage: 'app', app: row.label });
+      if (!row) return;
+      const rwy = row.runway || current('rwy') || getPlan()?.flight?.arrivalRunway || '';
+      const patch = procedurePatch(side, getPlan()?.flight, getAirport(), currentClearanceValues(), { rwy, app: row.label });
+      if (commit(patch, 'app')) start({ rwy, stage: 'star' });
     });
   }
 
@@ -1506,17 +1319,23 @@ export function setupProcedurePicker({
   return {
     get runway() { return open ? previewState.get().runway : undefined; },
     open: start,
-    syncFromForm,
+    saveField,
+    handles(name) { return syncedFieldSet.has(name); },
     refreshContext() {
-      if (open) renderAll({ autoFit: false });
+      // Weather and ATIS can change while a pointer is down. Leave the option DOM and map alone.
+      if (!open) return;
+      const saved = currentClearanceValues();
+      const exp = getExpected();
+      renderStepperAndFooter(exp, saved, effectiveValues(saved));
+      renderAdvice(exp);
+      renderAtisDrawer();
     },
-    updateVias() {
-      const flight = getPlan()?.flight ?? {};
-      const rwy = (open ? previewState.get().runway : '') || current('rwy') || upper(flight.arrivalRunway);
-      const app = current('app') || (rwy === upper(flight.arrivalRunway) ? upper(flight.arrivalApproach) : '');
-      const names = appVias(getAirport(), app, rwy);
-      viaBtn.hidden = !names.length || open;
-      document.getElementById('arr-via-options')?.replaceChildren(...names.map(value => new Option(value, value)));
+    updateOptions() {
+      const saved = currentClearanceValues();
+      const eff = effectiveValues(saved);
+      for (const name of fields) input(name).placeholder = !saved[name] && eff[name] ? eff[name] : '';
+      if (arrival) viaBtn.hidden = !eff.hasVias || open;
+      return eff;
     },
     reset,
   };

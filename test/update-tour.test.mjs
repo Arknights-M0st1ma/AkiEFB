@@ -182,11 +182,17 @@ test('the orientation tour opens ENROUTE from MAP and targets the actual toggle 
   });
   tour.observe({ clientVersion: '1.0.0' });
   assert.ok(dialog.open);
+  assert.match(el('tour-copy').textContent, /DEP.*ATIS.*RWY › SID › TRANS.*MATCH.*SUGGESTED.*OFP.*ATC.*ACTIVE/);
+  el('tour-next').onclick();
+  assert.match(el('tour-copy').textContent, /ARR.*TAF ETA.*APP VIA.*STAR VIA.*REVIEW.*MATCH.*ENTRY/);
+  el('tour-next').onclick();
   assert.match(el('tour-copy').textContent, /ENROUTE.*N ↑.*HDG ↑/);
   el('tour-target').onclick();
   assert.ok(!dialog.open);
   assert.deepEqual(calls, ['MAP', 'ENROUTE', 'focus']);
   el('settings-tour').onclick();
+  el('tour-next').onclick();
+  el('tour-next').onclick();
   el('tour-target').onclick();
   assert.ok(!dialog.open);
   assert.deepEqual(calls.slice(3), ['focus', 'toggle']);
