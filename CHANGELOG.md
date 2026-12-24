@@ -2,6 +2,21 @@
 
 All notable changes to AkiEFB are documented in this file.
 
+## [0.19.0] - 2026-12-24
+
+### Added
+- **Direct To on MAP and LOG (#57)**. Tap a future fix in ENROUTE to inspect it, center the map or track a shortcut. See skipped fixes, revised distances, ETA and fuel estimates in LOG. Cancel with **EFB DCT ×** before reaching the target. The original OFP is preserved. Set the aircraft FMS separately.
+- **Heading Up on ENROUTE (#53)**. Tap **N ↑** to follow aircraft heading. Labels stay upright. If heading data drops out, the map temporarily returns to north up. ENROUTE and AIRPORT MAP remember their settings independently.
+- **What's New**. Follow the six-step guide after loading a flight or replay it from **Settings → System**.
+
+### Changed
+- **DEP and ARR (#55)**. Review the selected procedure and transitions. Compare runway and route suggestions with the OFP. ACTIVE identifies a saved selection. ENTRY identifies a STAR that matches the route entry without a verified approach connection.
+- **Map sources (#56)**. Credits stay in place during zoom, layout and radar refreshes. Check the AIRAC cycle in **Layers** and tap airport map credits to see their sources.
+
+### Fixed
+- **OUT detection (#54)**. Track sustained departure from the stand when brake data is missing or unreliable. Reject loading jumps and reset movement evidence after telemetry gaps.
+- **Procedure tracking (#55, #57)**. Replacing an arrival removes obsolete approach legs. A repeated waypoint remains visible when an earlier occurrence was skipped.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added
