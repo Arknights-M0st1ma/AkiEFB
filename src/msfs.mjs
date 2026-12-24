@@ -7,7 +7,7 @@ import { parseComFrequency } from './radio-tune.mjs';
 
 const worker = fileURLToPath(new URL('../runtime/msfs/AkiEFBMSFS.exe', import.meta.url));
 const required = ['simTimeSec','zuluTimeSec','latitude','longitude','trueHeadingDeg',
-  'groundSpeedMps','trueAirspeedKt','parkingBrake','fuelKg','totalMassKg'];
+  'groundSpeedMps','trueAirspeedKt','fuelKg','totalMassKg'];
 const flags = ['paused','replay','onGround'];
 
 export class MsfsService extends SimulatorService {

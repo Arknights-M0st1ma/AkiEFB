@@ -13,6 +13,7 @@ export function detectionFrame({ latest: s, live }, fresh) {
     state: d.state, reason: fresh ? d.reason : 'Waiting for live telemetry', recorded,
     onGround: flag(s?.onGround), paused: flag(s?.paused), replay: flag(s?.replay),
     groundSpeedMps: number(s?.groundSpeedMps), parkingBrake: number(s?.parkingBrake),
+    outDisplacementM: number(d.outDisplacementM),
     beaconLightsOn: flag(s?.beaconLightsOn),
     engineN1: s?.engineN1?.map(number) ?? null,
     engineRunning: s?.engineRunning?.map(x => flag(x) ?? number(x)) ?? null,
