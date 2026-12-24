@@ -60,28 +60,38 @@ test('overview, loading fallback and detailed tiles use the same chart palette c
   const original = globalThis.document;
   t.after(() => { if (original) globalThis.document = original; else delete globalThis.document; });
   globalThis.document = { createElementNS: (_, tag) => ({
-    tag, setAttribute(name, value) { this[name] = value; },
+    tag, setAttribute(name, value) { this[name] = value; }, replaceChildren(...nodes) { this.nodes = nodes; },
   }) };
   t.mock.method(globalThis, 'fetch', async () => ({
     ok: true, json: async () => ({ land: 'M0 0Z', lakes: 'M1 1Z' }),
   }));
   const base = {
-    dataset: {}, setAttribute() {}, replaceChildren(...nodes) { this.nodes = nodes; },
+    dataset: {}, setAttribute(name, value) { this[name] = value; }, replaceChildren(group) { this.group = group; },
   };
   const draw = createChartBasemap(base);
   draw(0, 0, 10, 10, 6);
   assert.equal(base.dataset.detail, 'overview');
   const classes = ['chart-base-land', 'chart-base-lakes'];
-  assert.deepEqual(base.nodes.map(n => n.class), classes);
+  assert.deepEqual(base.group.nodes.map(n => n.class), classes);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(base.dataset.detail, 'detail');
-  assert.deepEqual(base.nodes.map(n => n.class), classes);
+  assert.deepEqual(base.group.nodes.map(n => n.class), classes);
   draw(0, 0, 10, 10, 5.99);
   assert.equal(base.dataset.detail, 'overview');
-  assert.deepEqual(base.nodes.map(n => n.class), classes);
-  for (const node of base.nodes) {
+  assert.deepEqual(base.group.nodes.map(n => n.class), classes);
+  for (const node of base.group.nodes) {
     const id = node.href.split('#')[1];
     assert.equal(node.class, 'chart-base-' + id);
     assert.ok(svg.includes('<g id="' + id + '" fill-rule="evenodd">'));
   }
+  // The unrotated viewport ends at y=31. Turning east exposes the next row at y=32.
+  draw(4, 23, 24, 8, 7, 90);
+  assert.equal(base.viewBox, '4 23 24 8');
+  assert.equal(base.group.transform, 'rotate(-90 16 27)');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(base.dataset.detail, 'detail');
+  assert.equal(base.group.nodes.length, 4);
+  draw(4, 23, 24, 8, 7);
+  assert.equal(base.group.transform, 'rotate(0 16 27)');
+  assert.equal(base.group.nodes.length, 2);
 });

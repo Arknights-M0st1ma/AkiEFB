@@ -7,7 +7,8 @@ const plan=()=>({flight:{airline:{callsign:'TEST'},originLatitude:0,originLongit
 const sample=(t,extra={})=>({simTimeSec:t,zuluTimeSec:t,latitude:0,longitude:0,onGround:true,groundSpeedMps:0,parkingBrake:1,fuelKg:5000,totalMassKg:15000,paused:false,replay:false,...extra});
 test('ETD is the OFP estimate, then actual OUT; exceeding 120 kt never defines departure',()=>{
   const l=new LiveFlight(plan());l.update(sample(1000,{parkingBrake:1,beaconLightsOn:false}));assert.equal(l.result().etdUnix,1100);
-  l.update(sample(1100,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:.2}));assert.equal(l.result().etdSource,'SimBrief');
+  l.update(sample(1198,{parkingBrake:1,beaconLightsOn:true}));
+  l.update(sample(1199,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:.2}));assert.equal(l.result().etdSource,'SimBrief');
   l.update(sample(1200,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1}));
   l.update(sample(1201,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1.2}));
   assert.equal(l.result().etdUnix,1200);
@@ -143,10 +144,9 @@ test('DASH OTP baseline uses OFP ESTIMATED TIME and leaves missing estimates una
   assert.equal(otpDeviationSeconds(partialRows[0][2], 1797600300), null);
   assert.equal(delayText(otpDeviationSeconds(partialRows[0][2], 1797600300)), '—');
 });
-test('OUT requires Beacon ON, dynamic parking brake ON -> OFF transition, and 2-frame roll gate > 0.75 kt',()=>{
+test('fast OUT requires Beacon ON, dynamic parking brake ON -> OFF transition, and 2-frame roll gate > 0.75 kt',()=>{
   const kt=v=>v*1852/3600;
-  // 1. Aircraft spawns with parking brake already OFF (0): tug clamping / rolling never triggers OUT
-  //    even with Beacon ON until a real ON -> OFF brake transition occurs.
+  // 1. Aircraft spawns with parking brake already OFF (0). A brief roll without displacement is insufficient.
   const spawnOff=new LiveFlight(plan());
   spawnOff.update(sample(1000,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:0}));
   spawnOff.update(sample(1001,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:kt(2)}));
@@ -159,7 +159,7 @@ test('OUT requires Beacon ON, dynamic parking brake ON -> OFF transition, and 2-
   spawnOff.update(sample(1012,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:kt(1.4)}));
   assert.equal(spawnOff.events.out.unix,1011,'second consecutive rolling frame commits OUT at start of roll');
 
-  // 2. Beacon OFF blocks OUT even after dynamic parking brake release and sustained pushback roll.
+  // 2. Beacon OFF blocks the fast path even after dynamic parking brake release.
   const l=new LiveFlight(plan());
   l.update(sample(1000,{parkingBrake:1,beaconLightsOn:false,groundSpeedMps:0}));
   l.update(sample(1001,{parkingBrake:0,beaconLightsOn:false,groundSpeedMps:kt(1.5)}));
@@ -177,6 +177,7 @@ test('OUT requires Beacon ON, dynamic parking brake ON -> OFF transition, and 2-
   assert.equal(l.events.out,null,'brake ON blocks OUT');
 
   // 4. Clean real-world pushback: Beacon ON + dynamic brake 1 -> 0 + 2 consecutive frames > 0.75 kt.
+  l.update(sample(1019,{parkingBrake:1,beaconLightsOn:true,groundSpeedMps:0}));
   l.update(sample(1020,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:kt(0.8)}));
   assert.equal(l.events.out,null);
   l.update(sample(1021,{parkingBrake:0,beaconLightsOn:true,groundSpeedMps:kt(1.3)}));
@@ -231,6 +232,7 @@ test('IN records the shutdown sample without waiting, and pauses cannot trigger 
 test('real clock records wall time and switching clocks restores the same captured event',()=>{
   const l=new LiveFlight(plan(),'real');
   l.update(sample(1000,{receivedAtMs:10000000,parkingBrake:1,beaconLightsOn:true}));
+  l.update(sample(1099,{receivedAtMs:10009000,parkingBrake:1,beaconLightsOn:true}));
   l.update(sample(1100,{receivedAtMs:10010000,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1}));
   l.update(sample(1101,{receivedAtMs:10011000,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1.2}));
   assert.equal(l.events.out.unix,10010);
@@ -253,6 +255,7 @@ test('IN keeps both clocks when the selected clock changes before the shutdown',
 test('real time remains usable without XP zulu time and rejects invalid clock choices',()=>{
   const l=new LiveFlight(plan(),'real');
   l.update(sample(1000,{receivedAtMs:10000000,zuluTimeSec:null,parkingBrake:1,beaconLightsOn:true}));
+  l.update(sample(1099,{receivedAtMs:10009000,zuluTimeSec:null,parkingBrake:1,beaconLightsOn:true}));
   l.update(sample(1100,{receivedAtMs:10010000,zuluTimeSec:null,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1}));
   l.update(sample(1101,{receivedAtMs:10011000,zuluTimeSec:null,parkingBrake:0,beaconLightsOn:true,groundSpeedMps:1.2}));
   assert.equal(l.events.out.unix,10010);

@@ -158,7 +158,7 @@ test('LiveFlight and EfficiencyTracker preserve OOOI and airborne tracking seaml
   const s2 = makeSample(120, { onGround: false, parkingBrake: 0, groundSpeedMps: 80, aglM: 100, elevationM: 110, fuelKg: 31500 });
   const s3 = makeSample(600, { onGround: false, latitude: 26.0, longitude: 122.0, aglM: 10000, elevationM: 10000, fuelKg: 28000 });
 
-  for (const s of [s0, s1, s1b, s2, s3]) {
+  for (const s of [s0, makeSample(19, { beaconLightsOn: false }), s1, s1b, s2, s3]) {
     live1.update(s);
     eff1.update(s);
   }

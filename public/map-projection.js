@@ -27,6 +27,11 @@ export function mapRotation(bearing = 0) {
     cos, sin,
     toScreen: (x, y) => [x * cos + y * sin, y * cos - x * sin],
     fromScreen: (x, y) => [x * cos - y * sin, x * sin + y * cos],
+    // North-up rectangle covering all four corners of a rotated viewport.
+    extent: (width, height) => ({
+      width: width * Math.abs(cos) + height * Math.abs(sin),
+      height: height * Math.abs(cos) + width * Math.abs(sin),
+    }),
   };
 }
 

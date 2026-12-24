@@ -65,6 +65,7 @@ export class EfficiencyTracker {
     this.previous = null;
     this.outDetector.reset();
     this.touchdownCandidate = null;
+    this.takeoffCandidate = null;
   }
   invalidate(reason) { this.invalidReason ||= reason; this.phase = 'INCOMPLETE'; }
   markOut(s) {
@@ -75,7 +76,7 @@ export class EfficiencyTracker {
     this.phase = 'TAXI';
   }
   update(s) {
-    if (!['simTimeSec','latitude','longitude','fuelKg','groundSpeedMps','parkingBrake'].every(k=>finite(s[k])) || typeof s.onGround !== 'boolean' || s.fuelKg < 0) {
+    if (!['simTimeSec','latitude','longitude','fuelKg','groundSpeedMps'].every(k=>finite(s[k])) || typeof s.onGround !== 'boolean' || s.fuelKg < 0) {
       this.invalidate('Valid telemetry is unavailable'); return;
     }
     const prev = this.previous;
@@ -88,7 +89,11 @@ export class EfficiencyTracker {
       this.restoredSimTimeSec = null;
     }
     this.previous = { ...s };
-    if (this.invalidReason || s.paused || s.replay) { this.outDetector.clearRoll(); return; }
+    if (this.invalidReason || s.paused || s.replay) {
+      this.outDetector.reset();
+      this.takeoffCandidate = null;
+      return;
+    }
     if (!this.initialized) {
       this.initialized = true;
       if (!s.onGround) this.invalidate('Start recording on the ground before takeoff');
@@ -98,21 +103,24 @@ export class EfficiencyTracker {
       if (!this.invalidReason) this.outDetector.update(s, sample => ({ time: this.elapsed, fuelKg: sample.fuelKg, source: 'movement' }));
       return;
     }
-    if (!prev) {
-      // First sample after session restoration: establish baseline without spurious ground/air edge transitions.
-      return;
-    }
-    if (!this.out) {
+    if (!this.out && !this.takeoff) {
       const detected = this.outDetector.update(s, sample => ({ time: this.elapsed, fuelKg: sample.fuelKg, source: 'movement' }));
       if (detected) {
         this.out = detected;
         this.phase = 'TAXI';
       }
     }
-    if (prev.onGround && !s.onGround && !this.takeoff) {
-      if (!this.out) { this.invalidate('OUT was missed. The taxi-out record is incomplete.'); return; }
-      this.takeoff = { time: this.elapsed, fuelKg: s.fuelKg };
-      this.phase = 'AIRBORNE';
+    // A restored first sample can establish a parked baseline, never a ground/air edge.
+    if (!prev) return;
+    if (!this.takeoff) {
+      // Missing OUT leaves only taxi metrics unavailable. Require a second airborne
+      // observation in that case so a single noisy gate sample cannot end OUT detection.
+      if (s.onGround) this.takeoffCandidate = null;
+      else if (prev.onGround) this.takeoffCandidate = { time: this.elapsed, fuelKg: s.fuelKg };
+      if (this.takeoffCandidate && (this.out || this.elapsed > this.takeoffCandidate.time)) {
+        this.takeoff = this.takeoffCandidate;
+        this.phase = 'AIRBORNE';
+      }
     }
     if (!this.takeoff) return;
     if (!prev.onGround && !s.onGround && s.fuelKg > prev.fuelKg + 5) this.fuelInvalid = true;

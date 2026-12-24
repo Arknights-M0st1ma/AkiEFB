@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  procedurePage, createPickerPreviewState, buildStageCandidates, formatCardSubtitle,
+  createPickerPreviewState, buildStageCandidates, formatCardSubtitle,
   resolveApproachRow, computeNextStep,
 } from '../public/procedure-picker.js';
 import {
@@ -11,7 +11,8 @@ import {
 } from '../public/procedure-map.js';
 import { project, wrapNear } from '../public/map-projection.js';
 import { terminalSelection } from '../public/clearance-procedures.js';
-import { arrivalChecks } from '../public/arrival-model.js';
+import { procedurePatch, procedureState } from '../public/procedure-selection.js';
+import { arrivalSelection, departureSelection } from '../public/navlog-procedures.js';
 
 const flight = {
   origin: 'AAAA', destination: 'BBBB', route: 'DEPA1 LUMEN DCT NIVOR WEST3',
@@ -36,9 +37,17 @@ const airport = {
     { star: 'EAST3', runways: ['24R'], transitions: [] },
   ],
 };
-const dep = draft => procedurePage(plan, airport, 'departure', draft);
-const arr = draft => procedurePage(plan, airport, 'arrival', draft);
-const pick = (page, label) => page.choices.find(choice => choice.label === label);
+function stage(side, stage, current, data = airport) {
+  return buildStageCandidates({ side, stage, runway: current.rwy, plan, airport: data, current });
+}
+function apply(side, field, current, id, data = airport) {
+  const candidate = stage(side, field, current, data).candidates.find(c => c.id === id);
+  assert.ok(candidate, 'missing candidate ' + id);
+  return { ...current, ...createPickerPreviewState().buildApplyPatch({
+    side, stage: field, runway: current.rwy, candidate, branch: candidate.defaultBranch,
+    currentValues: current, plan, airport: data,
+  }) };
+}
 const query = (patch, side = 'arrival') => new URLSearchParams(terminalSelection(side, patch, flight).query);
 
 test('changing runway through STAR or NO STAR clears an incompatible APP and VIA in the undoable patch', () => {
@@ -59,61 +68,134 @@ test('changing runway through STAR or NO STAR clears an incompatible APP and VIA
   }
 });
 
-test('DEP limits choices to the runway and finishes a zero or single branch SID without a confirmation', () => {
-  const first = dep({ rwy: '34R' });
-  assert.deepEqual(first.choices.map(item => item.label), ['DEPA1', 'DEP2', 'RV', 'NO SID']);
-  assert.deepEqual(pick(first, 'DEP2').patch, { rwy: '34R', sid: 'DEP2', trans: 'SOLO' });
-  assert.equal(pick(first, 'DEP2').detail, 'TRANS SOLO');
-  assert.deepEqual(pick(dep({ rwy: '34L' }), 'DEP3').patch, { rwy: '34L', sid: 'DEP3', trans: '' });
-  assert.equal(pick(first, 'RV').patch.sid, 'RV');
-  assert.equal(query(pick(first, 'NO SID').patch, 'departure').get('procedure'), 'NONE');
-});
-
-test('a multi-branch SID stays a draft until a branch or explicit NO TRANS is chosen', () => {
-  const first = pick(dep({ rwy: '34R' }), 'DEPA1');
-  assert.equal(first.patch, undefined);
-  const second = dep(first.next);
-  assert.equal(second.title, 'TRANS');
-  assert.equal(second.choices[0].ofp, true);
-  assert.deepEqual(pick(second, 'SOUTH').patch, { rwy: '34R', sid: 'DEPA1', trans: 'SOUTH' });
-  assert.equal(query(pick(second, 'NO TRANS').patch, 'departure').get('transition'), 'NONE');
-  const stale = procedurePage(plan, { procedures: [{ ...airport.procedures[0], transitions: [] }] }, 'departure', { rwy: '34R' });
-  assert.equal(query(pick(stale, 'DEPA1').patch, 'departure').get('transition'), 'NONE');
-});
-
-test('ARR keeps coded approaches distinct and applies runway, approach, STAR and TRANS as a single change', () => {
+test('first OFP suggestion is not ACTIVE until selected, including touch preview and reselection', () => {
   const before = structuredClone(plan);
-  const apps = arr({ rwy: '24L' });
-  assert.deepEqual(apps.choices.map(x => x.label), ['ILS Z 24L', 'ILS Y 24L', 'NO APP']);
-  assert.deepEqual(apps.choices.filter(x => x.ofp).map(x => x.label), ['ILS Z 24L']);
-  const app = pick(apps, 'ILS Z 24L');
-  assert.equal(app.patch, undefined);
-  const stars = arr(app.next);
-  assert.deepEqual(stars.choices.map(x => x.label), ['WEST3', 'NO STAR']);
-  const star = pick(stars, 'WEST3');
-  assert.equal(star.patch, undefined);
-  const branches = arr(star.next);
-  assert.equal(branches.title, 'STAR TRANS');
-  const { patch } = pick(branches, 'SOUTH');
-  assert.deepEqual(patch, { rwy: '24L', app: 'ILS Z 24L', star: 'WEST3', trans: 'SOUTH', via: '' });
-  const vias = arr({ rwy: patch.rwy, app: patch.app, editVia: true });
-  assert.deepEqual(pick(vias, 'ROSEL').patch, { via: 'ROSEL' });
-  const updated = query({ ...patch, ...pick(vias, 'ROSEL').patch });
-  assert.equal(updated.get('transition'), 'SOUTH');
-  assert.equal(updated.get('via'), 'ROSEL');
-  assert.deepEqual(pick(vias, 'AUTO').patch, { via: '' });
-  assert.deepEqual(pick(vias, 'NO VIA').patch, { via: 'NONE' });
+  for (const [side, rwy, field, id] of [
+    ['departure', '34R', 'sid', 'DEPA1'], ['arrival', '24L', 'app', 'ILS Z 24L'], ['arrival', '24L', 'star', 'WEST3'],
+  ]) {
+    const current = { rwy };
+    const data = stage(side, field, current);
+    assert.equal(data.activeId, '');
+    assert.equal(data.candidates.some(c => c.active), false);
+    const first = data.candidates[0];
+    assert.equal(first.id, id);
+    assert.equal(first.ofp, true);
+    const touch = createPickerPreviewState({ previewOnTap: true });
+    assert.equal(touch.cardTapAction(first).action, 'preview');
+    assert.equal(touch.cardTapAction(first).action, 'apply');
+    const saved = apply(side, field, current, id);
+    assert.equal(saved[field], id);
+    assert.equal(stage(side, field, JSON.parse(JSON.stringify(saved))).candidates[0].active, true);
+    assert.equal(apply(side, field, saved, id)[field], id);
+  }
   assert.deepEqual(plan, before);
 });
 
-test('opting out of APP and STAR suppresses planned procedures without a spurious runway mismatch', () => {
-  const { patch } = pick(arr(pick(arr({ rwy: '24L' }), 'NO APP').next), 'NO STAR');
-  assert.equal(query(patch).get('procedure'), 'NONE');
-  assert.equal(query(patch).get('approach'), 'NONE');
-  assert.equal(query(patch).get('transition'), '');
-  assert.equal(arrivalChecks(airport, patch).starMismatch, false);
-  assert.deepEqual(pick(arr(pick(arr({ rwy: '24R' }), 'ILS 24R').next), 'EAST3').patch,
-    { rwy: '24R', app: 'ILS 24R', star: 'EAST3', trans: '', via: '' });
+test('DEP filters by runway, offers explicit branches and does not silently select a single transition', () => {
+  const dep = { rwy: '34R' };
+  assert.deepEqual(stage('departure', 'sid', dep).candidates.map(c => c.id), ['DEPA1', 'DEP2', 'RV', 'NONE']);
+  const saved = apply('departure', 'sid', dep, 'DEP2');
+  assert.equal(saved.trans, '');
+  assert.equal(stage('departure', 'trans', saved).activeId, '');
+  for (const id of ['SOLO', 'NONE']) {
+    const next = apply('departure', 'trans', saved, id);
+    assert.equal(query(next, 'departure').get('transition'), id);
+    assert.equal(departureSelection(flight, next).query, terminalSelection('departure', next, flight).query);
+  }
+  assert.equal(apply('departure', 'sid', dep, 'RV').sid, 'RV');
+  assert.equal(query(apply('departure', 'sid', dep, 'NONE'), 'departure').get('procedure'), 'NONE');
+  const stale = { procedures: [{ ...airport.procedures[0], transitions: [] }] };
+  assert.equal(apply('departure', 'sid', dep, 'DEPA1', stale).trans, 'NONE');
+});
+
+test('ARR independently edits both VIAs, keeps coded variants distinct and restores identical MAP and LOG queries', () => {
+  let saved = { rwy: '24L' };
+  assert.deepEqual(stage('arrival', 'app', saved).candidates.map(c => c.id), ['ILS Z 24L', 'ILS Y 24L', 'NONE']);
+  for (const [key, id] of [['app', 'ILS Z 24L'], ['star', 'WEST3'], ['via', 'ROSEL'], ['trans', 'SOUTH']]) {
+    assert.equal(stage('arrival', key, saved).activeId, '');
+    saved = apply('arrival', key, saved, id);
+    assert.equal(saved[key], id);
+    assert.equal(stage('arrival', key, saved).activeId, id);
+  }
+  const restored = JSON.parse(JSON.stringify(saved));
+  assert.equal(query(restored).get('transition'), 'SOUTH');
+  assert.equal(query(restored).get('via'), 'ROSEL');
+  assert.equal(terminalSelection('arrival', restored, flight).query, arrivalSelection(flight, restored).query);
+  const auto = apply('arrival', 'via', saved, 'AUTO');
+  assert.equal(stage('arrival', 'via', auto).activeId, 'AUTO');
+  assert.equal(query(auto).has('via'), false);
+  assert.equal(query(apply('arrival', 'via', saved, 'NONE')).get('via'), 'NONE');
+  const noApp = apply('arrival', 'app', saved, 'NONE');
+  const none = apply('arrival', 'star', noApp, 'NONE');
+  assert.equal(query(none).get('procedure'), 'NONE');
+  assert.equal(query(none).get('approach'), 'NONE');
+  assert.equal(query(none).get('transition'), '');
+  assert.equal(query(none).has('via'), false);
+});
+
+test('changing runway or approach retains every still valid branch and suppresses invalid OFP inheritance', () => {
+  const saved = { rwy: '24L', star: 'WEST3', app: 'ILS Z 24L', trans: 'SOUTH', via: 'ROSEL' };
+  const data = { ...airport, approaches: [...airport.approaches,
+    { label: 'RNP 24L', runway: '24L', transitions: ['ROSEL'] },
+    { label: 'VOR A', runway: null, transitions: ['ROSEL'] }],
+    starProcedures: [...airport.starProcedures, { star: 'WEST3', runways: ['24R'], transitions: ['SOUTH'] }] };
+  const edit = (start, patch) => ({ ...start, ...procedurePatch('arrival', flight, data, start, patch) });
+  const rnp = edit(saved, { app: 'RNP 24L' });
+  assert.deepEqual(rnp, { ...saved, app: 'RNP 24L' });
+  assert.deepEqual(apply('arrival', 'app', saved, 'RNP 24L', data), rnp);
+  assert.deepEqual(edit(saved, { app: 'ILS Y 24L' }), { ...saved, app: 'ILS Y 24L', via: '' });
+  assert.deepEqual(edit(saved, { rwy: 'RW24R' }), { ...saved, rwy: '24R', app: '', via: '' });
+  const circle = edit(saved, { app: 'VOR A' });
+  assert.deepEqual(edit(circle, { rwy: '24R' }), { ...circle, rwy: '24R' });
+  const stale = edit({ ...saved, trans: 'NIVOR' }, { rwy: '24R' });
+  assert.equal(query(stale).get('transition'), 'NONE');
+  const dep = procedurePatch('departure', flight, airport, {}, { rwy: '34L' });
+  assert.equal(query(dep, 'departure').get('procedure'), 'NONE');
+  assert.equal(query(dep, 'departure').get('transition'), '');
+});
+
+test('absent or partial navdata offers explicit opt-outs and no guessed runway, approach or transition', () => {
+  for (const data of [null, { status: 'missing' }, { status: 'ready', approaches: [], procedures: [] }]) {
+    assert.deepEqual(stage('departure', 'sid', { rwy: '34R' }, data).candidates.map(c => c.id), ['RV', 'NONE']);
+    assert.deepEqual(stage('arrival', 'star', { rwy: '24L' }, data).candidates.map(c => c.id), ['NONE']);
+    assert.deepEqual(stage('arrival', 'via', { rwy: '24L' }, data).candidates, []);
+    assert.deepEqual(procedurePatch('arrival', flight, data, { rwy: '24L', star: 'CUSTOM' }, { rwy: '24R' }), { rwy: '24R' });
+  }
+  const partial = { approaches: airport.approaches.map(a => ({ ...a, type: 'ILS' })), stars: { '24L': ['XYZ'] } };
+  assert.equal(resolveApproachRow(partial, 'ILS', '24L'), null);
+  assert.equal(stage('arrival', 'star', { rwy: '24L' }, partial).candidates[0].id, 'XYZ');
+  assert.equal(procedureState('arrival', flight, partial, { rwy: '24L', star: 'XYZ' }).transitionsKnown, false);
+});
+
+test('empty runway never picks the first runway or a named branch, orphan entries do not reach storage', () => {
+  const data = { ...airport, runways: ['24L', '24R'] };
+  const noPlan = { flight: { origin: 'AAAA', destination: 'BBBB' } };
+  const unselected = buildStageCandidates({ side: 'arrival', stage: 'app', plan: noPlan, airport: data });
+  assert.equal(unselected.needsRunway, true);
+  assert.deepEqual(unselected.candidates, []);
+  assert.deepEqual(procedurePatch('arrival', flight, data, { app: 'NONE' }, { via: 'ROSEL' }), { via: '' });
+  assert.deepEqual(procedurePatch('departure', flight, data, { sid: 'RV' }, { trans: 'LUMEN' }), { trans: '' });
+});
+
+test('APP to STAR guidance only recommends a verified connection and retains other selectable STARs', () => {
+  const data = { ...airport, starProcedures: [...airport.starProcedures,
+    { star: 'OTHER', runways: ['24L'], transitions: [] }] };
+  const fix = { ident: 'ROSEL', type: 'TF', at: [140, 36] };
+  const catalog = { procedures: [{ name: 'OTHER', legs: [fix] }],
+    approaches: [{ label: 'ILS Z 24L', vias: { ROSEL: [{ ...fix, type: 'IF' }] } }] };
+  const other = (stage, via) => buildStageCandidates({
+    side: 'arrival', stage, plan, airport: data, runway: '24L', catalog,
+    current: { rwy: '24L', app: 'ILS Z 24L', star: stage === 'via' ? 'OTHER' : '', via },
+  }).candidates.find(c => c.id === (stage === 'via' ? 'ROSEL' : 'OTHER'));
+  assert.match(other('star').reason, /APP via ROSEL/);
+  assert.equal(other('star').active, false);
+  assert.equal(other('star').match, false);
+  assert.equal(other('star').entryOnly, false);
+  assert.equal(other('star', 'MAVEN').match, false);
+  assert.equal(other('via').match, true);
+  catalog.approaches[0].vias.ROSEL[0].at = [120, 34];
+  assert.equal(other('star').match, false);
+  assert.equal(other('via').match, false);
 });
 
 test('Option B preview state supports non-committing hover, immediate click-to-apply patches, keyboard navigation, and deduplicated subtitles', () => {
@@ -135,11 +217,11 @@ test('Option B preview state supports non-committing hover, immediate click-to-a
   sm.clearHover();
   assert.equal(sm.activePreview(), null);
 
-  // Immediate click-to-apply patch uses the candidate's default/matched branch or an explicitly tapped chip.
+  // Branch recommendations do not commit until explicitly selected.
   assert.deepEqual(sm.buildApplyPatch({
     side: 'departure', stage: 'sid', runway: '34R',
     candidate: dep2, plan, currentValues: { rwy: '34R', sid: 'DEPA1', trans: 'LUMEN' },
-  }), { rwy: '34R', sid: 'DEP2', trans: 'SOLO' });
+  }), { rwy: '34R', sid: 'DEP2', trans: '' });
 
   assert.deepEqual(sm.buildApplyPatch({
     side: 'departure', stage: 'sid', runway: '34R',
@@ -180,9 +262,9 @@ test('touch/no-hover preview mode vs desktop click-to-apply, non-destructive bra
   // Desktop default (previewOnTap = false): card tap applies immediately, while explicit Preview toggles non-committing pin.
   const desktop = createPickerPreviewState({ previewOnTap: false });
   desktop.open({ runway: '34R', stage: 'sid' });
-  assert.deepEqual(desktop.cardTapAction(dep2), { action: 'apply', branch: 'SOLO' });
+  assert.deepEqual(desktop.cardTapAction(dep2), { action: 'apply', branch: '' });
   desktop.togglePin(dep2);
-  assert.deepEqual(desktop.activePreview(), { id: 'DEP2', branch: 'SOLO' });
+  assert.deepEqual(desktop.activePreview(), { id: 'DEP2', branch: '' });
   // While pinned on DEPA1, tapping a branch chip updates preview non-destructively instead of committing.
   desktop.togglePin(depa1, 'LUMEN');
   assert.equal(desktop.branchTapAction(depa1, 'SOUTH').action, 'preview');
@@ -195,7 +277,7 @@ test('touch/no-hover preview mode vs desktop click-to-apply, non-destructive bra
   const touch = createPickerPreviewState({ previewOnTap: true });
   touch.open({ runway: '34R', stage: 'sid' });
   assert.equal(touch.cardTapAction(dep2).action, 'preview');
-  assert.deepEqual(touch.activePreview(), { id: 'DEP2', branch: 'SOLO' });
+  assert.deepEqual(touch.activePreview(), { id: 'DEP2', branch: '' });
   assert.equal(touch.branchTapAction(depa1, 'SOUTH').action, 'preview');
   assert.deepEqual(touch.activePreview(), { id: 'DEPA1', branch: 'SOUTH' });
 
@@ -207,7 +289,7 @@ test('touch/no-hover preview mode vs desktop click-to-apply, non-destructive bra
   const patch = touch.buildApplyPatch({
     side: 'departure', stage: 'sid', runway: '34R', candidate: dep2, branch: outcome.branch, plan, currentValues: current,
   });
-  assert.deepEqual(patch, { rwy: '34R', sid: 'DEP2', trans: 'SOLO' });
+  assert.deepEqual(patch, { rwy: '34R', sid: 'DEP2', trans: '' });
   const undoSnapshot = Object.fromEntries(Object.keys(patch).map(k => [k, current[k]]));
   assert.deepEqual(undoSnapshot, { rwy: '34R', sid: 'DEPA1', trans: 'LUMEN' });
 });
@@ -286,7 +368,7 @@ test('buildApplyPatch reconciles cross-runway ARR procedures, normalizes VIA pat
     plan, airport,
     currentValues: { rwy: '24L', app: 'ILS Z 24L', star: 'WEST3', trans: 'NIVOR', via: 'ROSEL' },
   });
-  assert.deepEqual(appCrossPatch, { rwy: '24R', app: 'ILS 24R', via: '', star: '', trans: '' });
+  assert.deepEqual(appCrossPatch, { rwy: '24R', app: 'ILS 24R', via: '', star: 'NONE', trans: '' });
 
   // Switching runway to 24R and picking EAST3 clears incompatible 24L APP/VIA.
   const starCrossPatch = sm.buildApplyPatch({
@@ -338,38 +420,23 @@ test('buildApplyPatch reconciles cross-runway ARR procedures, normalizes VIA pat
   assert.equal(sm.activePreview(), null);
 });
 
-test('computeNextStep drives contextual Next-step CTA and omits redundant Done button on final stage', () => {
-  // DEP: SID with transitions -> Next: TRANS; without transitions -> no CTA; TRANS -> no CTA.
-  assert.deepEqual(
-    computeNextStep({ side: 'departure', stage: 'sid', effective: { sid: 'DEPA1' }, hasTransitions: true }),
-    { nextStage: 'trans', ctaLabel: 'Next: TRANS →' },
-  );
-  assert.deepEqual(
-    computeNextStep({ side: 'departure', stage: 'sid', effective: { sid: 'DEP3' }, hasTransitions: false }),
-    { nextStage: null, ctaLabel: '' },
-  );
-  assert.deepEqual(
-    computeNextStep({ side: 'departure', stage: 'trans', effective: { sid: 'DEPA1' }, hasTransitions: true }),
-    { nextStage: null, ctaLabel: '' },
-  );
-
-  // ARR: APP -> Next: STAR -> (VIA if app has VIAs, else no CTA) -> no CTA.
-  assert.deepEqual(
-    computeNextStep({ side: 'arrival', stage: 'app', effective: { app: 'ILS Z 24L' }, hasVias: true }),
-    { nextStage: 'star', ctaLabel: 'Next: STAR →' },
-  );
-  assert.deepEqual(
-    computeNextStep({ side: 'arrival', stage: 'star', effective: { app: 'ILS Z 24L', star: 'WEST3' }, hasVias: true }),
-    { nextStage: 'via', ctaLabel: 'Next: VIA →' },
-  );
-  assert.deepEqual(
-    computeNextStep({ side: 'arrival', stage: 'star', effective: { app: 'ILS Y 24L', star: 'WEST3' }, hasVias: false }),
-    { nextStage: null, ctaLabel: '' },
-  );
-  assert.deepEqual(
-    computeNextStep({ side: 'arrival', stage: 'via', effective: { app: 'ILS Z 24L', star: 'WEST3' }, hasVias: true }),
-    { nextStage: null, ctaLabel: '' },
-  );
+test('both guided flows end in review and skip only unavailable transitions', () => {
+  const walk = (side, saved) => {
+    const effective = procedureState(side, flight, airport, saved);
+    const path = [side === 'departure' ? 'sid' : 'app'];
+    for (let i = 0; i < 6; i++) {
+      const { nextStage } = computeNextStep({ side, effective, stage: path.at(-1) });
+      if (!nextStage) break;
+      path.push(nextStage);
+    }
+    return path;
+  };
+  assert.deepEqual(walk('departure', {}), ['sid', 'trans', 'review']);
+  assert.deepEqual(walk('departure', { rwy: '34L', sid: 'DEP3' }), ['sid', 'review']);
+  assert.deepEqual(walk('arrival', {}), ['app', 'star', 'via', 'trans', 'review']);
+  assert.deepEqual(walk('arrival', { app: 'ILS Y 24L' }), ['app', 'star', 'trans', 'review']);
+  assert.deepEqual(walk('arrival', { star: 'NONE' }), ['app', 'star', 'via', 'review']);
+  assert.deepEqual(walk('arrival', { app: 'NONE', star: 'NONE' }), ['app', 'star', 'review']);
 });
 
 test('computeProcedureFitView frames previewed procedure tightly, ignores ghosts, clears UI chrome, and clamps short/long spans', () => {

@@ -1,123 +1,172 @@
 import { procedureName as upper } from './clearance-procedures.js';
+import { routeContext, isCoordinate } from './procedure-corridor.js';
+import { sameFix, located, legFix, trackEvidence, approachJoin, validVia, sectionsJoin } from './procedure-track.js';
 
+const minLead = 10; // simulator ranking margin, not a probability
 const vector = /^(?:RV|VECTORS?|NONE)$/u;
-const speed = /^(?:[KN]\d{4}|M\d{3})(?:[FA]\d{3}|[SM]\d{4}|VFR)?$/u;
 
-// Only inspect the imported OFP. A MAP edit or a clearance must never change the suggestion.
-function corridor(flight, navlog, departure) {
-  const skip = new Set(['', 'DCT', 'TOC', 'TOD', 'T/C', 'T/D', upper(flight.origin), upper(flight.destination)]);
-  const ignore = ident => skip.has(ident) || /^RWY?\d{1,2}[LCR]?$/u.test(ident);
-  const points = navlog.map(p => ({
-    ident: upper(p.ident), lat: p.latitude, lon: p.longitude, via: upper(p.viaAirway),
-  })).filter(p => !ignore(p.ident));
-  if (!departure) points.reverse();
-
-  // viaAirway describes the inbound leg. The SID ends on its last leg, whereas
-  // the STAR starts at the fix immediately before its first leg.
-  const labels = (departure ? ['SID', flight.sid, flight.sidTransition] : ['STAR', flight.star, flight.starTransition])
-    .map(upper).filter(label => !ignore(label) && !vector.test(label));
-  let count = 0;
-  while (count < points.length && labels.includes(points[count].via)) count++;
-  const boundary = count ? points[departure ? count - 1 : count] : null;
-
-  const route = upper(flight.route);
-  if (!route) return boundary;
-  const procedures = ['SID', 'STAR', flight.sid, flight.star, flight.arrivalApproach].map(upper)
-    .filter(name => !vector.test(name));
-  const tokens = route.split(/[\s.]+/u).filter(word => !ignore(word)).map(word => word.split('/')[0])
-    .filter(word => !ignore(word) && !speed.test(word) && !procedures.includes(word));
-  if (!departure) tokens.reverse();
-  // A named TRANS can also be the published fix. Keep it if the navlog locates it.
-  for (const word of tokens) {
-    if (vector.test(word)) return null;
-    if (word === boundary?.ident) return boundary;
-    const index = points.findIndex(p => p.ident === word);
-    // A TRANS named for an inner fix is not itself an enroute connection.
-    if (labels.includes(word) && index < count && boundary) return boundary;
-    if (index >= 0) return points[index];
-    if (labels.includes(word)) continue;
-    // Some OFPs omit the procedure field but still label its legs.
-    if (word === points[0]?.via) continue;
-    return null;
-  }
-  return null;
+function matchesRoute(anchor, point) {
+  if (!anchor || !point) return false;
+  // Named fixes require both the ident and the position. An explicit ICAO
+  // coordinate can also describe a named local fix, at higher precision.
+  return isCoordinate(anchor.ident)
+    ? sameFix({ ...anchor, ident: point.ident }, point)
+    : sameFix(anchor, point, .01);
 }
 
-// Same coordinate tolerance as joinMapRoute. A reused ident alone is insufficient.
-function sameFix(a, b) {
-  return !!a && !!b && upper(a.ident) === upper(b.ident) &&
-    [a.lat, a.lon, b.lat, b.lon].every(Number.isFinite) &&
-    Math.abs(a.lat - b.lat) < .01 && Math.abs(a.lon - b.lon) < .01;
+// Group before scoring. Repeated definitions must agree on the terminator.
+// The published main path is also an option when en-route branches exist.
+function groupRows(rows, key, end, runway) {
+  const groups = new Map();
+  for (const row of rows ?? []) {
+    const name = upper(row[key]);
+    if (!name || vector.test(name) || (runway && !row.runways?.includes(runway))) continue;
+    if (!groups.has(name)) groups.set(name, new Map());
+    const branches = groups.get(name);
+    function add(id, point) {
+      if (!branches.has(id)) branches.set(id, []);
+      branches.get(id).push(point);
+    }
+    add('', row[end]);
+    for (const raw of row.transitions ?? []) {
+      const id = upper(raw);
+      if (id && !vector.test(id)) add(id, row.transitionFixes?.[raw]);
+    }
+  }
+  return groups;
 }
 
 function rank(a, b) {
-  return b.ofp - a.ofp || b.match - a.match || a.name.localeCompare(b.name);
+  return Number(b.eligible) - Number(a.eligible) || b.score - a.score || a.name.localeCompare(b.name);
 }
 
-export function procedureSuggestions(plan, side, runway, procedures) {
+// A small geometry difference or alphabetical tie is not a reason to
+// recommend one chart over another. Keep tied candidates as matches.
+function nominate(choices, enabled) {
+  const [best, next] = choices.sort(rank);
+  if (best) best.recommended = Boolean(enabled && best.eligible && (!next?.eligible || best.score - next.score >= minLead));
+  return best;
+}
+
+function evaluatePath(context, entry, name, ends, filed, approach, via) {
+  const { departure, end, anchor, adjacent, transition } = context;
+  const main = (entry?.branchPaths?.[name] ?? entry)?.legs;
+  const branch = name ? entry?.transitions?.[name] : null;
+  const outer = name ? branch : main;
+  const terminal = legFix(departure ? outer?.at(-1) : outer?.[0]);
+  const point = ends[0] === undefined ? terminal : ends[0];
+  const known = point?.ident && !vector.test(upper(point.ident)) && located(point) &&
+    ends.every(p => p === undefined || sameFix(point, p)) && (!outer || sameFix(point, terminal));
+  const endpointMatch = Boolean(known && matchesRoute(anchor, point));
+  const ofp = filed && name === transition;
+  const join = approachJoin(approach, legFix(main?.at(-1)), via);
+  const evidence = endpointMatch && outer?.length ? trackEvidence(
+    departure ? [...(main ?? []), ...(branch ?? [])] : [...(branch ?? []), ...(main ?? [])],
+    departure, adjacent,
+  ) : {};
+  const { turn, extraNm } = evidence;
+  const reversal = turn >= 150;
+  // Verified corridor and filed combination outweigh geometry. A known
+  // reversal or unverified APP connection cannot earn a suggestion.
+  const brokenBranch = name && entry && (!branch?.length || !main?.length ||
+    !(departure ? sectionsJoin(main, branch) : sectionsJoin(branch, main)));
+  const disconnected = Boolean(brokenBranch || evidence.disconnected);
+  const match = endpointMatch && !disconnected;
+  // Keep corridor evidence separate from an actual connection on the
+  // selected approach. A named VIA that still needs picking is only a hint.
+  const entryOnly = match && context.hasApproach && !join.direct && (!join.via || join.manual);
+  const eligible = match && !reversal && !entryOnly;
+  let score = match ? 100 : 0;
+  if (ofp) score += match ? 45 : 5;
+  else if (filed && match) score += transition ? 5 : 25;
+  if (join.direct || join.via) score += 30;
+  if (join.gap) score -= 25;
+  if (reversal) score -= 85;
+  else if (turn != null) score += Math.round(12 - turn / 8);
+  if (extraNm != null) score -= Math.min(18, Math.round(extraNm / 3));
+  return {
+    name, ofp, match, entryOnly, recommended: false, eligible, score, join, reversal, disconnected,
+    [end]: known ? upper(point.ident) : '',
+  };
+}
+
+export function procedureSuggestions(plan, side, runway, procedures, options = {}) {
   const departure = side === 'departure';
   const key = departure ? 'sid' : 'star';
   const end = departure ? 'exit' : 'entry';
-  const flight = plan?.flight ?? {};
-  const point = corridor(flight, plan?.planned?.navlog ?? [], departure);
-  const fix = point && !vector.test(point.ident) ? point.ident : '';
-  const groups = new Map();
-  for (const row of procedures ?? []) {
-    const name = upper(row[key]);
-    if (!name || vector.test(name) || !row.runways?.includes(upper(runway))) continue;
-    if (!groups.has(name)) groups.set(name, { direct: [], branches: new Map() });
-    const { direct, branches } = groups.get(name);
-    if (!row.transitions?.length) direct.push(row[end]);
-    for (const raw of row.transitions ?? []) {
-      const trans = upper(raw);
-      if (!trans || vector.test(trans)) continue;
-      if (!branches.has(trans)) branches.set(trans, []);
-      branches.get(trans).push(row.transitionFixes?.[raw]);
+  const { airport, catalog, app, via, unavailable = [] } = options;
+  const all = (departure ? airport?.procedures : airport?.starProcedures) ?? procedures;
+  const hasApproach = !departure && Boolean(app) && app !== 'NONE';
+  const context = { ...routeContext(plan, side, all), departure, end, hasApproach };
+  const { anchor, procedure, transition } = context;
+  const fix = anchor?.ident ?? '';
+  const rwy = upper(runway);
+  const local = options.airac || airport?.airac || catalog?.airac;
+  const stale = (local && catalog?.airac && String(local) !== String(catalog.airac)) ||
+    (catalog?.runway && rwy && catalog.runway !== rwy) || (catalog?.side && catalog.side !== side);
+  const blocked = unavailable.includes(rwy) || (airport?.runways?.length && !airport.runways.includes(rwy));
+  const approach = hasApproach && catalog?.approaches?.find(row =>
+    row.label === app && (!row.runway || row.runway === rwy));
+  const enabled = rwy && !blocked && !stale && (!catalog?.status || catalog.status === 'ready') &&
+    (!hasApproach || approach);
+  const entries = new Map((catalog?.procedures ?? []).map(row => [row.name, row]));
+  const groups = groupRows(procedures, key, end, rwy);
+  const items = [];
+  for (const [name, branches] of groups) {
+    const ofp = name === procedure;
+    const entry = entries.get(name);
+    if (entry?.runways?.length && rwy && !entry.runways.includes(rwy)) continue;
+    const paths = Array.from(branches, ([id, ends]) =>
+      evaluatePath(context, entry, id, ends, ofp, approach, via));
+    if (catalog?.status === 'ready' && !entry) {
+      for (const path of paths) path.eligible = false;
     }
+    const direct = paths[0];
+    const best = nominate(paths, enabled);
+    const transitions = paths.filter(path => path.name);
+    const ambiguousBranch = paths[1]?.eligible && best.score - paths[1].score < minLead;
+    // Selecting a parent still requires an independent transition decision.
+    items.push({
+      ...best, name, ofp, transitions, direct, bestBranch: best.name,
+      recommended: false, ambiguousBranch: Boolean(ambiguousBranch), [end]: direct[end],
+    });
   }
-  function connection(ends) {
-    const first = ends[0];
-    const unique = first && ends.every(other => sameFix(first, other)) && !vector.test(upper(first.ident));
-    return { entry: '', exit: '', [end]: unique ? upper(first.ident) : '', match: !!(fix && unique && sameFix(point, first)) };
+  nominate(items, enabled);
+  const warnings = [];
+  if (stale) warnings.push('Navdata changed · reload');
+  else if (plan?.airac && local && String(plan.airac) !== String(local)) {
+    warnings.push(`AIRAC ${plan.airac} OFP / ${local} local`);
   }
-  const items = Array.from(groups, ([name, { direct, branches }]) => {
-    const ofp = name === upper(flight[key]);
-    const transitions = Array.from(branches, ([trans, ends]) => ({
-      name: trans, ofp: ofp && trans === upper(flight[key + 'Transition']), ...connection(ends),
-    })).sort(rank);
-    const item = { name, ofp, ...connection(direct), transitions };
-    if (transitions.some(t => t.match)) item.match = true;
-    return item;
-  }).sort(rank);
-  return { fix, items };
+  const filed = items.find(item => item.ofp);
+  if (hasApproach && catalog?.status === 'ready' && !approach) warnings.push('Check APP ' + app);
+  if (procedure && rwy) {
+    if (!filed) warnings.push(`Check OFP ${procedure} for RWY ${rwy}`);
+    else if (transition && !filed.transitions.some(t => t.ofp && t.eligible)) warnings.push(`Check OFP ${procedure} / ${transition}`);
+    else if ((!filed.match || filed.reversal) && anchor) warnings.push(`Check OFP ${procedure} at ${fix}`);
+  }
+  return { fix, items, ...(anchor && { anchor }), ...(warnings.length && { warning: warnings.join(' · ') }) };
 }
 
 /** En-route corridor anchor fix with coordinates for DEP/ARR procedure maps. */
-export function corridorAnchor(plan, side) {
-  const departure = side === 'departure';
-  const point = corridor(plan?.flight ?? {}, plan?.planned?.navlog ?? [], departure);
-  if (!point || vector.test(point.ident)) return null;
-  const lat = Number.isFinite(point.lat) ? point.lat : null;
-  const lon = Number.isFinite(point.lon) ? point.lon : null;
-  return { ident: point.ident, lat, lon, role: departure ? 'exit' : 'entry' };
+export function corridorAnchor(plan, side, procedures) {
+  return routeContext(plan, side, procedures).anchor;
 }
 
 /** Human-readable match reason for a SID/STAR suggestion card or comparison readout. */
 export function matchReason(item, side, anchorFix) {
   if (!item) return '';
-  const departure = side === 'departure';
-  const matchedTrans = (item.transitions ?? []).filter(t => t.match).map(t => t.name);
-  if (item.ofp && item.match) {
-    return matchedTrans.length
-      ? `OFP · via ${matchedTrans[0]}`
-      : anchorFix ? `OFP · ${departure ? 'exit' : 'entry'} ${anchorFix}` : 'OFP';
+  const end = side === 'departure' ? 'exit' : 'entry';
+  if (item.disconnected) return 'Check track discontinuity';
+  if (item.reversal) return 'Check turn at ' + anchorFix;
+  if (!item.match) return item.ofp ? 'OFP' : '';
+  const branches = item.transitions ?? [];
+  const branch = item.ambiguousBranch ? '' : item.bestBranch ?? branches.find(t => t.match)?.name;
+  if (branch) {
+    const filed = branches.some(t => t.name === branch && t.ofp);
+    return filed ? 'OFP · via ' + branch : `Matches ${anchorFix || 'route'} via ${branch}`;
   }
-  if (item.ofp) return 'OFP';
-  if (item.match) {
-    if (matchedTrans.length) return `Matches ${anchorFix || 'route'} via ${matchedTrans[0]}`;
-    return anchorFix ? `Matches ${departure ? 'exit' : 'entry'} ${anchorFix}` : 'Matches route';
-  }
-  return '';
+  if (item.ofp) return anchorFix ? `OFP · ${end} ${anchorFix}` : 'OFP';
+  return anchorFix ? `Matches ${end} ${anchorFix}` : 'Matches route';
 }
 
 /**
@@ -133,19 +182,11 @@ export function matchApproachVias(approaches, starExit) {
     const vias = (app.transitions ?? Object.keys(app.vias ?? {})).map(upper);
     const hits = [];
     for (const via of vias) {
-      if (via === ident) {
+      // Only the first published leg can establish a join. An ident can be reused,
+      // and a vector or a missing fix before the first located point is a gap.
+      if (validVia(app, via, starExit)) {
         hits.push(via);
         matchedVias.add(via);
-        continue;
-      }
-      const viaLegs = app.vias?.[via];
-      const first = viaLegs?.find(leg => leg.at && leg.ident);
-      if (first && upper(first.ident) === ident) {
-        if (!Number.isFinite(starExit?.lat) || !Number.isFinite(starExit?.lon) ||
-            (Math.abs(first.at[1] - starExit.lat) < .01 && Math.abs(first.at[0] - starExit.lon) < .01)) {
-          hits.push(via);
-          matchedVias.add(via);
-        }
       }
     }
     if (hits.length) byApproach.set(app.label, hits);

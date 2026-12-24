@@ -7,9 +7,11 @@ import * as projection from '../public/map-projection.js';
 import * as flight from '../public/chart-flight.js';
 import * as symbols from '../public/chart-symbology.js';
 import { createChartPointIndex } from '../public/chart-density.js';
+import { routeProgress } from '../public/route-progress.js';
 
 function chart(callbacks = {}) {
   const events = {}, frames = new Map(), states = [];
+  const draws = { labels: new Map(), headings: [], layers: [] };
   let now = 0, serial = 0, settle, resize;
   const scene = { style: {}, classList: { add() {}, remove() {} } };
   const box = {
@@ -18,11 +20,11 @@ function chart(callbacks = {}) {
     addEventListener(type, fn) { events[type] = fn; }, hasPointerCapture: () => true,
   };
   const context = {
-    ...projection, chartProgress, ...flight, ...symbols, createChartPointIndex, devicePixelRatio: 1,
-    Path2D: class { moveTo() {} lineTo() {} closePath() {} },
+    ...projection, chartProgress, ...flight, ...symbols, createChartPointIndex, routeProgress, devicePixelRatio: 1,
+    Path2D: class { moveTo() {} lineTo() {} closePath() {} arc() {} },
     ResizeObserver: class { constructor(fn) { resize = fn; } observe() {} },
     getComputedStyle: () => ({ getPropertyValue: () => '#fff' }),
-    createChartBasemap: () => () => {},
+    createChartBasemap: () => (...args) => { draws.basemap = args; },
     performance: { now: () => now },
     requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; },
     cancelAnimationFrame(id) { frames.delete(id); },
@@ -32,10 +34,22 @@ function chart(callbacks = {}) {
     const source = readFileSync(new URL('../public/' + name + '.js', import.meta.url), 'utf8');
     runInNewContext(source.replace(/^import [^;]+;/gm, '').replace(/^export /gm, ''), context);
   }
-  const ctx = new Proxy({}, { get: (obj, key) => obj[key] ?? (() => {}) });
+  let angle = 0;
+  const stack = [];
+  const ctx = new Proxy({
+    save() { stack.push(angle); },
+    restore() { angle = stack.pop(); },
+    clearRect() { draws.labels.clear(); draws.aircraft = null; },
+    rotate(rad) { angle += rad; },
+    measureText: text => ({ width: text.length * 6 }),
+    fill(path, rule) { if (path && rule === 'evenodd') draws.aircraft = angle; },
+    fillText(text, x, y) { draws.labels.set(text, { x, y, angle }); },
+  }, { get: (obj, key) => obj[key] ?? (() => {}) });
   const map = context.createChartMap({
     ...callbacks, box, panel: { dataset: {} }, canvas: { getContext: () => ctx },
-    scale: { style: { setProperty() {} } }, onView() {}, onFollow: (...args) => states.push(args),
+    scale: { style: { setProperty() {} } }, onFollow: (...args) => states.push(args),
+    onHeading: (...args) => draws.headings.push(args), onView: bounds => draws.layers.push(bounds),
+    onInspect: feature => { draws.inspected = feature; }, onTransform: view => { draws.radar = view; },
   });
   function fire(type, x, y, pointerId = 1) {
     events[type]({ type, pointerId, clientX: x, clientY: y, button: 0, target: { closest() {} },
@@ -50,7 +64,7 @@ function chart(callbacks = {}) {
     }
     assert.equal(frames.size, 0);
   }
-  return { map, box, resize, fire, states, advance, settle: () => settle() };
+  return { map, box, resize, fire, states, draws, advance, settle: () => settle() };
 }
 
 test('waypoint taps preserve follow, are repositioned on zoom and never fire after drag', () => {
@@ -140,6 +154,146 @@ test('pinch sets manual zoom without disabling follow, blank taps keep it and fo
   assert.deepEqual(states.at(-1), [true, true]);
   map.focus({ ident: 'FTEST', lat: 1, lon: 1 });
   assert.deepEqual(states.at(-1), [false, false]);
+});
+
+test('ENROUTE heading up rotates the chart, terrain, radar and tap locations but keeps labels upright', () => {
+  const { map, draws, fire } = chart();
+  const tap = (x, y) => { fire('pointerdown', x, y); fire('pointerup', x, y); };
+  const plane = { lat: 0, lon: 0, heading: 90 };
+  map.setAircraft(plane);
+  map.follow(true);
+  map.zoom(4);
+  const distance = projection.project(0, 2, 7).x - projection.project(0, 0, 7).x;
+  map.setRoute([{ ...plane, ident: 'START', index: 0 }, { lat: 0, lon: 2, ident: 'EAST', index: 1 }], {});
+  map.setLayers({ fir: [['WEST', 'FIR', [[-3, -1], [-1, -1], [-1, 1], [-3, 1]]]] }, new Set(['fir']));
+  assert.equal(draws.aircraft, Math.PI / 2);
+  assert.ok(draws.labels.get('EAST').x > 650);
+  const bounds = map.getBounds();
+  map.setHeadingUp(true);
+  assert.deepEqual(draws.headings.at(-1), [true, true]);
+  assert.equal(draws.basemap.at(-1), 90);
+  assert.equal(draws.radar.bearing, 90);
+  assert.equal(draws.aircraft, 0);
+  assert.ok(draws.labels.get('EAST').y < 200);
+  assert.ok([...draws.labels.values()].every(label => label.angle === 0));
+  assert.ok(map.getBounds().north > bounds.north && map.getBounds().east < bounds.east);
+  const queries = draws.layers.length;
+  map.setAircraft({ ...plane, heading: 90.01 });
+  assert.equal(draws.layers.length, queries, 'small turns reuse the padded layer query');
+  tap(500, 350 + distance);
+  assert.equal(draws.inspected.name, 'WEST');
+  tap(500, 350 - distance);
+  assert.equal(draws.inspected.ident, 'EAST');
+  // Inspection releases follow. Heading up remains active even without position follow.
+  map.setAircraft({ ...plane, heading: 180 });
+  assert.equal(draws.aircraft, 0);
+  assert.ok(draws.labels.get('EAST').x < 350);
+  assert.equal(draws.radar.bearing, 180);
+  assert.ok(draws.layers.length > queries);
+  tap(500 + distance, 350);
+  assert.equal(draws.inspected.name, 'WEST');
+  map.setHeadingUp(false);
+  assert.equal(draws.aircraft, Math.PI);
+  assert.equal(draws.basemap.at(-1), 0);
+  assert.ok(draws.labels.get('EAST').x > 650);
+  assert.deepEqual(draws.headings.at(-1), [false, false]);
+});
+
+test('ENROUTE waits for a valid true heading, recovers across north and cancels while waiting', () => {
+  const { map, draws } = chart();
+  const set = heading => map.setAircraft({ lat: 29, lon: 120, heading, track: 42 });
+  map.setHeadingUp(true);
+  for (const invalid of [undefined, null, NaN, -1, 361, Infinity, '90']) {
+    set(invalid);
+    assert.deepEqual(draws.headings.at(-1), [true, false]);
+    assert.equal(map.getView().bearing, 0);
+  }
+  for (const valid of [0, 45, 359, 360, 1]) {
+    set(valid);
+    assert.deepEqual(draws.headings.at(-1), [true, true]);
+    assert.equal(map.getView().bearing, valid % 360);
+    assert.equal(draws.aircraft, 0);
+  }
+  map.setAircraft(null);
+  assert.deepEqual(draws.headings.at(-1), [true, false]);
+  assert.equal(map.getView().bearing, 0);
+  set(270);
+  assert.equal(map.getView().bearing, 270);
+  set(null);
+  assert.equal(map.getView().bearing, 0);
+  map.setHeadingUp(false);
+  set(90);
+  assert.deepEqual(draws.headings.at(-1), [false, false]);
+  assert.equal(map.getView().bearing, 0);
+  assert.equal(draws.aircraft, Math.PI / 2);
+});
+
+test('ENROUTE preserves a dragged follow offset while heading changes during pan and manual zoom', () => {
+  const { map, box, fire, states, settle, resize } = chart();
+  const plane = { lat: 30, lon: 179.9, heading: 90 };
+  map.setAircraft(plane);
+  map.follow(true);
+  map.setHeadingUp(true);
+  map.zoom(5);
+  fire('pointerdown', 500, 350);
+  fire('pointermove', 700, 280);
+  map.setAircraft({ ...plane, lon: -179.9, heading: 135 });
+  assert.equal(map.getView().bearing, 90);
+  fire('pointerup', 700, 280);
+  assert.deepEqual(states.at(-1), [true, true]);
+  const check = (dx, dy, heading) => {
+    const { lat, lon, zoom, bearing } = map.getView();
+    assert.equal(bearing, heading);
+    const c = projection.project(lat, lon, zoom);
+    const p = projection.project(30, projection.wrapNear(-179.9, lon), zoom);
+    const [x, y] = projection.mapRotation(bearing).toScreen(p.x - c.x, p.y - c.y);
+    assert.ok(Math.abs(x - dx) < .01 && Math.abs(y - dy) < .01);
+  };
+  check(200, -70, 135);
+  fire('wheel', 700, 280);
+  settle();
+  assert.equal(map.getView().zoom, 8.5);
+  box.clientWidth = 750;
+  resize();
+  check(150, -70, 135);
+  map.setAircraft({ ...plane, lon: -179.9, heading: 359 });
+  check(150, -70, 359);
+  map.setHeadingUp(false);
+  check(150, -70, 0);
+  map.recenter();
+  check(0, 0, 0);
+});
+
+test('route fit and layer queries cover a turned route spanning the date line', () => {
+  const { map, draws, box } = chart();
+  map.setRoute([
+    { lat: 12, lon: 160, ident: 'START', index: 0 },
+    { lat: 13, lon: -178, ident: 'TURN', index: 1 },
+    { lat: 10, lon: -155, ident: 'END', index: 2 },
+  ], {});
+  map.fit();
+  map.setHeadingUp(true);
+  for (const heading of [90, 45, 275, 0]) {
+    map.setAircraft({ lat: 12, lon: 170, heading });
+    const { zoom, lat, lon } = map.getView();
+    // At 90° the 45° leg spans 32 pixels at zoom zero and fits vertically.
+    if (heading === 90) assert.ok(Math.abs(zoom - Math.log2(box.clientHeight * .72 / 32)) < 1e-6);
+    assert.ok(Math.abs(lon - 180) < 20);
+    assert.ok(draws.labels.has('START') && draws.labels.has('END'));
+    const center = projection.project(lat, lon, zoom);
+    const query = draws.layers.at(-1);
+    const traffic = map.getBounds();
+    assert.ok(traffic.west > 0 && traffic.east < 0, 'traffic bounds wrap across the date line');
+    for (const x of [-box.clientWidth / 2, box.clientWidth / 2]) {
+      for (const y of [-box.clientHeight / 2, box.clientHeight / 2]) {
+        const [dx, dy] = projection.mapRotation(heading).fromScreen(x, y);
+        const point = projection.unproject(center.x + dx, center.y + dy, zoom);
+        const longitude = projection.wrapNear(point.lon, (query.east + query.west) / 2);
+        assert.ok(longitude >= query.west && longitude <= query.east);
+        assert.ok(point.lat >= query.south && point.lat <= query.north);
+      }
+    }
+  }
 });
 
 test('heading-up gesture preview, final drag and pointer zoom use the same inverse projection', () => {

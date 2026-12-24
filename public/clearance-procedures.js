@@ -30,19 +30,6 @@ export function approachType(label, runway) {
   return words.join(' ');
 }
 
-// Keep a manually entered approach for the new runway. Clear a stale APP and its VIA
-// in the same edit so the picker can restore both with Undo.
-export function arrivalRunwayPatch(value, current, flight) {
-  const rwy = procedureName(value);
-  const previous = procedureName(current?.rwy) || procedureName(flight?.arrivalRunway);
-  const next = rwy || procedureName(flight?.arrivalRunway);
-  const app = procedureName(current?.app);
-  if (previous !== next && (app || current?.via) && app !== 'NONE' && !(next && app.endsWith(' ' + next))) {
-    return { rwy, app: '', via: '' };
-  }
-  return { rwy };
-}
-
 /**
  * `clearance` is the saved ARR form ({ rwy, star, app }). The OFP approach is kept only while the
  * runway is still the OFP runway, so a new runway never shows the old runway's approach.
@@ -63,10 +50,8 @@ export function arrivalProcedures(flight, clearance) {
 }
 
 /** MAP keeps explicit NONE distinct from a blank field, which inherits the OFP. */
-export function terminalSelection(side, clearance, flight) {
+export function terminalValues(side, clearance, flight = {}) {
   const departure = side === 'departure';
-  const icao = departure ? flight?.origin : flight?.destination;
-  if (!icao) return null;
   const plannedRunway = procedureName(departure ? flight.departureRunway : flight.arrivalRunway);
   const plannedProcedure = procedureName(departure ? flight.sid : flight.star);
   const plannedTransition = procedureName(departure ? flight.sidTransition : flight.starTransition);
@@ -77,6 +62,16 @@ export function terminalSelection(side, clearance, flight) {
     ? procedureName(clearance?.trans) || (procedure === plannedProcedure ? plannedTransition : '') : '';
   const approach = departure ? '' : procedureName(clearance?.app) || (runway === plannedRunway ? plannedApproach : '');
   const via = approach && approach !== 'NONE' ? procedureName(clearance?.via) : '';
+  return { runway, procedure, transition, approach, via, plannedProcedure, plannedTransition, plannedApproach };
+}
+
+export function terminalSelection(side, clearance, flight) {
+  const departure = side === 'departure';
+  const icao = departure ? flight?.origin : flight?.destination;
+  if (!icao) return null;
+  const values = terminalValues(side, clearance, flight);
+  const { runway, procedure, transition, approach, plannedProcedure, plannedTransition, plannedApproach } = values;
+  const via = values.via === 'AUTO' ? '' : values.via;
   if (![runway, procedure, transition, approach].some(Boolean)) return null;
   const query = new URLSearchParams({ icao, side, runway, procedure, transition, approach });
   if (via) query.set('via', via);

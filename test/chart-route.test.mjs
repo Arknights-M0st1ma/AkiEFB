@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chartRouteQuery, readChartRoute } from '../src/navdata.mjs';
 import { joinMapRoute } from '../public/chart-route.js';
+import { replacedProcedureNames, terminalSelection } from '../public/clearance-procedures.js';
 
 test('map route validates fixes and expands the permitted direction of an airway', t => {
   const directory = mkdtempSync(join(tmpdir(), 'akiefb-chart-route-'));
@@ -65,6 +66,7 @@ test('DCT routes retain the opposite airport when replacing all planned legs on 
   assert.deepEqual(joinMapRoute(base, dep, [], planned).located.map(p => p.ident), ['EXIT', 'DEST']);
   assert.deepEqual(joinMapRoute(base, [], arr, planned).located.map(p => p.ident), ['ORIG', 'ENTRY']);
   assert.deepEqual(joinMapRoute([origin, destination], dep, arr).located.map(p => p.ident), ['EXIT', 'ENTRY']);
+  assert.deepEqual(joinMapRoute([origin, destination], [dep[0]], arr, planned).located.map(p => p.ident), ['RW01', 'ENTRY']);
 });
 
 test('clearing a procedure with no replacement geometry retains both airports and the unmodified OFP', () => {
@@ -96,4 +98,27 @@ test('OFP procedure legs are replaced only at the edges, with shared fixes dedup
   assert.deepEqual(linked.located.map(p => p.ident), ['EXIT', 'KEEP', 'ENTRY']);
   assert.deepEqual(linked.route.map(p => p.ident), ['RW01', 'EXIT', 'KEEP', 'ENTRY', 'RW02']);
   assert.deepEqual(joinMapRoute(base).located.map(p => p.ident), base.map(p => p.ident));
+});
+
+test('a runway and STAR change removes the whole filed approach and folds the shared transition once', () => {
+  const flight = { destination: 'DEST', arrivalRunway: '09', star: 'OLD1', starTransition: 'WEST', arrivalApproach: 'ILS Y' };
+  const entry = terminalSelection('arrival', { rwy: '27', star: 'NEW2', app: 'ILS 27' }, flight);
+  const planned = { arrival: replacedProcedureNames(entry) };
+  const base = [origin, fix('LOOP', 111, { viaAirway: 'OLD1' }), fix('ENRT', 113), fix('JOIN', 114),
+    fix('OLD', 115, { viaAirway: 'WEST' }), fix('TURN', 116, { viaAirway: 'STAR' }),
+    fix('FAF', 118, { viaAirway: 'ILS Y 09' }), fix('RW09', 119, { viaAirway: 'APP' }), destination];
+  const next = [fix('ENRT', 113), fix('JOIN', 114), fix('ENTRY', 115), fix('BEND', 116),
+    fix('IAF', 117), fix('FAF', 118), fix('RW27', 120)];
+  const linked = joinMapRoute(base, [], next, planned);
+  assert.deepEqual(linked.route.map(p => p.ident), ['ORIG', 'LOOP', 'ENRT', 'JOIN', 'ENTRY', 'BEND', 'IAF', 'FAF', 'RW27']);
+  assert.deepEqual(linked.located.map(p => p.ident), ['ORIG', 'LOOP', 'ENRT']);
+  assert.equal(base[7].ident, 'RW09');
+});
+
+test('a new SID folds only consecutive shared fixes, preserving a later fix with the same name', () => {
+  const base = [origin, fix('RWY19', 110), fix('A', 111), fix('B', 112), fix('C', 113), fix('A', 111), destination];
+  const sid = [fix('RW01', 110), fix('A', 111), fix('B', 112)];
+  const linked = joinMapRoute(base, sid, [], { departure: ['SID'] });
+  assert.deepEqual(linked.route.map(p => p.ident), ['RW01', 'A', 'B', 'C', 'A', 'DEST']);
+  assert.deepEqual(linked.located.map(p => p.ident), ['B', 'C', 'A', 'DEST']);
 });

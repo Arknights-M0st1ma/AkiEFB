@@ -37,7 +37,7 @@ foreach ($file in 'package.json', 'AkiEFBBridge.exe', 'Start-AkiEFB.cmd') {
 Copy-Item -LiteralPath (Join-Path $repo 'docs/portable.md') -Destination (Join-Path $stage 'README.md')
 $releaseDocs = Join-Path $stage 'docs'
 New-Item -ItemType Directory -Force -Path $releaseDocs | Out-Null
-foreach ($file in 'aircraft-cabin.md', 'arrival.md', 'enroute.md', 'ground-map.md', 'updates.md', 'third-party-apis.md') {
+foreach ($file in 'aircraft-cabin.md', 'arrival.md', 'procedure-advice.md', 'runway-advice.md', 'enroute.md', 'ground-map.md', 'updates.md', 'third-party-apis.md') {
     Copy-Item -LiteralPath (Join-Path $repo "docs/$file") -Destination $releaseDocs
 }
 

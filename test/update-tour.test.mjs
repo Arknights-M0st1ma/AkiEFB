@@ -92,6 +92,21 @@ test('a checklist tour replay from a different page opens DASH and then the chec
   assert.deepEqual(calls, ['DASH', 'CHECKLIST']);
 });
 
+test('the source tour opens Layers in ENROUTE even when MAP initially shows the airport', t => {
+  const { el, dialog } = fixture(t);
+  el('chart-view').hidden = true;
+  el('gm-chart').click = () => { el('chart-view').hidden = false; };
+  el('chart-layers-toggle').getAttribute = () => 'false';
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  for (let i = 0; i < 8 && dialog.open && !el('tour-copy').textContent.includes('AIRAC'); i++) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  assert.match(el('tour-copy').textContent, /Layers.*AIRAC.*AIRPORT MAP/);
+  el('tour-target').onclick();
+  assert.equal(el('chart-view').hidden, false);
+  assert.equal(el('chart-layers-toggle').clicked, true);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);
@@ -169,29 +184,58 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   assert.ok(dialog.open);
 });
 
-test('default v0.18.0 tour highlights cover checklists, DEP/ARR procedure workspace, ATIS, and LOG sync', t => {
+test('the release tour covers the new flight controls and takes a grounded user to ENROUTE', t => {
   const { el, dialog } = fixture(t);
-  const monitor = createVersionMonitor();
-  const stored = new Map();
-  const tour = bindUpdateTour({
-    read: key => stored.get(key),
-    write: (key, value) => stored.set(key, value),
-    currentLive: () => ({}),
-  });
-  tour.observe(monitor.observe({ version: '0.18.0' }));
-  assert.ok(dialog.open);
-  assert.equal(el('tour-version').textContent, 'v0.18.0');
+  const calls = [];
+  el('chart-view').hidden = true;
+  el('.bottom-nav [data-view="chart"]').click = () => calls.push('MAP');
+  el('gm-chart').click = () => { el('chart-view').hidden = false; calls.push('ENROUTE'); };
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '0.19.0' });
+  assert.equal(el('tour-version').textContent, 'v0.19.0');
   const seen = [];
-  for (let i = 0; i < 6 && dialog.open; i++) {
+  for (let i = 0; dialog.open && i < 8; i++) {
     seen.push(el('tour-copy').textContent);
     el('tour-next').onclick();
   }
-  assert.ok(!dialog.open);
   assert.equal(seen.length, 6);
-  assert.match(seen[0], /DIRECT TO.*LOG.*FMS/);
-  assert.match(seen[1], /SKIPPED.*ETA.*cancel/);
-  assert.match(seen[2], /CHECKLIST/i);
-  assert.match(seen[3], /DEP.*ATIS.*RWY › SID › TRANS/i);
-  assert.match(seen[4], /ARR.*RWY › APP › STAR › VIA/i);
-  assert.match(seen[5], /LOG/i);
+  assert.match(seen[0], /ENROUTE.*DIRECT TO.*AkiEFB only.*FMS/);
+  assert.match(seen[1], /LOG.*SKIPPED.*ETA.*OFP.*EFB DCT.*cancel/);
+  assert.match(seen[2], /DEP.*RWY › SID › TRANS.*MATCH.*REVIEW.*ACTIVE/);
+  assert.match(seen[3], /ARR.*RWY › APP › STAR.*VIA.*MATCH.*ENTRY/);
+  assert.match(seen[4], /ENROUTE.*N ↑.*HDG ↑/);
+  assert.match(seen[5], /Layers.*AIRAC.*AIRPORT MAP/);
+  el('settings-tour').onclick();
+  el('tour-target').onclick();
+  assert.deepEqual(calls, ['MAP', 'ENROUTE']);
+  assert.ok(!dialog.open);
+});
+
+test('orientation and layer highlights use their actual controls on ENROUTE replay', t => {
+  const { el, dialog } = fixture(t);
+  const calls = [];
+  el('chart-view').hidden = true;
+  el('.bottom-nav [data-view="chart"]').click = () => calls.push('MAP');
+  el('gm-chart').click = () => { el('chart-view').hidden = false; calls.push('ENROUTE'); };
+  el('chart-heading').focus = () => calls.push('focus');
+  el('chart-heading').click = () => calls.push('toggle');
+  const layers = el('chart-layers-toggle');
+  layers.getAttribute = () => 'false';
+  layers.click = () => calls.push('Layers');
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  const select = index => {
+    assert.ok(dialog.open);
+    for (let i = 0; i < index; i++) el('tour-next').onclick();
+    el('tour-target').onclick();
+    assert.ok(!dialog.open);
+  };
+  tour.observe({ clientVersion: '0.19.0' });
+  select(4);
+  assert.deepEqual(calls, ['MAP', 'ENROUTE', 'focus']);
+  el('settings-tour').onclick();
+  select(4);
+  assert.deepEqual(calls.slice(3), ['focus', 'toggle']);
+  el('settings-tour').onclick();
+  select(5);
+  assert.deepEqual(calls.slice(5), ['Layers']);
 });

@@ -347,7 +347,7 @@ export function drawIcaoWaypoint(ctx, x, y, { rnav = true, flyover = false, fill
   ctx.restore();
 }
 
-export function drawIcaoAirport(ctx, x, y, meta, color, halo) {
+export function drawIcaoAirport(ctx, x, y, meta, color, halo, bearing = 0) {
   const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 7000));
   const mil = Boolean(meta?.mil);
   const r = major ? 5.6 : 4.2;
@@ -368,7 +368,7 @@ export function drawIcaoAirport(ctx, x, y, meta, color, halo) {
   } else {
     // Oriented runway centerline bar matching longest runway heading (defaults to NE/SW 45°).
     const hdg = Number.isFinite(meta?.rwyHdg) ? meta.rwyHdg : 45;
-    const rad = (hdg - 90) * Math.PI / 180;
+    const rad = (hdg - bearing - 90) * Math.PI / 180;
     const half = r * (major ? 1.25 : 0.85);
     const dx = Math.cos(rad) * half, dy = Math.sin(rad) * half;
     ctx.beginPath();
@@ -599,11 +599,11 @@ export function drawAirwayArrow(ctx, x0, y0, x1, y1, dir, color) {
 }
 
 /** Draw an ICAO racetrack holding pattern anchored at the holding fix (x, y). */
-export function drawHoldingPattern(ctx, x, y, { course, magVar = 0, turn = 'R', legPx = 22 }, color, halo) {
+export function drawHoldingPattern(ctx, x, y, { course, magVar = 0, turn = 'R', legPx = 22, bearing = 0 }, color, halo) {
   if (!Number.isFinite(course)) return;
   const trueInbound = (course + (Number.isFinite(magVar) ? magVar : 0)) * Math.PI / 180;
   // Canvas angle for inbound track vector (0° = North = -Y, 90° = East = +X)
-  const inboundRad = trueInbound - Math.PI / 2;
+  const inboundRad = trueInbound - bearing * Math.PI / 180 - Math.PI / 2;
   const clampedLeg = Math.max(14, Math.min(44, legPx));
   const radius = Math.max(5.5, clampedLeg * 0.32);
   // Standard right-hand holding turns to the right of the inbound track (+Y in local coords where +X is inbound).

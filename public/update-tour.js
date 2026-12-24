@@ -1,17 +1,17 @@
 // Curate the interactions that changed in this build. Leave empty for a maintenance release.
 const highlights = [
   { selector: '.bottom-nav [data-view="chart"]', label: 'Direct to a waypoint', action: 'enroute',
-    text: 'On MAP, tap a fix ahead and choose DIRECT TO. This updates LOG. Set your FMS separately.' },
+    text: 'On MAP › ENROUTE, tap a fix ahead and choose DIRECT TO. This updates AkiEFB only. Set your FMS separately.' },
   { selector: '.bottom-nav [data-view="plan"]', label: 'Track your shortcut',
-    text: 'Check SKIPPED fixes and the new ETA in LOG. Tap EFB DCT × to cancel before reaching the target.' },
-  { selector: '#checklist-open', label: 'Aircraft checklists', action: 'checklist',
-    text: 'Open CHECKLIST on DASH. Check the matched aircraft or switch among 16 Airbus, Boeing and E-Jets packs, including 747 freighters.' },
-  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure procedures and ATIS',
-    text: 'On DEP, choose Real-world or VATSIM ATIS, then tap a runway or Compare map to step through RWY › SID › TRANS with live leg details and map auto-fit.' },
-  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival procedure workspace',
-    text: 'On ARR, step through RWY › APP › STAR › VIA with bidirectional top-dropdown sync, leg constraints, ±NM preview delta and subtle Undo.' },
-  { selector: '.bottom-nav [data-view="plan"]', label: 'DEP and ARR in LOG',
-    text: 'Open LOG to verify the updated SID and arrival fixes synced from DEP and ARR. Use Undo on DEP or ARR to revert.' },
+    text: 'Open LOG to compare SKIPPED fixes, distance and ETA with the OFP. Tap EFB DCT × to cancel before reaching the target.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Review your departure',
+    text: 'On DEP, choose RWY › SID › TRANS. MATCH checks the OFP exit. Use REVIEW to check the route. ACTIVE marks your saved choice.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Check your arrival',
+    text: 'On ARR, choose RWY › APP › STAR, then check both VIAs. MATCH fits the route and approach. ENTRY fits only the route.' },
+  { selector: '#chart-heading', label: 'Fly heading up', action: 'chart-heading',
+    text: 'On MAP › ENROUTE, tap N ↑ to keep the aircraft pointing up. Tap HDG ↑ to return to north up.' },
+  { selector: '#chart-layers-toggle', label: 'Find your AIRAC cycle', action: 'map-sources',
+    text: 'On MAP, open Layers to find AIRAC under Airways & Nav. Tap the AIRPORT MAP credit to see its sources.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -79,9 +79,10 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     pending = false;
     automatic = auto;
     steps = items.map(step => {
-      // When replaying from another page, spotlight the route back to DASH.
-      const selector = step.action === 'checklist' && $('workspace').hidden
-        ? '.bottom-nav [data-view="overview"]' : step.selector;
+      // Spotlight the control itself on the page, or the tab that opens it.
+      let selector = step.selector;
+      if (step.action === 'checklist' && $('workspace').hidden) selector = '.bottom-nav [data-view="overview"]';
+      if (['chart-heading', 'map-sources'].includes(step.action) && $('chart-view').hidden) selector = '.bottom-nav [data-view="chart"]';
       return { ...step, control: document.querySelector(selector) };
     })
       .filter(({ control }) => control && !control.disabled && control.getClientRects().length);
@@ -132,9 +133,19 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     const { control, action } = steps[index];
     close(true);
     control.focus({ preventScroll: true });
-    control.click();
+    if (action !== 'map-sources' || control !== $('chart-layers-toggle')) control.click();
+    if (action === 'enroute' && $('chart-view').hidden) $('gm-chart').click();
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
-    if (action === 'enroute' && $('chart-view').hidden) $('gm-chart')?.click();
+    if (action === 'chart-heading' && control !== $('chart-heading')) {
+      // MAP can default to the airport when the aircraft is on the ground.
+      if ($('chart-view').hidden) $('gm-chart').click();
+      $('chart-heading').focus({ preventScroll: true });
+    }
+    if (action === 'map-sources') {
+      if ($('chart-view').hidden) $('gm-chart').click();
+      const layers = $('chart-layers-toggle');
+      if (layers.getAttribute('aria-expanded') !== 'true') layers.click();
+    }
     if (action === 'deice') $('dep-deice')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);

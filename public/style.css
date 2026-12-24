@@ -905,23 +905,23 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .gm-inspect-rows dt{color:var(--muted,#aeb8c4);font-weight:600}
 .gm-inspect-rows dd{margin:0;font-family:'EFB Mono',monospace;text-align:right;overflow-wrap:anywhere}
 .gm-footer{
-  position:absolute;bottom:var(--gm-inset);left:var(--gm-inset);width:226px;height:26px;
-  color:var(--text);font:400 11.5px/1.3 'EFB Sans',Arial,sans-serif;
+  position:absolute;bottom:var(--gm-inset);left:var(--gm-inset);width:206px;height:18px;
+  color:var(--text);font:400 10.5px/16px 'EFB Sans',Arial,sans-serif;
 }
 .gm-footer summary{
-  position:relative;display:flex;align-items:center;gap:6px;height:100%;padding:0 7px;cursor:pointer;
-  list-style:none;white-space:nowrap;border-radius:6px;border:1px solid var(--line);
-  background:color-mix(in srgb,var(--panel) 94%,transparent);touch-action:manipulation;
+  position:relative;display:flex;align-items:center;gap:4px;height:100%;padding:0 5px;cursor:pointer;
+  list-style:none;white-space:nowrap;border-radius:3px;
+  background:color-mix(in srgb,var(--panel) 80%,transparent);touch-action:manipulation;
 }
 .gm-footer summary::-webkit-details-marker{display:none}
-.gm-footer summary::after{content:"";position:absolute;inset:-8px 0}
-.gm-footer summary:is(:hover,:focus-visible),.gm-footer[open] summary{background:var(--brand-raised,var(--panel));border-color:var(--muted)}
+.gm-footer summary::after{content:"";position:absolute;inset:-12px 0 -10px}
+.gm-footer summary:is(:hover,:focus-visible),.gm-footer[open] summary{background:var(--brand-raised,var(--panel))}
 .gm-footer summary:focus-visible{outline:2px solid var(--brand-accent,var(--green));outline-offset:2px}
-.gm-footer summary svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.gm-footer summary svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
 .gm-footer summary span{color:color-mix(in srgb,var(--text) 55%,var(--muted))}
-.gm-footer summary:has(#gm-detail-state:not([hidden])) #gm-attribution{display:none}
+#gm-detail-state{color:var(--muted);font-size:12px}
 .gm-info-panel{
-  position:absolute;bottom:calc(100% + 9px);left:0;width:min(292px,calc(100vw - 76px));
+  position:absolute;bottom:calc(100% + 13px);left:0;width:min(292px,calc(100vw - 76px));
   padding:12px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);
   box-shadow:0 3px 18px color-mix(in srgb,var(--bg) 24%,transparent);overflow-wrap:anywhere;
 }

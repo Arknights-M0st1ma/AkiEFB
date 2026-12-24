@@ -49,12 +49,14 @@ const routeInput = $('chart-route-input');
 const routeMessage = $('chart-route-message');
 const presetButtons = [...layerPanel.querySelectorAll('[data-preset]')];
 const followToggle = $('chart-follow');
+const headingToggle = $('chart-heading');
 const trackToggle = $('chart-track');
 const clearTrackButton = $('chart-track-clear');
 const ringsToggle = $('chart-rings');
 const symbolToggle = $('chart-aircraft-style');
 const symbolMenu = $('chart-symbol-menu');
-const state = $('chart-data-state');
+const layerWarning = $('chart-data-state');
+const layerAirac = $('chart-airac');
 const inspectCard = $('chart-inspect');
 const inspectBadge = $('chart-inspect-badge');
 const inspectTitle = $('chart-inspect-title');
@@ -70,6 +72,7 @@ const sigwxToggle = $('chart-sigwx-toggle');
 const radarToggle = $('chart-radar-toggle');
 const vatsimCtrToggle = $('chart-vatsim-ctr-toggle');
 const radarCredit = $('chart-radar-credit');
+const gfsCredit = $('chart-gfs-credit');
 const trafficModes = [...layerPanel.querySelectorAll('[data-traffic-mode]')];
 const trafficCountBadge = $('chart-traffic-count');
 const settingsPresetSelect = $('settings-chart-preset');
@@ -121,10 +124,13 @@ const radar = createChartRadar({
   box: $('chart-map'),
   canvas: $('chart-radar'),
   panel,
-  onStatus({ enabled: active, label }) {
-    if (!radarCredit) return;
-    radarCredit.textContent = active ? label : '';
-    radarCredit.hidden = !active || !label;
+  onStatus({ enabled: active, mode, label }) {
+    // A new radar frame normally has the same attribution.
+    const rain = active && mode === 'rainviewer';
+    const gfs = active && mode === 'gfs';
+    if (rain && radarCredit.textContent !== label) radarCredit.textContent = label;
+    if (radarCredit.hidden !== !rain) radarCredit.hidden = !rain;
+    if (gfsCredit.hidden !== !gfs) gfsCredit.hidden = !gfs;
   },
 });
 const map = createChartMap({
@@ -136,6 +142,13 @@ const map = createChartMap({
   onFollow(following, adjusted) {
     followToggle.setAttribute('aria-pressed', String(following));
     $('chart-recenter').hidden = !adjusted;
+  },
+  onHeading(requested, active) {
+    headingToggle.setAttribute('aria-pressed', String(requested));
+    headingToggle.toggleAttribute('data-waiting', requested && !active);
+    headingToggle.textContent = active ? 'HDG ↑' : requested ? 'N ↑ · No heading' : 'N ↑';
+    headingToggle.title = active ? 'Heading up · Switch to north up'
+      : requested ? 'North up · Waiting for true heading' : 'North up · Switch to heading up';
   },
   onInspect: showInspectCard,
   onWaypointTap: tapWaypoint,
@@ -196,6 +209,13 @@ symbolMenu.onclick = event => {
 };
 followToggle.onclick = () => map.follow();
 $('chart-recenter').onclick = () => map.recenter();
+const headingKey = 'akiefb-chart-heading-up';
+try { map.setHeadingUp(localStorage.getItem(headingKey) === 'true'); } catch { /* Default north up. */ }
+headingToggle.onclick = () => {
+  const enabled = headingToggle.getAttribute('aria-pressed') !== 'true';
+  map.setHeadingUp(enabled);
+  try { localStorage.setItem(headingKey, String(enabled)); } catch { /* Session only. */ }
+};
 
 let showTrack = true;
 try {
@@ -1177,13 +1197,17 @@ async function loadTerminal(entry) {
 
 const CORE_CHART_LAYERS = new Set(['high', 'low', 'airports', 'fixes', 'vor', 'ndb', 'fir', 'acc', 'tma', 'ctr']);
 
+function setLayerWarning(message) {
+  if (layerWarning.textContent !== message) layerWarning.textContent = message;
+}
+
 function scheduleLayers(bounds) {
   if (panel.hidden) return;
   trafficPoller.scheduleViewportRefresh();
   clearTimeout(timer);
   controller?.abort();
   if (!enabled.size) {
-    state.textContent = '';
+    setLayerWarning('');
     lastLoaded = undefined;
     data = {};
     return;
@@ -1191,7 +1215,7 @@ function scheduleLayers(bounds) {
   const layers = [...enabled];
   const query = new URLSearchParams({ ...bounds, layers: layers.join(',') }).toString();
   if (query === lastLoaded?.query) {
-    state.textContent = lastLoaded.status;
+    setLayerWarning(lastLoaded.warning);
     return;
   }
   timer = setTimeout(() => loadLayers(bounds, layers, query), 170);
@@ -1200,7 +1224,6 @@ function scheduleLayers(bounds) {
 async function loadLayers(bounds, layers, query) {
   const request = new AbortController();
   controller = request;
-  state.textContent = 'Loading layers…';
   try {
     let response = await fetch('/api/chart?' + query, { signal: request.signal });
     let degraded = false;
@@ -1217,24 +1240,25 @@ async function loadLayers(bounds, layers, query) {
     if (!response.ok) throw new Error(chartError(response));
     const result = await response.json();
     if (request.signal.aborted) return;
+    const airac = result.status === 'ready' && result.airac ? result.airac : null;
+    if (latestAirac !== airac) {
+      latestAirac = airac;
+      layerAirac.textContent = airac ? 'AIRAC ' + airac : '';
+    }
     if (result.status !== 'ready') {
-      state.textContent = 'Install Little Navmap navdata to show layers';
+      setLayerWarning('Install Little Navmap navdata to show layers');
       lastLoaded = undefined;
       data = {};
     } else {
       data = result.layers;
-      if (result.airac) latestAirac = result.airac;
-      if (degraded) {
-        state.textContent = `AIRAC ${result.airac} · Restart AkiEFB Bridge for MORA / SUA / Holdings`;
-      } else {
-        state.textContent = result.incomplete.length ? `AIRAC ${result.airac} · Zoom in for full detail` : `AIRAC ${result.airac}`;
-      }
-      lastLoaded = { query, status: state.textContent };
+      const warning = degraded ? 'Restart AkiEFB Bridge for MORA / SUA / Holdings' : '';
+      setLayerWarning(warning);
+      lastLoaded = { query, warning };
     }
     map.setLayers(data, enabled);
   } catch (error) {
     if (request.signal.aborted) return;
-    state.textContent = error.message === 'Failed to fetch' ? 'EFB service connection lost' : error.message;
+    setLayerWarning(error.message === 'Failed to fetch' ? 'EFB service connection lost' : error.message);
   } finally {
     if (controller === request) controller = undefined;
   }

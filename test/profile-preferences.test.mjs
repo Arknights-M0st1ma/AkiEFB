@@ -30,6 +30,7 @@ test('portable preferences preserve the real per-control storage formats includi
     map: {
       'akiefb-chart-theme': 'day',
       'akiefb-chart-aircraft-symbol': 'arrow',
+      'akiefb-chart-heading-up': 'true',
       'akiefb-chart-preset': 'terminal',
       'akiefb-chart-layers': '["high","airports","holdings","sua"]',
       'akiefb-chart-runway-filter': 'false',

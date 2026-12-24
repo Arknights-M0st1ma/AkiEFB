@@ -1,4 +1,4 @@
-import { TILE, createFollowCamera, project, unproject, wrapNear } from '/map-projection.js';
+import { TILE, createFollowCamera, mapRotation, project, unproject, wrapNear } from '/map-projection.js';
 import { bindMapGestures } from '/map-gestures.js';
 import { createChartBasemap } from '/chart-basemap.js';
 import { createChartPointIndex } from '/chart-density.js';
@@ -66,7 +66,7 @@ function tocTodKind(ident) {
   return null;
 }
 
-export function createChartMap({ box, base, canvas, panel, scale, onView, onTransform, onSettle, onFollow, onInspect,
+export function createChartMap({ box, base, canvas, panel, scale, onView, onTransform, onSettle, onFollow, onHeading, onInspect,
   onWaypointTap, onWaypointMove, onGestureStart }) {
   const ctx = canvas.getContext('2d');
   let execution, directFix;
@@ -81,6 +81,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   let fitOnResize = true;
   let aircraft = null, aircraftStyle = 'jet', lastLayerView;
   const camera = createFollowCamera(onFollow);
+  let headingUp = false, headingActive = false, bearing = 0, rotation = mapRotation();
   let zoomFrame = null, zoomTime = 0;
   let trackSegments = [], showTrack = true, showRings = true;
   let airportFilter = { enabled: true, mode: 'auto', aircraft: null };
@@ -89,9 +90,32 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   let vatsimCtrSectors = [], showVatsimCtr = false;
   let sigwxBundle = null, showSigwx = true;
 
+  const currentView = () => ({ ...view, bearing });
+
+  function trueHeading() {
+    const degrees = aircraft?.heading;
+    return finite(degrees) && degrees >= 0 && degrees <= 360 ? degrees % 360 : null;
+  }
+
+  function updateHeading(modeChanged = false) {
+    const heading = trueHeading();
+    const active = headingUp && heading != null;
+    const next = active ? heading : 0;
+    if (modeChanged || active !== headingActive) {
+      headingActive = active;
+      onHeading?.(headingUp, active);
+    }
+    if (bearing === next) return false;
+    bearing = next;
+    rotation = mapRotation(bearing);
+    return true;
+  }
+
+  // Rotate positions, not the label canvas. Drawing and tap targets share this projection.
   function screen(lon, lat) {
     const at = project(lat, lon, view.zoom);
-    return [at.x - center.x + width / 2, at.y - center.y + height / 2];
+    const [dx, dy] = rotation.toScreen(at.x - center.x, at.y - center.y);
+    return [dx + width / 2, dy + height / 2];
   }
   function sequence(points) {
     let previous = view.lon;
@@ -111,11 +135,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   function basemap() {
     const zoomScale = 2 ** view.zoom;
     const left = (center.x - width / 2) / zoomScale, top = (center.y - height / 2) / zoomScale;
-    drawBase(left, top, width / zoomScale, height / zoomScale, view.zoom);
+    drawBase(left, top, width / zoomScale, height / zoomScale, view.zoom, bearing);
   }
-  function bounds(padding = 0) {
+  function bounds(padding = 0, viewportWidth = width, viewportHeight = height) {
     const projection = project(view.lat, view.lon, view.zoom);
-    const w = width * (1 + padding) / 2, h = height * (1 + padding) / 2;
+    const extent = rotation.extent(viewportWidth, viewportHeight);
+    const w = extent.width * (1 + padding) / 2, h = extent.height * (1 + padding) / 2;
     const nw = unproject(projection.x - w, projection.y - h, view.zoom);
     const se = unproject(projection.x + w, projection.y + h, view.zoom);
     const span = Math.max(0.001, Math.min(360, se.lon - nw.lon));
@@ -156,7 +181,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   function airspaceGeometry(points) {
     const cached = airspacePaths.get(points);
     if (cached && cached.lat === view.lat && cached.lon === view.lon && cached.zoom === view.zoom &&
-        cached.width === width && cached.height === height) return cached;
+        cached.width === width && cached.height === height && cached.bearing === bearing) return cached;
     const at = sequence(points);
     const outline = new Path2D();
     // Build the hit bounds and label anchor while tracing the path on a cache miss.
@@ -173,7 +198,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     }
     outline.closePath();
     const bounds = [minX, minY, maxX, maxY];
-    const geometry = { lat: view.lat, lon: view.lon, zoom: view.zoom, width, height, at, outline, bounds, anchor };
+    const geometry = { lat: view.lat, lon: view.lon, zoom: view.zoom, width, height, bearing, at, outline, bounds, anchor };
     airspacePaths.set(points, geometry);
     return geometry;
   }
@@ -310,7 +335,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       if (pts.length < 2) continue;
       const barbs = (jet.barbs ?? []).map(b => {
         const [bx, by] = screen(wrapNear(b.lon, view.lon), b.lat);
-        return { ...b, x: bx, y: by };
+        return { ...b, x: bx, y: by, directionDeg: finite(b.directionDeg) ? b.directionDeg - bearing : null };
       }).filter(b => b.x > -30 && b.x < width + 30 && b.y > -30 && b.y < height + 30);
       // Pass fl: null here; FL tag is placed cleanly on the foreground callout pass with collision avoidance.
       drawSigwxJetStream(ctx, pts, barbs, { fl: null, maxSpeedKt: null }, jetColor, water, boxBg, monoFont);
@@ -445,7 +470,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       const legNm = meta?.legNm || (meta?.legMin ? meta.legMin * 3.5 : 4.5);
       const legPx = legNm / nmPerPixel;
       drawHoldingPattern(ctx, x, y, {
-        course: meta?.course,
+        course: meta?.course, bearing,
         magVar: meta?.magVar ?? 0,
         turn: meta?.turn ?? 'R',
         legPx,
@@ -490,7 +515,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
           pointAnchor: true, anchorPad: 8, details, navaidBox: details.length > 0,
         });
       } else if (kind === 'airports') {
-        drawIcaoAirport(ctx, x, y, meta, color, water);
+        drawIcaoAirport(ctx, x, y, meta, color, water, bearing);
         const major = Boolean(meta?.ils || (meta?.rwyLenFt && meta.rwyLenFt >= 7000));
         hitFeatures.points.push({ x, y, priority: major ? 1.0 : 1.8, feature: { kind: 'airport', ident, lon, lat, meta } });
         const pinned = flightAirports.has(ident) || (inspected?.kind === 'airport' && inspected.ident === ident);
@@ -676,7 +701,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         (index > 0 && names[index] && names[index + 1] && names[index] !== names[index + 1]);
       if (point.airport) {
         const meta = pointIndex.airportsByIdent.get(point.ident)?.[2] ?? { ils: true, rwyLenFt: 10000 };
-        drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 10000) }, ptColor, water);
+        drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 10000) }, ptColor, water, bearing);
       } else if (junction) {
         const r = active ? 7.5 : 5.2;
         ctx.beginPath();
@@ -761,7 +786,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       const [x, y] = screen(wrapNear(lon, view.lon), lat);
       if (x < -16 || x > width + 16 || y < -16 || y > height + 16) continue;
       const meta = row?.[2] ?? { ils: true, rwyLenFt: 9000 };
-      drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 9000) }, color, water);
+      drawIcaoAirport(ctx, x, y, { ...meta, ils: true, rwyLenFt: Math.max(meta.rwyLenFt || 0, 9000) }, color, water, bearing);
       hitFeatures.points.push({ x, y, priority: 1,
         feature: { kind: 'airport', ident: altn.icao, lon, lat, meta: row?.[2] ?? null } });
       addLabel('alternate', `ALTN ${altn.icao}`, [x, y], color, 0.75, 0, {
@@ -886,7 +911,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
         prevMissedLonLat = leg.at;
         if (leg.type === 'HM' && Number.isFinite(leg.course)) {
           drawHoldingPattern(ctx, at[0], at[1], {
-            course: leg.course,
+            course: leg.course, bearing,
             turn: leg.turn || 'R',
             legPx: 4 / nmPerPixel,
           }, missedColor, water);
@@ -1035,7 +1060,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     const project = (lon, lat) => screen(wrapNear(lon, view.lon), lat);
     const [x, y] = aircraft ? project(aircraft.lon, aircraft.lat) : [];
     const own = aircraft && { x, y, radius: 19, altitudeFt: aircraft.altitudeFt };
-    const options = { project, width, height, zoom: view.zoom, own,
+    const options = { project, width, height, zoom: view.zoom, own, bearing,
       selected: inspected?.kind === 'traffic' ? trafficKey(inspected.meta) : null,
       obstacles, corridor: routeCorridor };
     const targets = trafficTargets(trafficList, options);
@@ -1053,12 +1078,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     if (x < -16 || x > width + 16 || y < -16 || y > height + 16) return null;
     ctx.save();
     ctx.translate(x, y);
-    const heading = aircraft.heading;
+    const heading = trueHeading();
     let path = aircraftPaths[aircraftStyle];
     if (heading == null) {
       path = new Path2D();
       path.arc(0, 0, 5, 0, Math.PI * 2);
-    } else ctx.rotate(heading * Math.PI / 180);
+    } else ctx.rotate((heading - bearing) * Math.PI / 180);
     ctx.lineJoin = 'round';
     ctx.strokeStyle = water;
     ctx.lineWidth = 4;
@@ -1161,7 +1186,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     if (!width || !height) return;
     center = project(view.lat, view.lon, view.zoom);
     basemap();
-    onTransform?.(view);
+    onTransform?.(currentView());
     const pixelRatio = Math.min(devicePixelRatio || 1, 2);
     const w = Math.round(width * pixelRatio), h = Math.round(height * pixelRatio);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -1354,9 +1379,21 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   }
   function notifyView() {
     if (!width || !height) return;
-    lastLayerView = { ...view };
+    lastLayerView = { ...view, extent: rotation.extent(width, height) };
     onView(bounds(.18));
-    onSettle?.(view);
+    onSettle?.(currentView());
+  }
+  // A turn can expose new corners even if the center hasn't moved. Reuse the
+  // padded layer query for small changes instead of restarting it on every sample.
+  function needsLayerRefresh() {
+    if (!lastLayerView) return true;
+    const last = project(lastLayerView.lat, lastLayerView.lon, view.zoom);
+    const scale = 2 ** (view.zoom - lastLayerView.zoom);
+    const previous = lastLayerView.extent;
+    const extent = rotation.extent(width, height);
+    const dx = Math.abs(center.x - last.x) + Math.abs(extent.width - previous.width * scale) / 2;
+    const dy = Math.abs(center.y - last.y) + Math.abs(extent.height - previous.height * scale) / 2;
+    return Math.max(dx, dy) > Math.min(width, height) * .07;
   }
   function refresh() { draw(); notifyView(); }
   function animateFollowZoom(now) {
@@ -1379,7 +1416,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     zoomFrame = requestAnimationFrame(animateFollowZoom);
   }
   function centerOnAircraft() {
-    view = camera.center(view, aircraft, box.clientWidth, box.clientHeight);
+    view = camera.center(view, aircraft, box.clientWidth, box.clientHeight, bearing);
   }
   function follow(next = !camera.active) {
     gestures.finish();
@@ -1396,6 +1433,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     if (!box.clientWidth || !box.clientHeight) return;
     if (camera.active && aircraft) { centerOnAircraft(); refresh(); return; }
     fitOnResize = true;
+    fitRoute();
+    refresh();
+  }
+  function fitRoute() {
     view = { ...WORLD };
     const points = route.map(p => [p.lon, p.lat]);
     for (const [side, geometry] of Object.entries(terminals)) {
@@ -1407,14 +1448,18 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       for (const [lon, lat] of coordinates) points.push([wrapNear(lon, reference ?? coordinates[0][0]), lat]);
     }
     if (points.length) {
-      const lons = points.map(p => p[0]), lats = points.map(p => p[1]);
-      const a = project(Math.max(...lats), Math.min(...lons), 0);
-      const b = project(Math.min(...lats), Math.max(...lons), 0);
-      const ratio = Math.min(box.clientWidth * .78 / Math.max(.001, b.x - a.x),
-        box.clientHeight * .72 / Math.max(.001, b.y - a.y));
-      view = { ...unproject((a.x + b.x) / 2, (a.y + b.y) / 2, 0), zoom: Math.min(9, clampZoom(Math.log2(ratio))) };
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const [lon, lat] of points) {
+        const p = project(lat, lon, 0);
+        const [x, y] = rotation.toScreen(p.x, p.y);
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+      const ratio = Math.min(box.clientWidth * .78 / Math.max(.001, right - left),
+        box.clientHeight * .72 / Math.max(.001, bottom - top));
+      const [x, y] = rotation.fromScreen((left + right) / 2, (top + bottom) / 2);
+      view = { ...unproject(x, y, 0), zoom: Math.min(9, clampZoom(Math.log2(ratio))) };
     }
-    refresh();
   }
   function inspectAt(x, y) {
     if (!hitFeatures) return null;
@@ -1453,6 +1498,7 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
   }
   const gestures = bindMapGestures(box, {
     getView: () => view, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM,
+    getBearing: () => bearing,
     onStart() { onGestureStart?.(); camera.start(view, aircraft); },
     onTap(x, y) {
       if (onWaypointTap?.(x, y, projectPoint)) {
@@ -1468,7 +1514,10 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
     },
     drawView(next) { fitOnResize = false; view = next; draw(); },
     settled() {
-      camera.settle(view, box.clientWidth, box.clientHeight);
+      // The gesture used the old bearing. Apply any turn received during it
+      // only after saving the aircraft's screen-space offset.
+      camera.settle(view, box.clientWidth, box.clientHeight, bearing);
+      updateHeading();
       centerOnAircraft();
       refresh();
       queueFollowZoom();
@@ -1490,6 +1539,15 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       preset = next || 'high';
       draw();
     },
+    setHeadingUp(next) {
+      if (headingUp === next) return;
+      gestures.finish();
+      headingUp = next;
+      if (!updateHeading(true)) return;
+      if (fitOnResize) fitRoute();
+      else centerOnAircraft();
+      refresh();
+    },
     setAircraft(next) {
       if (aircraft?.lat === next?.lat && aircraft?.lon === next?.lon && aircraft?.heading === next?.heading &&
           aircraft?.progress === next?.progress &&
@@ -1497,13 +1555,12 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       aircraft = next;
       if (!aircraft) camera.set(false);
       if (gestures.active) return;
+      const turned = updateHeading();
+      if (turned && fitOnResize) fitRoute();
       queueFollowZoom();
       centerOnAircraft();
       draw();
-      if (!camera.active) return;
-      const center = project(view.lat, view.lon, view.zoom);
-      const last = lastLayerView && project(lastLayerView.lat, lastLayerView.lon, view.zoom);
-      if (!last || Math.hypot(center.x - last.x, center.y - last.y) > Math.min(width, height) * .07) notifyView();
+      if ((camera.active || turned) && width && height && needsLayerRefresh()) notifyView();
     },
     setAircraftStyle(style) {
       aircraftStyle = style;
@@ -1601,18 +1658,16 @@ export function createChartMap({ box, base, canvas, panel, scale, onView, onTran
       directFix = target;
       if (!panel.hidden) draw();
     },
-    getView: () => ({ ...view }),
+    getView: currentView,
     getBounds() {
       const w = box.clientWidth || width, h = box.clientHeight || height;
       if (!w || !h) return null;
-      const c = project(view.lat, view.lon, view.zoom);
-      const nw = unproject(c.x - w / 2, c.y - h / 2, view.zoom);
-      const se = unproject(c.x + w / 2, c.y + h / 2, view.zoom);
-      const west = Math.max(-180, Math.min(180, ((nw.lon + 540) % 360) - 180));
-      const east = Math.max(-180, Math.min(180, ((se.lon + 540) % 360) - 180));
-      const north = Math.max(-85, Math.min(85, nw.lat));
-      const south = Math.max(-85, Math.min(85, se.lat));
-      return { west, south, east, north };
+      // The traffic endpoint expects wrapped longitudes even across the date line.
+      const { west, east, south, north } = bounds(0, w, h);
+      return {
+        west, east: east > 180 ? east - 360 : east,
+        south: Math.max(-85, Math.min(85, south)), north: Math.max(-85, Math.min(85, north)),
+      };
     },
     fit,
     refit() { if (fitOnResize) fit(); else draw(); },

@@ -988,7 +988,7 @@ export function readProcedureCatalog({ icao, side, runway = '' }, path) {
         optionalLegCols(transLegCols).replace(/, /gu, ', l.');
       for (const row of db.prepare(`
         SELECT t.approach_id, t.transition_id, UPPER(t.fix_ident) AS trans_name, ${legFields}
-        FROM approach a JOIN transition t USING (approach_id) JOIN transition_leg l USING (transition_id)
+        FROM approach a JOIN transition t USING (approach_id) LEFT JOIN transition_leg l USING (transition_id)
         WHERE a.airport_id = ? AND t.fix_ident <> ''
         ORDER BY t.approach_id, t.transition_id, l.transition_leg_id
       `).iterate(airport.airport_id)) {
@@ -1000,18 +1000,32 @@ export function readProcedureCatalog({ icao, side, runway = '' }, path) {
       }
     }
 
+    // A shared name can have multiple main paths. Keep the one belonging to each
+    // branch, in the same order as readChartProcedures, without extra SQLite reads.
+    function mergeBranches(group, field, id, main) {
+      const branches = group[field];
+      for (const { name, rows } of transByAppId.get(id)?.values() ?? []) {
+        if (Object.hasOwn(branches, name)) continue;
+        const legs = rows.map(leg => mapLeg(leg, false));
+        const located = legs.some(leg => leg.at);
+        if (!located && field === 'vias') continue;
+        branches[name] = located ? legs : [];
+        if (group.legs !== main.legs) (group.branchPaths ??= {})[name] = main;
+      }
+    }
+
     const isProc = row => row.type === 'GPS' && ['D', 'A'].includes(row.suffix);
     const targetSuffix = departures ? 'D' : 'A';
     const procGroups = new Map();
-    for (const row of appRows) {
-      if (!isProc(row) || row.suffix !== targetSuffix || !row.fix_ident) continue;
-      const name = String(row.fix_ident).trim().toUpperCase();
+    const procRows = appRows.filter(row => isProc(row) && row.suffix === targetSuffix && row.fix_ident).map(row => {
       const applicability = runwayName(row.runway || row.arinc_name);
       const served = appliesTo(applicability, allRunways);
-      if (normalizedRunway) {
-        if (!served.includes(normalizedRunway)) continue;
-      }
-      const matchScore = normalizedRunway ? (applicability === normalizedRunway ? 2 : 1) : (applicability === 'ALL' || !applicability ? 2 : 1);
+      const preferred = normalizedRunway ? applicability === normalizedRunway : applicability === 'ALL' || !applicability;
+      return { row, served, preferred };
+    }).sort((a, b) => Number(b.preferred) - Number(a.preferred));
+    for (const { row, served, preferred } of procRows) {
+      if (normalizedRunway ? !served.includes(normalizedRunway) : !preferred) continue;
+      const name = String(row.fix_ident).trim().toUpperCase();
       const rawLegs = mainLegsById.get(row.approach_id) ?? [];
       const mapped = rawLegs.map(leg => mapLeg(leg, false));
       const hasCoords = mapped.some(leg => leg.at);
@@ -1022,42 +1036,17 @@ export function readProcedureCatalog({ icao, side, runway = '' }, path) {
           runwayLink = { to: mapped[first].at, approximate: first > 0 };
         }
       }
-      const existing = procGroups.get(name);
-      if (!existing) {
-        procGroups.set(name, {
-          name,
-          kind: departures ? 'sid' : 'star',
-          score: matchScore,
-          runways: new Set(served),
-          legs: hasCoords ? mapped : [],
-          runwayLink,
-          transitions: {},
-        });
-      } else {
-        for (const r of served) existing.runways.add(r);
-        if (hasCoords && (!existing.legs.length || matchScore > existing.score)) {
-          existing.legs = mapped;
-          existing.score = matchScore;
-          existing.runwayLink = runwayLink;
-        }
-      }
+      const main = { legs: hasCoords ? mapped : [], ...(runwayLink ? { runwayLink } : {}) };
+      if (!procGroups.has(name)) procGroups.set(name, {
+        name, kind: departures ? 'sid' : 'star', runways: new Set(), ...main, transitions: {},
+      });
       const group = procGroups.get(name);
-      const transMap = transByAppId.get(row.approach_id);
-      if (transMap) {
-        for (const entry of transMap.values()) {
-          if (group.transitions[entry.name]) continue;
-          const tLegs = entry.rows.map(leg => mapLeg(leg, false));
-          if (tLegs.some(leg => leg.at)) group.transitions[entry.name] = tLegs;
-        }
-      }
+      for (const r of served) group.runways.add(r);
+      mergeBranches(group, 'transitions', row.approach_id, main);
     }
     const procedures = [...procGroups.values()]
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, kind, runways: rSet, legs, runwayLink, transitions }) => ({
-        name, kind, runways: [...rSet].sort(), legs,
-        ...(runwayLink ? { runwayLink } : {}),
-        transitions,
-      }));
+      .map(group => ({ ...group, runways: [...group.runways].sort() }));
 
     const approaches = [];
     if (!departures) {
@@ -1073,28 +1062,16 @@ export function readProcedureCatalog({ icao, side, runway = '' }, path) {
         const main = rawMain.map(leg => mapLeg(leg, false));
         const rawMissed = missedLegsById.get(row.approach_id) ?? [];
         const missed = rawMissed.map(leg => mapLeg(leg, true));
-        const existing = appGroups.get(label);
-        if (!existing) {
-          appGroups.set(label, {
-            label, type, suffix, runway: end,
-            ils: end && LOCALIZER_TYPES.has(type) ? ilsMeta.get(end) ?? null : null,
-            legs: main.some(l => l.at) ? main : [],
-            missed: missed.some(l => l.at) ? missed : [],
-            vias: {},
-          });
-        } else {
-          if (!existing.legs.length && main.some(l => l.at)) existing.legs = main;
-          if (!existing.missed.length && missed.some(l => l.at)) existing.missed = missed;
-        }
-        const group = appGroups.get(label);
-        const transMap = transByAppId.get(row.approach_id);
-        if (transMap) {
-          for (const entry of transMap.values()) {
-            if (group.vias[entry.name]) continue;
-            const vLegs = entry.rows.map(leg => mapLeg(leg, false));
-            if (vLegs.some(leg => leg.at)) group.vias[entry.name] = vLegs;
-          }
-        }
+        const path = {
+          legs: main.some(l => l.at) ? main : [],
+          missed: missed.some(l => l.at) ? missed : [],
+        };
+        if (!appGroups.has(label)) appGroups.set(label, {
+          label, type, suffix, runway: end,
+          ils: end && LOCALIZER_TYPES.has(type) ? ilsMeta.get(end) ?? null : null,
+          ...path, vias: {},
+        });
+        mergeBranches(appGroups.get(label), 'vias', row.approach_id, path);
       }
       approaches.push(...[...appGroups.values()].sort((a, b) =>
         (a.runway === null) - (b.runway === null) || (a.runway ?? '').localeCompare(b.runway ?? '') ||
@@ -1330,7 +1307,11 @@ export function readChartProcedures({ icao, side, runway, procedure, transition,
           if (runway && end && end !== runway) return false;
           const base = approachLabel(row.type, '', end);
           return approach === base || (runway && end === runway && approach === approachType(row.type));
-        }).sort((a, b) => String(b.suffix || '').localeCompare(String(a.suffix || '')));
+        });
+        // A short OFP type is only resolvable when the runway has one coded approach.
+        // Multiple database rows for the same label can still share named VIAs.
+        const labels = new Set(matches.map(row => approachLabel(row.type, row.suffix, runwayName(row.runway))));
+        if (labels.size > 1) matches = [];
       }
       let selection = matches[0];
       const explicitVia = via && via !== 'NONE';
