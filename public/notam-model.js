@@ -1,22 +1,13 @@
+import { htmlToText } from './html-text.js';
+
 const OFP_HEADER = /^[ \t]*(?:\[[ \t]*NOTAMS?[ \t]*\]|NOTAMS?|LIDO-NOTAM-BULLETIN INCLUDES[^\n]*)[ \t]*$/imu;
 const OFP_END = /^[ \t]*=*[ \t]*END OF (?:LIDO-)?NOTAM[- ]BULLETIN\b[^\n]*$/imu;
 const NEXT_SECTION = /^[ \t]*(?:\[[ \t]*[A-Z][^\]\n]*\]|CREW INFORMATION|ADDITIONAL BRIEFING DOCUMENTS)[ \t]*$/imu;
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—' };
 
 /** Keep just the published NOTAM section of the SimBrief OFP. */
 export function ofpNotamBriefing(html) {
   if (typeof html !== 'string') return null;
-  const text = html
-    .replace(/\r\n?/gu, '\n')
-    .replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, '')
-    .replace(/<br\b[^>]*>|<\/(?:pre|p|div|tr|h[1-6])\s*>/giu, '\n')
-    .replace(/<\/?[a-z][^>]*>/giu, '')
-    .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|ndash|mdash);/giu, (entity, name) => {
-      if (name[0] !== '#') return ENTITIES[name.toLowerCase()];
-      const code = name[1].toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-      return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-    })
-    .replace(/\u00a0/gu, ' ');
+  const text = htmlToText(html);
   const heading = OFP_HEADER.exec(text);
   if (!heading) return null;
   const tail = text.slice(heading.index + heading[0].length);

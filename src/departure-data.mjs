@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { htmlToText } from '../public/html-text.js';
 
-const HK_ATIS_URL = 'https://atis.cad.gov.hk/ATIS/ATISweb/atis.php';
-const US_ATIS_URL = 'https://atis.info/api/';
+const GURU_ATIS_URL = 'https://atis.guru/atis/';
 const VATSIM_URL = 'https://data.vatsim.net/v3/vatsim-data.json';
 const WEATHER_URL = 'https://aviationweather.gov/api/data/';
 function cacheFor(ttl, load) {
@@ -14,21 +14,28 @@ function cacheFor(ttl, load) {
   };
 }
 
-function hongKongReports(html) {
-  const reports = [];
-  for (const [, body] of html.matchAll(/<div\b[^>]*class=["']data_name_(?:dep|arr)["'][^>]*>([\s\S]*?)<\/div>/giu)) {
-    const text = body.replace(/<br\s*\/?>/giu, '\n').replace(/<[^>]*>/gu, '')
-      .replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').trim();
-    const header = text.match(/^VHHH\s+(DEP|ARR)\s+ATIS\s+([A-Z])\s+(\d{4})Z\b/u);
-    if (header) reports.push({ kind: header[1], code: header[2], time: `${header[3]}Z`, text });
+function guruReports(html, icao) {
+  // Blazor streams the actual cards after the initial "No ATIS" placeholder.
+  // METAR and TAF use the same .atis class, so check both headings.
+  const reports = new Map();
+  for (const card of html.split(/<h5\b[^>]*>/iu).slice(1)) {
+    const title = card.match(/^\s*(?:(Arrival|Departure|Combined)\s+)?(?:D-)?ATIS\s*<\/h5>/iu);
+    if (!title) continue;
+    const body = card.match(/<div\b[^>]*\bclass=["']atis["'][^>]*>([\s\S]*?)<\/div>/iu);
+    if (!body) continue;
+    const text = htmlToText(body[1]).replace(/^[ \t]+|[ \t]+$/gmu, '').trim();
+    const header = text.match(/^([A-Z0-9]{4})\s+(?:(ARR|DEP|COM)\s+)?(?:D-)?ATIS\b(?:\s+(?:INFO\s+)?([A-Z])\b)?/iu);
+    if (!header || header[1].toUpperCase() !== icao || text === header[0]) continue;
+    const heading = title[1]?.slice(0, 3).toUpperCase();
+    const prefix = header[2]?.toUpperCase();
+    if (heading && prefix && heading !== prefix) continue;
+    const direction = heading ?? prefix;
+    const kind = direction === 'DEP' || direction === 'ARR' ? direction : 'ATIS';
+    const time = text.match(/\b(?:[01]\d|2[0-3])[0-5]\dZ\b/iu)?.[0].toUpperCase();
+    const requestedAt = card.match(/<h6\b[^>]*>\s*(\d{4}-\d\d-\d\d \d\d:\d\d UTC)\s*<\/h6>/iu)?.[1];
+    reports.set(kind, { kind, code: header[3]?.toUpperCase(), time, requestedAt, text });
   }
-  return reports;
-}
-
-function usReports(data, icao) {
-  const kinds = { departure: 'DEP', arrival: 'ARR', combined: 'ATIS' };
-  return (Array.isArray(data) ? data : []).filter(report => report?.airport === icao && report.datis?.trim?.())
-    .map(report => ({ kind: kinds[report.type] ?? 'ATIS', code: report.code, time: /^\d{4}$/u.test(report.time) ? `${report.time}Z` : null, text: report.datis.trim() }));
+  return [...reports.values()];
 }
 
 function vatsimReports(data) {
@@ -47,12 +54,11 @@ function vatsimReports(data) {
   return index;
 }
 
-export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher, weatherDirectory,
-  hongKongAtis = process.env.AKIEFB_HK_ATIS === '1', usAtis = process.env.AKIEFB_US_ATIS === '1' } = {}) {
+export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher, weatherDirectory } = {}) {
   async function read(url, format, timeoutMs = 6500, get = fetcher) {
     const response = await get(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`Departure data HTTP ${response.status}`);
-    if (response.status === 204) return [];
+    if (response.status === 204) return format === 'text' ? '' : [];
     return response[format]();
   }
 
@@ -90,20 +96,13 @@ export function createDepartureData({ fetcher = fetch, weatherFetcher = fetcher,
     return result;
   }
   async function realAtis(icao) {
-    const hk = icao === 'VHHH';
-    if (!hk && !/^(?:K[A-Z0-9]{3}|P[AGH][A-Z0-9]{2}|TJ[A-Z0-9]{2}|TIS[A-Z0-9])$/u.test(icao)) {
-      return { reason: 'unsupported' };
-    }
-    if (!(hk ? hongKongAtis : usAtis)) {
-      return { reason: 'disabled', setting: hk ? 'AKIEFB_HK_ATIS' : 'AKIEFB_US_ATIS' };
-    }
+    if (!/^[A-Z0-9]{4}$/u.test(icao)) return { reason: 'unsupported' };
     // Auto and Real-world share a provider request, never a VATSIM fallback.
     if (!realByAirport.has(icao)) {
       if (realByAirport.size >= 50) realByAirport.delete(realByAirport.keys().next().value);
       realByAirport.set(icao, cacheFor(45_000, async () => {
-        const reports = hk ? hongKongReports(await read(HK_ATIS_URL, 'text'))
-          : usReports(await read(US_ATIS_URL + icao, 'json'), icao);
-        return reports.length ? { source: hk ? 'Hong Kong CAD' : 'ATIS.info · Real D-ATIS', reports } : { reason: 'empty' };
+        const reports = guruReports(await read(GURU_ATIS_URL + icao, 'text'), icao);
+        return reports.length ? { source: 'ATIS.guru', reports } : { reason: 'empty' };
       }));
     }
     try {

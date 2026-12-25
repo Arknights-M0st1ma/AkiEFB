@@ -192,14 +192,43 @@ test('the startup tip directs setup to the Windows Bridge and opens Bridge Statu
   tour.observe({ clientVersion: '1.0.0' });
   assert.equal(el('tour-version').textContent, 'v1.0.0');
   assert.match(el('tour-copy').textContent, /PC.*Bridge › Settings › Bridge Auto-Start.*MSFS or X-Plane.*Bridge Status/);
-  assert.equal(el('tour-next').textContent, 'Done');
-  el('tour-next').onclick();
+  assert.equal(el('tour-next').textContent, 'Next');
+  el('tour-skip').onclick();
   assert.ok(!dialog.open);
   assert.deepEqual(calls, []);
   el('settings-tour').onclick();
   el('tour-target').onclick();
   assert.deepEqual(calls, ['settings', 'simulator']);
   assert.ok(!dialog.open);
+});
+
+test('the ATIS tour opens each page at Real-world without changing the saved source', t => {
+  const { el, dialog } = fixture(t);
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  assert.equal(el('tour-version').textContent, 'v1.0.0');
+  el('tour-next').onclick();
+  for (const [view, side] of [['departure', 'dep'], ['arrival', 'arr']]) {
+    const calls = [];
+    const button = el(side + '-atis-source button[value="real"]');
+    el('.bottom-nav [data-view="' + view + '"]').click = () => calls.push(view);
+    button.scrollIntoView = () => calls.push('scroll');
+    button.focus = () => calls.push('focus');
+    if (view === 'arrival') {
+      el('settings-tour').onclick();
+      el('tour-next').onclick();
+      el('tour-next').onclick();
+      assert.match(el('tour-copy').textContent, /ARR.*Real-world.*arrival.*one report.*both pages/);
+      assert.equal(el('tour-next').textContent, 'Done');
+    } else {
+      assert.match(el('tour-copy').textContent, /DEP.*Real-world.*ATIS\.guru.*departure.*UTC/);
+    }
+    assert.ok(dialog.open);
+    el('tour-target').onclick();
+    assert.ok(!dialog.open);
+    assert.deepEqual(calls, [view, 'scroll', 'focus']);
+    assert.ok(!button.clicked);
+  }
 });
 
 test('orientation and layer highlights use their actual controls on ENROUTE replay', t => {

@@ -36,20 +36,52 @@ test('a provider failure can reuse the most recent airport report after restart'
   assert.equal(saved.taf, null);
 });
 
-test('official Hong Kong ATIS takes precedence and shows departure first', async () => {
-  const data = createDepartureData({ hongKongAtis: true, usAtis: false, fetcher: async url => {
-    assert.match(url, /cad\.gov\.hk/u);
-    return new Response('<div class="data_name_arr">VHHH ARR ATIS B 1504Z.<br>ARR RWY 07C.</div><div class="data_name_dep">VHHH DEP ATIS O 1506Z.<br>DEP RWY 07R.</div>');
+function card(title, body) {
+  return '<div class="card-body"><h5 class="card-title" data-toggle="tooltip">\n  ' + title + '\n</h5>' +
+    '<h6 class="card-subtitle mb-2 text-muted" title="Requested by example">2026-12-24 23:55 UTC</h6>' +
+    '<div class="atis">' + body + '</div></div>';
+}
+
+test('ATIS.guru reads the streamed airport cards and keeps the ATIS code, issue time and request date distinct', async () => {
+  const page = '<html><p>No ATIS available...</p></html><blazor-ssr><template>' +
+    card('Arrival ATIS', 'EHAM ARR ATIS A&#xA;2320Z&#xD;&#xA;&#x9;MAIN LANDING RWY 18 R.&#10;SECONDARY LANDING RWY 18 C.') +
+    card('Departure ATIS', 'EHAM DEP ATIS B&#xA;2330Z<br>MAIN DEPARTURE RWY 24.&#13;&#10;MAIN LANDING RWY 18 R.&#xA;A &amp; B.') +
+    card('METAR', 'METAR EHAM 242325Z') + card('TAF', 'TAF EHAM 242300Z') +
+    card('Departure ATIS', 'EBBR DEP ATIS Z 2320Z. Wrong airport.') + '</template></blazor-ssr>';
+  const requests = [];
+  const data = createDepartureData({ fetcher: async url => { requests.push(url); return new Response(page); } });
+  const result = await data.atis('EHAM', 'real');
+  assert.deepEqual(requests, ['https://atis.guru/atis/EHAM']);
+  assert.equal(result.source, 'ATIS.guru');
+  assert.deepEqual(result.reports, [
+    { kind: 'DEP', code: 'B', time: '2330Z', requestedAt: '2026-12-24 23:55 UTC',
+      text: 'EHAM DEP ATIS B\n2330Z\nMAIN DEPARTURE RWY 24.\nMAIN LANDING RWY 18 R.\nA & B.' },
+    { kind: 'ARR', code: 'A', time: '2320Z', requestedAt: '2026-12-24 23:55 UTC',
+      text: 'EHAM ARR ATIS A\n2320Z\nMAIN LANDING RWY 18 R.\nSECONDARY LANDING RWY 18 C.' },
+  ]);
+  assert.deepEqual(parseAtisExpectedRunways(result.reports, 'departure').runways, ['24']);
+  assert.deepEqual(parseAtisExpectedRunways(result.reports, 'arrival').runways, ['18R', '18C']);
+});
+
+test('one ATIS.guru broadcast stays available with its original heading and is cached per airport', async () => {
+  const requests = [];
+  const data = createDepartureData({ fetcher: async url => {
+    requests.push(url);
+    return new Response(url.endsWith('EICK')
+      ? card('Arrival ATIS', 'EICK ARR ATIS P&#xA;1500Z LDG RWY16. TKOF RWY16.') + card('METAR', 'METAR EICK 241500Z')
+      : card('ATIS', 'KJFK ATIS INFO M 1115Z. ARR RWY 22L. DEP RWY 22R.'));
   } });
-  const result = await data.atis('VHHH');
-  assert.equal(result.source, 'Hong Kong CAD');
-  assert.deepEqual(result.reports.map(report => report.kind), ['DEP', 'ARR']);
-  assert.match(result.reports[0].text, /1506Z\.\nDEP RWY 07R/u);
+  const cork = await data.atis('EICK', 'real');
+  const jfk = await data.atis('KJFK', 'real');
+  assert.deepEqual(cork.reports.map(r => [r.kind, r.code]), [['ARR', 'P']]);
+  assert.deepEqual(jfk.reports.map(r => [r.kind, r.code]), [['ATIS', 'M']]);
+  assert.deepEqual((await data.atis('EICK')).reports, cork.reports);
+  assert.deepEqual(requests, ['https://atis.guru/atis/EICK', 'https://atis.guru/atis/KJFK']);
 });
 
 test('VATSIM fallback uses matching live stations only', async () => {
   for (const age of [0, 600_000]) {
-    const data = createDepartureData({ hongKongAtis: false, usAtis: true, fetcher: async url => url.includes('atis.info') ? new Response('', { status: 404 }) :
+    const data = createDepartureData({ fetcher: async url => url.includes('atis.guru') ? new Response('', { status: 404 }) :
       Response.json({
         general: { update_timestamp: new Date(Date.now() - age).toISOString() },
         atis: [
@@ -65,65 +97,56 @@ test('VATSIM fallback uses matching live stations only', async () => {
   }
 });
 
-
-test('unapproved real-world ATIS feeds are not contacted', async () => {
+test('Auto and Real-world share one request while VATSIM stays independent', async () => {
   const requests = [];
-  const data = createDepartureData({ hongKongAtis: false, usAtis: false, fetcher: async url => {
+  const data = createDepartureData({ fetcher: async url => {
     requests.push(url);
-    return Response.json({ general: { update_timestamp: new Date().toISOString() }, atis: [
-      { callsign: 'VHHH_ATIS', atis_code: 'A', text_atis: ['Simulation report'] },
-    ] });
-  } });
-  assert.equal((await data.atis('VHHH')).source, 'VATSIM');
-  assert.equal((await data.atis('KJFK')).source, null);
-  assert.deepEqual(requests, ['https://data.vatsim.net/v3/vatsim-data.json']);
-});
-
-test('authorized US ATIS can be enabled independently', async () => {
-  const data = createDepartureData({ hongKongAtis: false, usAtis: true, fetcher: async url => {
-    assert.equal(url, 'https://atis.info/api/KJFK');
-    return Response.json([{ airport: 'KJFK', type: 'combined', code: 'A', time: '1200', datis: 'Test report' }]);
-  } });
-  assert.equal((await data.atis('KJFK')).source, 'ATIS.info · Real D-ATIS');
-});
-
-test('switching ATIS sources isolates reports and shares in-flight provider requests with Auto', async () => {
-  const requests = [];
-  const data = createDepartureData({ usAtis: true, fetcher: async url => {
-    requests.push(url);
-    if (url.includes('atis.info')) return Response.json([
-      { airport: 'KJFK', type: 'arrival', code: 'A', time: '1130', datis: 'ARR RWY 04R' },
-      { airport: 'KJFK', type: 'departure', code: 'C', time: '1145', datis: 'DEP RWY 04L' },
-      { airport: 'KORD', type: 'combined', code: 'X', datis: 'Wrong airport' },
-    ]);
+    if (url.includes('atis.guru')) return new Response(card('Departure ATIS', 'VHHH DEP ATIS D 1130Z. DEP RWY 07R.'));
     return Response.json({ general: { update_timestamp: new Date().toISOString() },
-      atis: [{ callsign: 'KJFK_ATIS', text_atis: ['DEP RWY 22L'] }] });
+      atis: [{ callsign: 'VHHH_ATIS', text_atis: ['DEP RWY 25L'] }] });
   } });
-  assert.equal((await data.atis('KJFK', 'vatsim')).source, 'VATSIM');
-  assert.equal(requests.length, 1);
-  const [real, auto] = await Promise.all([data.atis('KJFK', 'real'), data.atis('KJFK')]);
-  assert.deepEqual(real.reports.map(r => [r.kind, r.code, r.time]), [['DEP', 'C', '1145Z'], ['ARR', 'A', '1130Z']]);
+  assert.equal((await data.atis('VHHH', 'vatsim')).source, 'VATSIM');
+  assert.deepEqual(requests, ['https://data.vatsim.net/v3/vatsim-data.json']);
+  const [real, auto] = await Promise.all([data.atis('VHHH', 'real'), data.atis('VHHH')]);
+  assert.equal(real.source, 'ATIS.guru');
+  assert.equal(auto.source, real.source);
   assert.deepEqual(auto.reports, real.reports);
-  assert.equal((await data.atis('KJFK', 'vatsim')).reports[0].text, 'DEP RWY 22L');
-  assert.equal(requests.length, 2);
+  assert.equal((await data.atis('VHHH', 'vatsim')).reports[0].text, 'DEP RWY 25L');
+  assert.deepEqual(requests, ['https://data.vatsim.net/v3/vatsim-data.json', 'https://atis.guru/atis/VHHH']);
 });
 
-test('real mode explains provider availability without ever requesting simulation data', async () => {
+test('Real-world rejects invalid airports, missing reports and provider errors without requesting simulation data', async () => {
   const requests = [];
-  const data = createDepartureData({ usAtis: true, hongKongAtis: false, fetcher: async url => {
+  const data = createDepartureData({ fetcher: async url => {
     requests.push(url);
-    return url.endsWith('KJFK') ? Response.json([]) : new Response('', { status: 503 });
+    if (url.endsWith('ZZZZ')) return new Response('<p>No ATIS available...</p>' + card('TAF', 'TAF ZZZZ 241300Z'));
+    if (url.endsWith('KLAX')) return new Response(null, { status: 204 });
+    if (url.endsWith('EGLL')) return new Response(card('Arrival ATIS', ' ') + card('ATIS', 'No ATIS available...') +
+      card('Departure ATIS', 'EGLL DEP ATIS B') + card('Arrival ATIS', 'EGLL DEP ATIS B 1200Z. DEP RWY 27L.'));
+    return new Response('', { status: 503 });
   } });
-  const disabled = await data.atis('VHHH', 'real');
-  assert.equal(disabled.reason, 'disabled');
-  assert.equal(disabled.setting, 'AKIEFB_HK_ATIS');
-  for (const [icao, reason] of [['EGLL', 'unsupported'], ['KJFK', 'empty'], ['KSFO', 'offline']]) {
+  for (const [icao, reason] of [['../?', 'unsupported'], ['ZZZZ', 'empty'], ['KLAX', 'empty'], ['EGLL', 'empty'], ['KSFO', 'offline']]) {
     const result = await data.atis(icao, 'real');
     assert.equal(result.source, null);
     assert.equal(result.reason, reason);
     assert.deepEqual(result.reports, []);
   }
-  assert.deepEqual(requests, ['https://atis.info/api/KJFK', 'https://atis.info/api/KSFO']);
+  assert.deepEqual(requests, ['ZZZZ', 'KLAX', 'EGLL', 'KSFO'].map(icao => 'https://atis.guru/atis/' + icao));
+});
+
+test('a VATSIM fallback in Auto never leaks into Real-world when the airport has no ATIS', async () => {
+  const requests = [];
+  const data = createDepartureData({ fetcher: async url => {
+    requests.push(url);
+    if (url.includes('atis.guru')) return new Response('<em>No ATIS available...</em>');
+    return Response.json({ general: { update_timestamp: new Date().toISOString() },
+      atis: [{ callsign: 'EHAM_ATIS', text_atis: ['Simulation report'] }] });
+  } });
+  assert.equal((await data.atis('EHAM')).source, 'VATSIM');
+  const real = await data.atis('EHAM', 'real');
+  assert.equal(real.reason, 'empty');
+  assert.deepEqual(real.reports, []);
+  assert.deepEqual(requests, ['https://atis.guru/atis/EHAM', 'https://data.vatsim.net/v3/vatsim-data.json']);
 });
 
 test('pasted real-world reports preserve the text and supply the correct runway and information code', () => {
