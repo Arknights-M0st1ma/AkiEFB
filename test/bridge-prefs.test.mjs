@@ -97,6 +97,7 @@ test('native Bridge preferences and startup update probe', async t => {
         '/r:' + join(wpfDir, 'WindowsBase.dll'),
         source('tools/bridge/AkiEFBBridge.cs'),
         source('tools/bridge/MsfsAutoStart.cs'),
+        source('tools/bridge/XPlaneAutoStart.cs'),
         source('tools/bridge/NativeAudio.cs'),
         source('tools/bridge/GitHubLogin.cs'),
         source('tools/bridge/Navdata.cs'),

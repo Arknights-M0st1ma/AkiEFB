@@ -41,6 +41,10 @@ namespace AkiEFB.Bridge
                 Assert(!plain.AutoStart && !plain.Minimized, "Default launch options should be false");
                 BridgeLaunchOptions autoMin = BridgeLaunchOptions.Parse(new[] { "--autostart", "--minimized" });
                 Assert(autoMin.AutoStart && autoMin.Minimized, "Expected --autostart --minimized to parse true");
+                Assert(autoMin.DefaultSimulator == "msfs2024", "Existing exe.xml entries must keep the MSFS default");
+                Assert(BridgeLaunchOptions.Parse(new[] { "--xplane" }).DefaultSimulator == null, "Manual launch should keep its usual default");
+                BridgeLaunchOptions xp = BridgeLaunchOptions.Parse(new[] { "--autostart", "--minimized", "--xplane" });
+                Assert(xp.Minimized && xp.AutoStart && xp.DefaultSimulator == "xplane", "X-Plane must not default to MSFS");
                 BridgeLaunchOptions altCase = BridgeLaunchOptions.Parse(new[] { "-AUTOSTART", "-Minimized" });
                 Assert(altCase.AutoStart && altCase.Minimized, "Expected case-insensitive single-dash flags to parse true");
                 Console.WriteLine("PASS: CLI launch option parsing");
@@ -81,6 +85,7 @@ namespace AkiEFB.Bridge
                 var freshDoc = new XmlDocument();
                 freshDoc.Load(sim24.ExeXmlPath);
                 Assert(freshDoc.DocumentElement.Name == "SimBase.Document", "Root must be SimBase.Document");
+                Assert(freshDoc.DocumentElement.GetAttribute("Type") == "Launch", "MSFS launch document type");
                 XmlNodeList addons = freshDoc.SelectNodes("//Launch.Addon");
                 Assert(addons.Count == 1, "Expected 1 Launch.Addon in fresh exe.xml");
                 Assert(addons[0]["Name"].InnerText == "AkiEFB Bridge", "Unexpected Name");
@@ -90,6 +95,39 @@ namespace AkiEFB.Bridge
                 Assert(addons[0]["CommandLine"].InnerText == "--autostart --minimized", "Unexpected CommandLine");
                 Assert(addons[0]["NewConsole"].InnerText == "False", "Unexpected NewConsole");
                 Console.WriteLine("PASS: fresh exe.xml creation (UTF-8 no BOM, Unicode path)");
+
+                // Older Bridge builds created SimConnect documents. A correct path alone
+                // does not mean that MSFS will launch that entry automatically.
+                freshDoc.DocumentElement.SetAttribute("Type", "SimConnect");
+                freshDoc.Save(sim24.ExeXmlPath);
+                MsfsAutoStart.InspectInto(sim24, currentExe);
+                Assert(sim24.State == MsfsEntryState.NeedsRepair, "Legacy header needs repair");
+                MsfsAutoStart.Enable(sim24, currentExe);
+                freshDoc.Load(sim24.ExeXmlPath);
+                Assert(freshDoc.DocumentElement.GetAttribute("Type") == "Launch", "Repair the old header");
+                freshDoc.SelectSingleNode("//Launch.Addon/ManualLoad").InnerText = "True";
+                freshDoc.SelectSingleNode("//Launch.Addon/CommandLine").InnerText = "";
+                freshDoc.Save(sim24.ExeXmlPath);
+                MsfsAutoStart.InspectInto(sim24, currentExe);
+                Assert(sim24.State == MsfsEntryState.NeedsRepair, "Manual or incomplete entry needs repair");
+                MsfsAutoStart.Enable(sim24, currentExe);
+                Assert(sim24.State == MsfsEntryState.Enabled, "Repair should produce an enabled entry");
+                foreach (string flag in new[] { "Disabled", "Launch.ManualLoad" })
+                {
+                    freshDoc.Load(sim24.ExeXmlPath);
+                    freshDoc.DocumentElement[flag].InnerText = "True";
+                    freshDoc.Save(sim24.ExeXmlPath);
+                    string blocked = File.ReadAllText(sim24.ExeXmlPath);
+                    MsfsAutoStart.InspectInto(sim24, currentExe);
+                    Assert(sim24.LaunchBlock != null, "Must surface global launch restrictions");
+                    bool refused = false;
+                    try { MsfsAutoStart.Enable(sim24, currentExe); }
+                    catch (InvalidDataException) { refused = true; }
+                    Assert(refused && File.ReadAllText(sim24.ExeXmlPath) == blocked, "Do not change global launch restrictions");
+                    freshDoc.DocumentElement[flag].InnerText = "False";
+                    freshDoc.Save(sim24.ExeXmlPath);
+                }
+                Console.WriteLine("PASS: launch repair and global settings protection");
 
                 // 4. Preserve existing third-party add-ons, comments, root Type="Launch", create .bak, idempotent enable/disable
                 MsfsInstallation sim20 = detected[3];

@@ -32,6 +32,7 @@ test('native MSFS exe.xml auto-start management and launch options', t => {
       assert.match(output, /PASS: CLI launch option parsing/u);
       assert.match(output, /PASS: edition detection across MSFS 2020 & 2024/u);
       assert.match(output, /PASS: fresh exe\.xml creation/u);
+      assert.match(output, /PASS: launch repair and global settings protection/u);
       assert.match(output, /PASS: third-party preservation, backup creation, and idempotent enable\/disable/u);
       assert.match(output, /PASS: stale-path detection and safe auto-heal/u);
       assert.match(output, /PASS: malformed XML non-destructive protection/u);

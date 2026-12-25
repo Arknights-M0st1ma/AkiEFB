@@ -8,6 +8,13 @@
 
 The archive includes the Windows runtime and the launcher. Keep the extracted directory together. Navigation data is not included, because the AIRAC cycle changes every 28 days.
 
+**Start Bridge with a simulator (optional).** Open `AkiEFBBridge.exe` once and accept the current agreement. In **Settings → Bridge Auto-Start**, turn on the installations you use. Next time you launch one, look for Bridge in the Windows tray. It starts the service without opening a browser. Your saved simulator selection still applies.
+
+- **MSFS 2020 or 2024** — If your installation is missing, run MSFS once and reopen Bridge Settings. Bridge backs up `exe.xml` before editing the AkiEFB entry and leaves global launch restrictions intact.
+- **X-Plane 12** — Use **Find X-Plane…** to select `X-Plane.exe` if needed. The switch installs the AkiEFB Bridge plug-in for that copy. Allow the plug-in in X-Plane's Plugin Manager.
+
+After moving Bridge, use **Repair** if prompted. To remove an integration, close the simulator and turn its switch off. To stop the current Bridge session, choose **Exit** from its tray menu.
+
 Open **DASH → DOCS** in the browser on the Windows host. Select **Sign in for cloud manuals** to open the authorization window in AkiEFB Bridge. **Voice packs** in the launcher uses the same GitHub session. Enter the device code on GitHub using an account with read access to `JapanCoastGuard114514/AkiEFB-manuals`. Check **Remember me on this PC** to restore the session on demand next time. **Sign out** clears access to the private resources and the saved sign-in.
 
 DOCS reads private GitHub Release PDFs as needed and caches opened manuals in `.local/manuals-cache/`

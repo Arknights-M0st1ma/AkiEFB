@@ -127,14 +127,16 @@ Open **DEP → De-icing** or jump directly from a ground icing alert ([docs/port
 - **Automated Cabin PA (16 Voice Pack Presets)**: Starts in `AUTO` once connected, automatically matches an installed voice pack to the imported OFP airline & route (with per-flight override), plays natively in-process inside `AkiEFBBridge.exe` (WPF `MediaPlayer`, zero external PowerShell windows), supports shuffled boarding/arrival playlists, and prioritizes landing announcements over music ([docs/aircraft-cabin.md](docs/aircraft-cabin.md)).
 - **Local & Optional Encrypted Cloud Backups**: Export/restore preferences, display profiles (up to 12 paired tablet browsers), bookmarks, and OPS history via `.akiefb` archives in **Settings → Backup**, or connect an optional operator-hosted encrypted Cloud backup service ([cloud/README.md](cloud/README.md)).
 
-### 5. Desktop Bridge & MSFS Auto-Start (`AkiEFBBridge.exe`)
-- **MSFS 2020 & 2024 `exe.xml` Auto-Start**: Built-in **Settings → MSFS AUTO-START** card detects installed **MSFS 2024** and **MSFS 2020** (both **MS Store** and **Steam**) via `UserCfg.opt` / `exe.xml` and manages `<Launch.Addon>` entries idempotently:
-  - Preserves all third-party add-ons (FSUIPC, GSX, FSLTL, etc.), comments, and root attributes; saves an `exe.xml.akiefb.bak` backup; writes atomically in UTF-8 without BOM; refuses to overwrite malformed XML; and detects/heals stale paths across moved folders.
-  - Launches silently into the system tray (`--autostart --minimized`) without stealing simulator focus, exits silently if an instance is already running, defers recovery/update modals while in the tray, and leaves your saved simulator preference untouched.
+### 5. Desktop Bridge & simulator auto-start (`AkiEFBBridge.exe`)
+
+In the Windows launcher, open **Settings → Bridge Auto-Start**. Turn on each simulator installation that should start Bridge in the Windows tray. The next launch starts the service without opening a browser, changing your saved simulator choice or bringing an existing Bridge window to the front.
+
+- **MSFS 2020 and 2024** — Bridge detects Microsoft Store and Steam installations. It backs up `exe.xml` as `exe.xml.akiefb.bak` and manages its own launch entry. Use **Repair** if the path or launch settings need updating.
+- **X-Plane 12** — If your copy is missing, click **Find X-Plane…** and select `X-Plane.exe`. Enabling the switch installs a small startup plug-in under `Resources/plugins/AkiEFBBridge`. Close X-Plane and turn off the switch to remove it.
 - **Incremental Range Auto-Updates & Upgrade Resilience**: Downloads only changed files via HTTP Range requests with SHA-256 verification and automatic mirror/full-ZIP fallbacks ([docs/updates.md](docs/updates.md)), preserves `.local/` and `%LOCALAPPDATA%\AkiEFB\` (including DPAPI-encrypted GitHub credentials), and prompts open iPad/browser tabs with a one-tap **Reload Now** banner whenever Bridge updates.
 
 <p align="center">
-  <img src="docs/screenshots/bridge-msfs-autostart.png" alt="AkiEFBBridge Settings tab showing the MSFS AUTO-START card with MSFS 2024 and MSFS 2020 toggles" width="380" />
+  <img src="docs/screenshots/bridge-msfs-autostart.png" alt="Bridge Settings showing separate auto-start switches for MSFS 2024 and X-Plane 12" width="380" />
 </p>
 
 <details>
@@ -157,8 +159,8 @@ Open **DEP → De-icing** or jump directly from a ground icing alert ([docs/port
 | Simulator | Connection | Telemetry, Radio & Auto-Start Scope |
 | :--- | :--- | :--- |
 | **MSFS 2024** (MS Store & Steam) | Bundled native SimConnect collector (`runtime/msfs/AkiEFBMSFS.exe`) | Live state, fuel/weight, icing, OOOI, per-frame touchdown sampling, opt-in `COM1 STBY` tuning, `exe.xml` auto-start |
-| **MSFS 2020** (MS Store & Steam) | `exe.xml` auto-start via `AkiEFBBridge.exe` (SimConnect worker) | `exe.xml` auto-start integration (`MSFS AUTO-START` card) & SimConnect bridge |
-| **X-Plane 12** (`12.1.1+`) | Local Web API (WebSocket with REST fallback, port `8086`) | Live state, fuel/weight, icing, OOOI, flight events, opt-in `COM1 STBY` tuning |
+| **MSFS 2020** (MS Store & Steam) | `exe.xml` auto-start via `AkiEFBBridge.exe` (SimConnect worker) | `exe.xml` auto-start integration (`BRIDGE AUTO-START` card) & SimConnect bridge |
+| **X-Plane 12** (`12.1.1+`) | Local Web API (WebSocket with REST fallback, port `8086`) | Live state, fuel/weight, icing, OOOI, flight events, opt-in `COM1 STBY` tuning, optional Bridge startup plug-in |
 
 </details>
 
@@ -176,16 +178,14 @@ The portable `win64` ZIP bundles `AkiEFBBridge.exe`, the Node.js runtime, `AkiEF
 3. Double-click **`AkiEFBBridge.exe`** and accept the first-launch User Agreement.
 4. In Bridge **Settings → Accounts**, enter your **SimBrief Pilot ID** (and optional **VATSIM CID** to filter out ownship traffic).
 5. In Bridge **Settings → Simulator**, pick **MSFS 2024** or **X-Plane**.
-6. *(Optional)* In Bridge **Settings → MSFS AUTO-START**, toggle your detected **MSFS 2024 / MSFS 2020 (MS Store or Steam)** installation ON to start Bridge minimized in the system tray whenever MSFS launches.
+6. *(Optional)* In the Windows launcher, open **Settings → Bridge Auto-Start** and turn on MSFS or X-Plane to start Bridge in the tray with that simulator.
 7. *(Optional)* In Bridge **Settings → NAVDATA**, import your Little Navmap AIRAC database (`.tar.xz` or `little_navmap_navigraph.sqlite`). AkiEFB does not bundle proprietary navdata, manuals, or audio packs.
 8. Open `http://localhost:4173` on your PC or scan the launcher's QR code from your iPad (*Tip*: in iPad Safari, tap **Share → Add to Home Screen** for full-screen mode).
 
 See [docs/portable.md](docs/portable.md) for the complete portable setup guide.
 
 ### Path B: Local Development & Build
-AkiEFB uses native ES modules with **zero runtime npm dependencies** and compiles the C# WinForms launcher using Windows' built-in `.NET Framework 4.x` (`csc.exe`).
-
-- **Prerequisites**: [Node.js](https://nodejs.org/) `22.13+` and Windows `.NET Framework 4.x` (`csc.exe`, built into Windows).
+AkiEFB uses native ES modules with **zero runtime npm dependencies**. For a local build, install [Node.js](https://nodejs.org/) 22.13 or newer, PowerShell 7, and Visual Studio Build Tools with **Desktop development with C++** (x64) and a Windows SDK. The build uses Windows' .NET Framework 4.x compiler for the Bridge and MSVC for its embedded X-Plane plug-in.
 
 ```powershell
 # 1. Clone the repository
@@ -200,6 +200,7 @@ npm test
 
 # Optional: test silent tray-minimized auto-start mode
 ./AkiEFBBridge.exe --autostart --minimized
+./AkiEFBBridge.exe --autostart --minimized --xplane
 ```
 
 To stage and package a full portable Windows release archive locally (provision `runtime/node.exe` once via `./tools/bridge/fetch-node.ps1`):
@@ -238,7 +239,7 @@ AkiEFB/
 ├── src/                    # Backend services (52 ESM modules: telemetry, OOOI, navdata, SimBrief, VATSIM, radar, Cabin PA, backups)
 ├── scripts/                # HTTP/SSE entry server (server.mjs), SimBrief CLI, Range updater
 ├── tools/
-│   ├── bridge/             # AkiEFBBridge.exe C# source (13 .cs files: tray UI, MsfsAutoStart, NativeAudio, Updates, GitHubLogin)
+│   ├── bridge/             # C# tray launcher, simulator auto-start and native X-Plane startup plug-in
 │   ├── msfs/               # Native C++ SimConnect telemetry & COM1 worker (AkiEFBMSFS.exe)
 │   └── release/            # Portable win64 build, internal manifest generator & release planner
 ├── cloud/                  # Optional standalone operator-hosted encrypted Cloud backup service
