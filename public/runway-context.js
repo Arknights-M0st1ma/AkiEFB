@@ -128,6 +128,8 @@ export function parseAtisExpectedRunways(reportsOrText, side, publishedRunways =
 
   for (const report of ordered) {
     const clauses = report.text.replace(/\b(RW?YS?|RUNWAYS?)(?=\d)/giu, '$1 ')
+      // EHAM D-ATIS separates the runway from its suffix, e.g. "RWY 18 R".
+      .replace(/\b(RW?YS?|RUNWAYS?)\s+([0-3]?\d)[ \t]+([LCR])\b/giu, '$1 $2$3')
       .split(/[.;\n]+|,\s*(?=EXPECT\b|(?:RW?YS?|RUNWAYS?)\s+\d{1,2}[LCR]?\s+(?:CLSD|CLOSED|IN\s+USE)\b)/iu)
       .map(s => s.trim()).filter(Boolean);
     let reportMatched = false;

@@ -45,9 +45,13 @@ Clearance fields remain editable when no navigation database is installed.
 
 Choose a source under **Airport ATIS** on DEP and ARR. Each page remembers its own choice.
 
-- **Auto** tries an enabled real-world feed first, then VATSIM.
+- **Auto** checks ATIS.guru first, then VATSIM if no real-world report is available.
 - **VATSIM** shows simulation reports only.
-- **Real-world** uses Hong Kong CAD for VHHH or ATIS.info for covered US airports. The Windows host must [enable the relevant feed](third-party-apis.md#real-world-atis) with the provider's permission. If no applicable report is available, paste one and select **Use report**. **Clear** checks the feed again.
+- **Real-world** uses [ATIS.guru](third-party-apis.md#real-world-atis) only. If there is no report, paste one and select **Use report**. **Clear** checks the feed again.
+
+At airports with separate broadcasts, such as [Amsterdam (EHAM)](https://atis.guru/atis/EHAM), DEP shows the departure report and ARR shows the arrival report. If the airport has only one report, both pages show it with its original label.
+
+Check the **Requested** date and time in UTC. ATIS.guru collects messages when aircraft request them, so the latest available report can be from an earlier day. The time ending in **Z** comes from the broadcast.
 
 The report supplies the suggested ATIS letter and expected runways. Your typed clearance stays intact. A pasted report stays on this page until you clear it, change source or flight, or reload the page.
 

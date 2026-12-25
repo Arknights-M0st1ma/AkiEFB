@@ -8,7 +8,7 @@ import { readArrivalNavdata } from '../src/navdata.mjs';
 import { parseSimBrief } from '../src/simbrief.mjs';
 import {
   arrivalKey, metarWind, reportWind, tafWindAt, windComponents, componentText, reportQnh,
-  holdFlowPerMinute, diversionRows, arrivalAtisOrder, runwayApproaches, arrivalChecks,
+  holdFlowPerMinute, diversionRows, runwayApproaches, arrivalChecks,
 } from '../public/arrival-model.js';
 
 test('reads METAR wind groups in knots, metres per second and km/h', () => {
@@ -91,10 +91,7 @@ test('diversion rows follow MDF = alternate fuel + final reserve and hold at the
   assert.deepEqual(diversionRows(null), []);
 });
 
-test('orders ATIS for arrival and keys saved entries to one flight plan', () => {
-  const reports = [{ kind: 'DEP', code: 'K' }, { kind: 'ARR', code: 'B' }, { kind: 'ATIS', code: 'C' }];
-  assert.deepEqual(arrivalAtisOrder(reports).map(report => report.kind), ['ARR', 'ATIS', 'DEP']);
-  assert.deepEqual(reports.map(report => report.kind), ['DEP', 'ARR', 'ATIS'], 'input left untouched');
+test('keys saved arrival entries to one flight plan', () => {
   const plan = { generatedUnix: 1, release: '2', flight: { airline: { callsign: 'CPA840' }, origin: 'VHHH', destination: 'KJFK', route: 'DCT', arrivalRunway: '04L', star: 'PUCKY1' }, planned: { times: { offBlockUnix: 5 } } };
   assert.match(arrivalKey(plan, '1'), /^akiefb-arrival-v1:/u);
   assert.notEqual(arrivalKey(plan, '1'), arrivalKey({ ...plan, release: '3' }, '1'));

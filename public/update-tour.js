@@ -2,6 +2,10 @@
 const highlights = [
   { selector: '#settings', label: 'Bridge Status', action: 'simulator',
     text: 'On your PC, open AkiEFB Bridge › Settings › Bridge Auto-Start. Turn on MSFS or X-Plane to start Bridge in the tray. Tap here to check Bridge Status.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS', reveal: '#dep-atis-source button[value="real"]',
+    text: 'On DEP, select Real-world under Airport ATIS to see the ATIS.guru departure broadcast. Check the UTC date and time.' },
+  { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS', reveal: '#arr-atis-source button[value="real"]',
+    text: 'On ARR, select Real-world for the arrival broadcast. If the airport has just one report, both pages show it.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -120,10 +124,15 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
     start();
   };
   target.onclick = () => {
-    const { control, action } = steps[index];
+    const { control, action, reveal } = steps[index];
     close(true);
     control.focus({ preventScroll: true });
     if (action !== 'map-sources' || control !== $('chart-layers-toggle')) control.click();
+    if (reveal) {
+      const field = document.querySelector(reveal);
+      field?.scrollIntoView({ block: 'center' });
+      field?.focus({ preventScroll: true });
+    }
     if (action === 'enroute' && $('chart-view').hidden) $('gm-chart').click();
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
     if (action === 'chart-heading' && control !== $('chart-heading')) {

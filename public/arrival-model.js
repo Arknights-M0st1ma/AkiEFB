@@ -119,12 +119,6 @@ export function diversionRows(plan, { efob = null, landingUnix = null } = {}) {
   });
 }
 
-/** Arrival ATIS first, then combined, then departure. */
-export function arrivalAtisOrder(reports) {
-  const order = { ARR: 0, ATIS: 1, DEP: 2 };
-  return [...(reports ?? [])].sort((a, b) => (order[a.kind] ?? 1) - (order[b.kind] ?? 1));
-}
-
 /** Approaches for a runway, or every approach when no runway is chosen. */
 export function runwayApproaches(approaches, runway) {
   return (approaches ?? []).filter(approach => !runway || approach.runway === runway || !approach.runway);

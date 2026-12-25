@@ -288,7 +288,7 @@ node --test test/deice-model.test.mjs
 | [docs/enroute.md](docs/enroute.md) | Enroute diversion airport screening and nominated alternates |
 | [docs/log-page.md](docs/log-page.md) | Waypoint tracking and revised fuel/time estimates |
 | [docs/realtime-aircraft-otp.md](docs/realtime-aircraft-otp.md) | Real-time telemetry fields, [X-Plane DataRefs](docs/xplane-integration.md), and [live testing](docs/xplane-live-test.md) |
-| [docs/third-party-apis.md](docs/third-party-apis.md) | External API terms, provider references, and ATIS opt-in flags |
+| [docs/third-party-apis.md](docs/third-party-apis.md) | External API terms, provider references, and ATIS coverage |
 
 </details>
 

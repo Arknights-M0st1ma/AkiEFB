@@ -11,7 +11,7 @@ Open **ARR** from the bottom navigation or select the **Airport** heading on DAS
 | Runways | Landing runway ends and wind components. Select a runway for LDA, width, true heading, threshold elevation, displacement and ILS details. | Navigraph database and METAR or TAF |
 | Approaches | Procedures for the selected or planned runway, including ILS or LOC frequency, magnetic course, available glide slope and initial transitions. Select one to fill APP. | Navigraph database |
 | Weather | Live METAR, TAF and forecast groups valid at ETA, with cached or OFP reports as fallbacks | NOAA Aviation Weather Center, sharing the DEP and WX cache |
-| Airport ATIS | Arrival first, then combined and departure broadcasts | [Choose Auto, VATSIM or Real-world](reference.md#atis-sources) separately from DEP. Paste a report when a real-world feed is unavailable. |
+| Airport ATIS | Arrival broadcast or the airport’s only report | [Choose Auto, VATSIM or Real-world](reference.md#atis-sources) separately from DEP. Paste a report when a real-world feed is unavailable. |
 | Diversion | Destination EFOB, MDF, Hold, Time and ETA for each alternate, final reserve, landing weight and margin to MLW | OFP, with EFOB and Hold revised when LOG checks are available |
 | Airport Brief | Elevation, transition altitude and level, magnetic variation, and ATIS, APP, DIR, TWR and GND frequencies | Navigraph database |
 

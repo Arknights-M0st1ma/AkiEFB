@@ -1,5 +1,3 @@
-import { arrivalAtisOrder } from './arrival-model.js';
-
 export function pastedAtis(text, kind) {
   const code = text.match(/\b(?:ATIS(?:\s+INFO)?|INFO(?:RMATION)?)\s+([A-Z])\b/iu)?.[1]?.toUpperCase();
   const time = text.match(/\b(?:[01]\d|2[0-3])[0-5]\dZ\b/iu)?.[0]?.toUpperCase();
@@ -22,20 +20,23 @@ export function bindAirportAtis(side, onReports, refreshPage) {
   function show(reports, message, error = false) {
     status.textContent = message;
     status.dataset.error = String(error);
-    const ordered = side === 'arr' ? arrivalAtisOrder(reports) : reports;
-    const applicable = ordered.find(report => report.kind === kind || report.kind === 'ATIS');
+    // A single broadcast can be filed under either heading. Keep its original label.
+    const applicable = reports.length === 1 ? reports[0]
+      : reports.find(report => report.kind === kind) ?? reports.find(report => report.kind === 'ATIS');
+    const visible = applicable ? [applicable] : [];
     field.placeholder = applicable?.code ?? '';
     entry.hidden = !airport || source !== 'real' || !!applicable || !message;
-    list.replaceChildren(...ordered.map(report => {
+    list.replaceChildren(...visible.map(report => {
       const article = document.createElement('article');
       const heading = document.createElement('small');
       const body = document.createElement('pre');
-      heading.textContent = [report.kind, report.code, report.time].filter(Boolean).join(' · ');
+      heading.textContent = [report.kind, report.code, report.time, report.requestedAt && 'Requested ' + report.requestedAt]
+        .filter(Boolean).join(' · ');
       body.textContent = report.text;
       article.append(heading, body);
       return article;
     }));
-    onReports(ordered);
+    onReports(visible);
   }
 
   function reset() {
