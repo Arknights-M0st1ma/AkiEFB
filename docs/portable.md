@@ -8,7 +8,7 @@
 
 The archive includes the Windows runtime and the launcher. Keep the extracted directory together. Navigation data is not included, because the AIRAC cycle changes every 28 days.
 
-**Start Bridge with a simulator (optional).** Open `AkiEFBBridge.exe` once and accept the current agreement. In **Settings → Bridge Auto-Start**, turn on the installations you use. Next time you launch one, look for Bridge in the Windows tray. It starts the service without opening a browser. Your saved simulator selection still applies.
+**Start Bridge with a simulator (optional).** After installing or updating to a new agreement, open `AkiEFBBridge.exe` manually and review the terms. Auto-start waits until you accept them. In **Settings → Bridge Auto-Start**, turn on the installations you use. Next time you launch one, look for Bridge in the Windows tray. It starts the service without opening a browser. Your saved simulator selection still applies.
 
 - **MSFS 2020 or 2024** — If your installation is missing, run MSFS once and reopen Bridge Settings. Bridge backs up `exe.xml` before editing the AkiEFB entry and leaves global launch restrictions intact.
 - **X-Plane 12** — Use **Find X-Plane…** to select `X-Plane.exe` if needed. The switch installs the AkiEFB Bridge plug-in for that copy. Allow the plug-in in X-Plane's Plugin Manager.
@@ -60,4 +60,4 @@ Sources include [FAA Winter 2026–27 HOT Guidelines, Tables 1, 20, 32, 33, 57, 
 - [ENROUTE diversion screening](docs/enroute.md)
 - [MAP airport ground map](docs/ground-map.md)
 
-For flight simulation only. Navigation packages, voice packs and flight manuals are not part of this archive. AkiEFB's original source code is licensed under the [MIT License](docs/LICENSE); third-party components and assets retain their own terms. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [external API terms](docs/third-party-apis.md).
+For flight simulation only. Navigation packages, voice packs and flight manuals are not part of this archive. AkiEFB's original source code is covered by the [MIT + NO CLAUDE License (MITNC-1.0)](docs/LICENSE). Third-party components and assets retain their own terms. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) and [external API terms](docs/third-party-apis.md).
