@@ -195,17 +195,16 @@ namespace AkiEFB.Bridge
         static readonly string[] TabNames = { "Status", "Voice packs", "Manuals", "Settings", "About" };
         static readonly string ReleaseUrl = "https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest";
 
-        readonly bool _autoStart;
+        readonly string _startupSimulator;
         bool _startHidden;
         bool _servicesStarted;
-        List<MsfsInstallation> _msfsInstalls = new List<MsfsInstallation>();
-        readonly float[] _msfsToggle = new float[4];
-        string _msfsMessage = "";
-        bool _msfsMessageOk;
-        const int MsfsToggleBase = 26;
-        const int MsfsSyncBase = 30;
+        List<StartupRow> _startupRows = new List<StartupRow>();
+        string _startupMessage = "";
+        bool _startupError;
+        const int FindXPlaneId = 26;
+        const int StartupBase = 27; // A toggle and an optional repair button per installation.
         // Animation state: per-control hover easing plus window transitions.
-        readonly float[] _hot = new float[34];
+        float[] _hot = new float[StartupBase];
         System.Windows.Forms.Timer _animTimer;
         int _animMode;
         DateTime _animStart;
@@ -217,7 +216,7 @@ namespace AkiEFB.Bridge
 
         public BridgeForm(BridgeLaunchOptions launch)
         {
-            _autoStart = launch != null && launch.AutoStart;
+            _startupSimulator = launch != null ? launch.DefaultSimulator : null;
             _startHidden = launch != null && launch.Minimized;
             _port = ResolvePort();
             _root = FindRoot();
@@ -259,7 +258,7 @@ namespace AkiEFB.Bridge
             }
             StartShowSignalListener();
             ApplyScale();
-            RefreshMsfsAutoStart(true);
+            try { MsfsAutoStart.AutoHealMissingPaths(Application.ExecutablePath); } catch { }
 
             try
             {
@@ -1519,7 +1518,8 @@ namespace AkiEFB.Bridge
                 {
                     Task loadAccounts = LoadAccounts();
                 }
-                RefreshMsfsAutoStart(false);
+                _startupMessage = "";
+                RefreshAutoStart();
             }
             // A package can be dropped in by hand while the launcher is open.
             if (index != 1 && index != 2 && !_navdataBusy && (DateTime.UtcNow - _navdataChecked).TotalSeconds > 20)
@@ -1606,9 +1606,9 @@ namespace AkiEFB.Bridge
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardInput = true;
-                if (_autoStart)
+                if (_startupSimulator != null)
                 {
-                    psi.EnvironmentVariables["AKIEFB_DEFAULT_SIMULATOR"] = "msfs2024";
+                    psi.EnvironmentVariables["AKIEFB_DEFAULT_SIMULATOR"] = _startupSimulator;
                 }
                 if (captureOutput)
                 {
@@ -2332,11 +2332,8 @@ namespace AkiEFB.Bridge
             // Switch and dropdown transitions run on the same easing clock.
             busy |= EaseValue(ref _toggle, _night ? 1f : 0f, 0.28f);
             busy |= EaseValue(ref _trayToggle, _minimizeToTray ? 1f : 0f, 0.28f);
-            for (int i = 0; i < _msfsInstalls.Count && i < _msfsToggle.Length; i++)
-            {
-                float targetVal = _msfsInstalls[i].State == MsfsEntryState.Enabled ? 1f : 0f;
-                busy |= EaseValue(ref _msfsToggle[i], targetVal, 0.28f);
-            }
+            foreach (StartupRow row in _startupRows)
+                busy |= EaseValue(ref row.Toggle, row.Enabled ? 1f : 0f, 0.28f);
             busy |= EaseValue(ref _drop, _dropOpen ? 1f : 0f, 0.34f);
             busy |= EaseValue(ref _scroll, _scrollTarget, 0.3f);
             if (_animMode != 0)
@@ -2606,13 +2603,14 @@ namespace AkiEFB.Bridge
             using (SolidBrush b = new SolidBrush(c)) g.DrawString(s, f, b, x, y);
         }
 
-        void TextClipped(Graphics g, string s, Font f, Color c, int x, int y, int width)
+        void TextClipped(Graphics g, string s, Font f, Color c, int x, int y, int width,
+            StringTrimming trimming = StringTrimming.EllipsisCharacter)
         {
             if (String.IsNullOrEmpty(s)) return;
             using (StringFormat sf = new StringFormat(StringFormatFlags.NoWrap))
             using (SolidBrush b = new SolidBrush(c))
             {
-                sf.Trimming = StringTrimming.EllipsisCharacter;
+                sf.Trimming = trimming;
                 g.DrawString(s, f, b, new RectangleF(x, y, width, f.Height + 6), sf);
             }
         }
@@ -2947,76 +2945,111 @@ namespace AkiEFB.Bridge
             TextClipped(g, "Scan to open on your tablet", _fMsg, Cmuted, card.X + 72, card.Y + 60, plate.X - card.X - 80);
         }
 
-        void RefreshMsfsAutoStart(bool startup)
+        // ---------------------------------------------------------------- simulator auto-start
+        sealed class StartupRow
         {
-            string exePath = Application.ExecutablePath;
-            if (startup)
-            {
-                try { MsfsAutoStart.AutoHealMissingPaths(exePath); } catch { }
-            }
-            try
-            {
-                _msfsInstalls = MsfsAutoStart.Detect(exePath);
-            }
-            catch
-            {
-                _msfsInstalls = new List<MsfsInstallation>();
-            }
-            for (int i = 0; i < _msfsToggle.Length; i++)
-            {
-                float val = (i < _msfsInstalls.Count && _msfsInstalls[i].State == MsfsEntryState.Enabled) ? 1f : 0f;
-                if (startup) _msfsToggle[i] = val;
-            }
+            public string Name, Detail, Error;
+            public bool Enabled, Repair;
+            public float Toggle;
+            public Action<bool> SetEnabled;
         }
 
-        void ToggleMsfsAutoStart(int index)
+        void RefreshAutoStart()
         {
-            if (index < 0 || index >= _msfsInstalls.Count) return;
-            MsfsInstallation install = _msfsInstalls[index];
-            string exePath = Application.ExecutablePath;
-            try
+            string exe = Application.ExecutablePath;
+            var rows = new List<StartupRow>();
+            foreach (MsfsInstallation install in MsfsAutoStart.Detect(exe))
             {
-                if (install.State == MsfsEntryState.Enabled)
-                {
-                    MsfsAutoStart.Disable(install, exePath);
-                    _msfsMessageOk = true;
-                    _msfsMessage = install.DisplayName + " auto-start disabled";
-                }
-                else
-                {
-                    MsfsAutoStart.Enable(install, exePath);
-                    _msfsMessageOk = true;
-                    _msfsMessage = MsfsAutoStart.IsMsfsRunning()
-                        ? "Saved · Takes effect next time MSFS starts"
-                        : "Enabled · Starts minimized to tray with MSFS";
-                }
+                bool bad = install.State == MsfsEntryState.Malformed;
+                bool registered = !bad && install.State != MsfsEntryState.Disabled;
+                bool moved = install.State == MsfsEntryState.StalePath;
+                bool repair = install.State == MsfsEntryState.NeedsRepair;
+                var row = new StartupRow {
+                    Name = install.DisplayName,
+                    Enabled = registered,
+                    Error = bad ? "Invalid exe.xml. Check it before enabling." : install.LaunchBlock,
+                    Repair = (moved || repair) && install.LaunchBlock == null,
+                    Detail = moved ? "Bridge folder changed" : repair ? "Update launch entry" :
+                        registered ? "Starts in the Windows tray" : "Off",
+                };
+                if (!bad && (registered || install.LaunchBlock == null))
+                    row.SetEnabled = delegate(bool enable) {
+                        if (enable) MsfsAutoStart.Enable(install, exe);
+                        else MsfsAutoStart.Disable(install, exe);
+                    };
+                rows.Add(row);
             }
-            catch (Exception ex)
+            if (rows.Count == 0)
+                rows.Add(new StartupRow { Name = "MSFS 2020 / 2024", Detail = "Run MSFS once, then reopen Settings." });
+
+            List<XPlaneInstallation> planes = XPlaneAutoStart.Detect(exe, _root);
+            foreach (XPlaneInstallation install in planes)
             {
-                _msfsMessageOk = false;
-                _msfsMessage = ex.Message;
+                var row = new StartupRow {
+                    Name = "X-Plane 12",
+                    Enabled = install.State == XPlaneEntryState.Enabled || install.State == XPlaneEntryState.Repair,
+                    Repair = install.State == XPlaneEntryState.Repair,
+                    Error = install.Error,
+                    Detail = (install.State == XPlaneEntryState.Repair ? "Repair plug-in" :
+                        install.State == XPlaneEntryState.Enabled ? "Plug-in on" : "Install plug-in") + " · " + install.Root,
+                };
+                if (install.Error == null)
+                    row.SetEnabled = enable => XPlaneAutoStart.SetEnabled(install, exe, enable);
+                rows.Add(row);
             }
+            if (planes.Count == 0)
+                rows.Add(new StartupRow { Name = "X-Plane 12", Detail = "Select X-Plane.exe to add an installation." });
+
+            for (int i = 0; i < rows.Count; i++)
+                rows[i].Toggle = i < _startupRows.Count && rows[i].Name == _startupRows[i].Name
+                    ? _startupRows[i].Toggle : rows[i].Enabled ? 1f : 0f;
+            _startupRows = rows;
+            Array.Resize(ref _hot, StartupBase + rows.Count * 2);
+            ClampScroll();
             StartAnim();
             Invalidate();
         }
 
-        void SyncMsfsAutoStartPath(int index)
+        void FindXPlane()
         {
-            if (index < 0 || index >= _msfsInstalls.Count) return;
-            MsfsInstallation install = _msfsInstalls[index];
+            using (var dialog = new OpenFileDialog())
+            {
+                dialog.Title = "Choose X-Plane.exe in your X-Plane 12 folder";
+                dialog.Filter = "X-Plane 12 (X-Plane.exe)|X-Plane.exe";
+                dialog.RestoreDirectory = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    XPlaneAutoStart.Remember(_root, dialog.FileName);
+                    _startupMessage = "";
+                    RefreshAutoStart();
+                }
+                catch (Exception ex) { StartupError(ex); }
+            }
+        }
+
+        void StartupError(Exception ex)
+        {
+            _startupMessage = ex.Message;
+            _startupError = true;
+            ClampScroll();
+            Invalidate();
+        }
+
+        void ChangeAutoStart(int index, bool repair)
+        {
+            if (index < 0 || index >= _startupRows.Count) return;
+            StartupRow row = _startupRows[index];
+            if (row.SetEnabled == null || (repair && !row.Repair)) return;
+            bool enable = repair || !row.Enabled;
             try
             {
-                MsfsAutoStart.Enable(install, Application.ExecutablePath);
-                _msfsMessageOk = true;
-                _msfsMessage = "Updated path for " + install.DisplayName;
+                row.SetEnabled(enable);
+                _startupError = false;
+                _startupMessage = enable ? "Bridge will start in the tray with " + row.Name + "." : "Auto-start off for " + row.Name + ".";
             }
-            catch (Exception ex)
-            {
-                _msfsMessageOk = false;
-                _msfsMessage = ex.Message;
-            }
-            StartAnim();
-            Invalidate();
+            catch (Exception ex) { StartupError(ex); }
+            RefreshAutoStart();
         }
 
         // ---------------------------------------------------------------- settings page
@@ -3029,7 +3062,7 @@ namespace AkiEFB.Bridge
             public Rectangle Browse;
             public Rectangle Look;
             public Rectangle Window;
-            public Rectangle Msfs;
+            public Rectangle Startup;
             public Rectangle Link;
             public int Height;
         }
@@ -3038,30 +3071,34 @@ namespace AkiEFB.Bridge
         {
             SettingsLayout l = new SettingsLayout();
             l.Sim = new Rectangle(Pad, 62, W - Pad * 2, 122);
-            l.Accounts = new Rectangle(Pad, l.Sim.Bottom + 12, W - Pad * 2, 256);
+            int height = 46 + _startupRows.Count * 48 + (_startupMessage.Length > 0 ? 28 : 10);
+            l.Startup = new Rectangle(Pad, l.Sim.Bottom + 12, W - Pad * 2, height);
+            l.Accounts = new Rectangle(Pad, l.Startup.Bottom + 12, W - Pad * 2, 256);
             l.Navdata = new Rectangle(Pad, l.Accounts.Bottom + 12, W - Pad * 2, 128);
             l.Browse = new Rectangle(l.Navdata.X + 20, l.Navdata.Y + 82, 128, 32);
             l.Look = new Rectangle(Pad, l.Navdata.Bottom + 12, W - Pad * 2, 84);
             l.Window = new Rectangle(Pad, l.Look.Bottom + 12, W - Pad * 2, 84);
-            int msfsHeight = _msfsInstalls.Count == 0
-                ? 74
-                : 38 + _msfsInstalls.Count * 48 + (_msfsMessage.Length > 0 ? 28 : 10);
-            l.Msfs = new Rectangle(Pad, l.Window.Bottom + 12, W - Pad * 2, msfsHeight);
-            l.Link = new Rectangle(Pad, l.Msfs.Bottom + 12, W - Pad * 2, 96);
+            l.Link = new Rectangle(Pad, l.Window.Bottom + 12, W - Pad * 2, 96);
             l.Height = l.Link.Bottom + 42;
             return l;
         }
 
-        Rectangle MsfsRowRect(int index)
+        Rectangle FindXPlaneButton()
         {
-            Rectangle card = SettingsRects().Msfs;
-            return new Rectangle(card.X + 20, card.Y + 36 + index * 48, card.Width - 40, 44);
+            Rectangle card = SettingsRects().Startup;
+            return new Rectangle(card.Right - 132, card.Y + 10, 112, 28);
         }
 
-        Rectangle MsfsSyncButtonRect(int index)
+        Rectangle StartupRowRect(int index)
         {
-            Rectangle row = MsfsRowRect(index);
-            return new Rectangle(row.Right - 52 - 8 - 84, row.Y + 8, 84, 26);
+            Rectangle card = SettingsRects().Startup;
+            return new Rectangle(card.X + 20, card.Y + 46 + index * 48, card.Width - 40, 44);
+        }
+
+        Rectangle StartupRepairRect(int index)
+        {
+            Rectangle row = StartupRowRect(index);
+            return new Rectangle(row.Right - 52 - 8 - 72, row.Y + 8, 72, 26);
         }
 
         Rectangle AccountField(int index)
@@ -3203,45 +3240,25 @@ namespace AkiEFB.Bridge
             DrawText(g, "Minimize to tray on close", _fBtn, Ctext, winCard.X + 20, winCard.Y + 44);
             DrawToggle(g, winCard.X + winCard.Width - 20 - 52, winCard.Y + 38, _hot[19], _trayToggle);
 
-            // MSFS auto-start card
-            Rectangle msfsCard = l.Msfs;
-            Fill(g, msfsCard, Ccard, Cline, CardRadius);
-            DrawText(g, "MSFS AUTO-START", _fLabel, Cmuted, msfsCard.X + 20, msfsCard.Y + 14);
-            if (_msfsInstalls.Count == 0)
+            Rectangle startup = l.Startup;
+            Fill(g, startup, Ccard, Cline, CardRadius);
+            DrawText(g, "BRIDGE AUTO-START", _fLabel, Cmuted, startup.X + 20, startup.Y + 17);
+            Button(g, FindXPlaneButton(), "Find X-Plane…", true, _hot[FindXPlaneId], false);
+            for (int i = 0; i < _startupRows.Count; i++)
             {
-                TextClipped(g, "No MSFS 2020 or 2024 installation detected", _fMsg, Cmuted, msfsCard.X + 20, msfsCard.Y + 42, msfsCard.Width - 40);
+                StartupRow item = _startupRows[i];
+                Rectangle row = StartupRowRect(i);
+                int id = StartupBase + 2 * i;
+                int width = row.Width - (item.SetEnabled == null ? 0 : 62) - (item.Repair ? 84 : 0);
+                TextClipped(g, item.Name, _fBtn, Ctext, row.X, row.Y + 4, width);
+                Color tone = item.Error != null ? Cred : item.Repair ? Camber : Cmuted;
+                TextClipped(g, item.Error ?? item.Detail, _fMsg, tone, row.X, row.Y + 24, width, StringTrimming.EllipsisPath);
+                if (item.Repair) Button(g, StartupRepairRect(i), "Repair", true, _hot[id + 1], false);
+                if (item.SetEnabled != null) DrawToggle(g, row.Right - 52, row.Y + 8, _hot[id], item.Toggle);
             }
-            else
-            {
-                for (int i = 0; i < _msfsInstalls.Count && i < 4; i++)
-                {
-                    MsfsInstallation install = _msfsInstalls[i];
-                    Rectangle row = MsfsRowRect(i);
-                    bool stale = install.State == MsfsEntryState.StalePath;
-                    bool malformed = install.State == MsfsEntryState.Malformed;
-                    int textWidth = row.Width - 62 - (stale ? 94 : 0);
-                    TextClipped(g, install.DisplayName, _fBtn, Ctext, row.X, row.Y + 4, textWidth);
-                    string sub = malformed
-                        ? "Invalid exe.xml — inspect file before enabling"
-                        : stale
-                            ? "Registered at another folder"
-                            : install.State == MsfsEntryState.Enabled
-                                ? "Starts minimized to tray"
-                                : "Off";
-                    Color subColor = malformed ? Cred : stale ? Camber : Cmuted;
-                    TextClipped(g, sub, _fMsg, subColor, row.X, row.Y + 24, textWidth);
-                    if (stale)
-                    {
-                        Button(g, MsfsSyncButtonRect(i), "Update path", true, _hot[MsfsSyncBase + i], false);
-                    }
-                    DrawToggle(g, row.Right - 52, row.Y + 8, _hot[MsfsToggleBase + i], _msfsToggle[i]);
-                }
-                if (_msfsMessage.Length > 0)
-                {
-                    TextClipped(g, _msfsMessage, _fMsg, _msfsMessageOk ? Cgreen : Cred,
-                        msfsCard.X + 20, msfsCard.Bottom - 26, msfsCard.Width - 40);
-                }
-            }
+            if (_startupMessage.Length > 0)
+                TextClipped(g, _startupMessage, _fMsg, _startupError ? Cred : Cgreen,
+                    startup.X + 20, startup.Bottom - 26, startup.Width - 40);
 
             // Releases card: a filled accent button so the link stands out.
             Rectangle linkCard = l.Link;
@@ -4139,7 +4156,7 @@ namespace AkiEFB.Bridge
             {
                 if (TabRect(i).Contains(p)) return TabBase + i;
             }
-            if (_tab == 1 || _tab == 2 || _tab == 4) return 0;
+            if (p.Y < ContentTop || _tab == 1 || _tab == 2 || _tab == 4) return 0;
             p = Content(p);
             if (_dropOpen && _tab == 3)
             {
@@ -4158,12 +4175,11 @@ namespace AkiEFB.Bridge
                 if (TestButton().Contains(p)) return 12;
                 if (NightRow().Contains(p)) return 10;
                 if (TrayRow().Contains(p)) return 19;
-                for (int i = 0; i < _msfsInstalls.Count && i < 4; i++)
+                if (FindXPlaneButton().Contains(p)) return FindXPlaneId;
+                for (int i = 0; i < _startupRows.Count; i++)
                 {
-                    if (_msfsInstalls[i].State == MsfsEntryState.StalePath && MsfsSyncButtonRect(i).Contains(p))
-                        return MsfsSyncBase + i;
-                    if (MsfsRowRect(i).Contains(p))
-                        return MsfsToggleBase + i;
+                    if (_startupRows[i].Repair && StartupRepairRect(i).Contains(p)) return StartupBase + i * 2 + 1;
+                    if (_startupRows[i].SetEnabled != null && StartupRowRect(i).Contains(p)) return StartupBase + i * 2;
                 }
                 if (LinkRow().Contains(p)) return 11;
                 return 0;
@@ -4250,6 +4266,12 @@ namespace AkiEFB.Bridge
                 SetTab(target - TabBase);
                 return;
             }
+            if (target >= StartupBase)
+            {
+                int action = target - StartupBase;
+                ChangeAutoStart(action / 2, action % 2 == 1);
+                return;
+            }
             switch (target)
             {
                 case 1:
@@ -4316,17 +4338,8 @@ namespace AkiEFB.Bridge
                 case 19:
                     ToggleMinimizeToTray();
                     break;
-                case 26:
-                case 27:
-                case 28:
-                case 29:
-                    ToggleMsfsAutoStart(target - MsfsToggleBase);
-                    break;
-                case 30:
-                case 31:
-                case 32:
-                case 33:
-                    SyncMsfsAutoStartPath(target - MsfsSyncBase);
+                case FindXPlaneId:
+                    FindXPlane();
                     break;
             }
         }
@@ -4482,7 +4495,7 @@ namespace AkiEFB.Bridge
             {
                 if (!createdNew)
                 {
-                    // Silent auto-start from MSFS must never steal focus from the simulator.
+                    // A simulator launch must never steal focus from the existing instance.
                     if (launch.AutoStart || launch.Minimized) return;
                     ShowExistingInstance();
                     return;

@@ -38,7 +38,7 @@ Every release with interaction changes must include a tour. Update `highlights` 
 
 The automatic release workflow runs when a change to `package.json` reaches `main` or a maintainer starts it manually. It tests the code, rebuilds the launcher, and creates the Windows portable ZIP. The workflow uploads that ZIP to a draft, checks the draft's attachment list, and then publishes it.
 
-For a manual build, install Node.js 22.13 or newer and run:
+For a manual build, install Node.js 22.13 or newer, PowerShell 7 and Visual Studio Build Tools with **Desktop development with C++** (x64) and a Windows SDK. The Bridge build embeds the X-Plane startup plug-in. Run the following in PowerShell 7.
 
 ```powershell
 .\tools\bridge\build.ps1
