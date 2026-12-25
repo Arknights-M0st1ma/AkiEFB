@@ -9,9 +9,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
-if (-not $Version) { $Version = (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version }
+$package = Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $Version) { $Version = $package.version }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be X.Y.Z' }
-if ($Version -ne (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version) { throw 'Version must match package.json' }
+if ($Version -ne $package.version) { throw 'Version must match package.json' }
 $dist = Join-Path $repo 'dist'
 $stage = [IO.Path]::GetFullPath((Join-Path $dist "AkiEFB-$Version"))
 if (-not $stage.StartsWith(([IO.Path]::GetFullPath($dist) + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) { throw 'Stage outside dist' }
@@ -29,7 +30,7 @@ function Copy-Tree([string]$From, [string]$To) {
 
 # Application code
 foreach ($dir in 'scripts', 'src', 'public') { Copy-Tree $dir $dir }
-foreach ($file in 'package.json', 'AkiEFBBridge.exe', 'Start-AkiEFB.cmd') {
+foreach ($file in 'AkiEFBBridge.exe', 'Start-AkiEFB.cmd') {
     $source = Join-Path $repo $file
     if (-not (Test-Path $source)) { throw "missing: $file" }
     Copy-Item -LiteralPath $source -Destination (Join-Path $stage $file) -Force
@@ -42,6 +43,9 @@ foreach ($file in 'aircraft-cabin.md', 'arrival.md', 'procedure-advice.md', 'run
 }
 
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $releaseDocs 'LICENSE') -Force
+# Portable updates manage license files under docs/, not at the package root.
+$package.license = 'SEE LICENSE IN docs/LICENSE'
+[IO.File]::WriteAllText((Join-Path $stage 'package.json'), ($package | ConvertTo-Json -Depth 10) + "`n")
 Copy-Item -LiteralPath (Join-Path $repo 'THIRD_PARTY_NOTICES.md') -Destination $releaseDocs
 Copy-Tree 'licenses' 'docs/licenses'
 Copy-Item -LiteralPath (Join-Path $repo 'runtime/NODE-LICENSE.txt') -Destination (Join-Path $stage 'docs/licenses/Node.js.txt') -Force

@@ -4,6 +4,8 @@ In the launcher, choose **Check for updates**. The updater automatically checks 
 
 ## Checking and updating
 
+When an update changes the user agreement, open `AkiEFBBridge.exe` manually to review it. Simulator auto-start resumes after you accept the new terms. Your existing auto-start switches stay enabled.
+
 On startup Bridge checks the latest published version in the background. When a newer portable release exists, the update card shows its notes and the full package size if available. Choose **Update now** to start the verified update, **Check again** for a file comparison, or **Not now** to dismiss it.
 
 1. Select **Check for updates** in the launcher to compare the installed files and calculate the incremental size where supported. You can close the card while it checks.

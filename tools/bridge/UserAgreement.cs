@@ -11,7 +11,7 @@ namespace AkiEFB.Bridge
 {
     internal static class UserAgreement
     {
-        internal const string CurrentVersion = "1.0";
+        internal const string CurrentVersion = "2.0";
         internal const int MinimumReadSeconds = 5;
 
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -92,8 +92,9 @@ namespace AkiEFB.Bridge
             "2. INDEPENDENT PROJECT & NON-AFFILIATION",
             "AkiEFB is an independently developed project. It is not affiliated with, endorsed by, or sponsored by any airline, aircraft manufacturer, simulator developer, or commercial EFB provider.",
             "",
-            "3. MIT LICENSE & NO WARRANTY",
-            "AkiEFB's original source code is licensed under the MIT License and provided \"AS IS\", without warranty of any kind, express or implied, including but not limited to merchantability, fitness for a particular purpose, and non-infringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability arising from the use of this software.",
+            "3. MITNC-1.0 & NO WARRANTY",
+            "AkiEFB's original source code is provided under the MIT + NO CLAUDE License (MITNC-1.0). Section 2 excludes Anthropic and related parties as defined there. Redistributors must preserve this exclusion and the required notices. See LICENSE in the source tree or docs/LICENSE in the portable package for the full terms.",
+            "The software is provided \"AS IS\", without warranty of any kind, express or implied, including but not limited to merchantability, fitness for a particular purpose, and non-infringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability arising from the use of this software.",
             "",
             "4. THIRD-PARTY ASSETS & EXTERNAL SERVICES",
             "Bundled third-party software, runtime libraries (including Node.js, MSFS SimConnect, Visual C++ Runtime, XZ Utils, and PDF.js), fonts, geographical datasets, airline marks, and external API integrations remain subject to their respective owners' licenses and service terms. See docs/THIRD_PARTY_NOTICES.md and docs/third-party-apis.md for details.",
@@ -165,7 +166,7 @@ namespace AkiEFB.Bridge
             };
             var subtitle = new Label
             {
-                Text = "Please read and accept these terms before starting AkiEFB (v" + UserAgreement.CurrentVersion + ").",
+                Text = "Please review and accept agreement v" + UserAgreement.CurrentVersion + " before starting AkiEFB.",
                 Font = new Font("Segoe UI", 9.2f),
                 ForeColor = _cMuted,
                 AutoSize = true,

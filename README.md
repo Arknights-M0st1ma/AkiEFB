@@ -8,7 +8,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/Arknights-M0st1ma/AkiEFB?style=flat-square&label=release)](https://github.com/Arknights-M0st1ma/AkiEFB/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/Arknights-M0st1ma/AkiEFB/release.yml?style=flat-square&label=build)](https://github.com/Arknights-M0st1ma/AkiEFB/actions/workflows/release.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue?style=flat-square)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-778%20passing-2ea043?style=flat-square)](#testing--contributing)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20iPad%20%2F%20Web-4a5568?style=flat-square)](#getting-started--installation)
 [![Simulators](https://img.shields.io/badge/simulators-MSFS%202020%2F2024%20%7C%20X--Plane%2012-2b6cb0?style=flat-square)](#supported-simulators)
@@ -296,7 +296,8 @@ node --test test/deice-model.test.mjs
 
 ## License, Credits & Disclaimer
 
-- **Source Code**: Licensed under the [**MIT License**](LICENSE) (included at `docs/LICENSE` in portable releases).
-- **Third-Party Components & Data**: The MIT License applies **only** to AkiEFB's original source code and does not grant rights in bundled third-party components, Microsoft Flight Simulator SDK / Visual C++ Runtime binaries, fonts, OpenStreetMap/aeronautical datasets, or airline marks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [licenses/](licenses/), and [docs/third-party-apis.md](docs/third-party-apis.md) for full provenance and attribution.
+AkiEFB's original source code is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the parties defined there. Keep the notice and exclusion when redistributing or sublicensing the code. Copies previously distributed under MIT retain their original terms.
+
+Third-party software, SDK and runtime binaries, fonts, datasets and airline marks retain their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md), [licenses](licenses/) and [API terms](docs/third-party-apis.md).
 
 > **Disclaimer**: **For desktop flight simulation (MSFS / X-Plane / VATSIM) ONLY.** AkiEFB—including its Ground De-Icing & Holdover Time estimates, checklists, maps, weather overlays, and performance readouts—is **not** intended, certified, or approved for real-world aviation operations. It is not affiliated with, endorsed by, or sponsored by any airline, aircraft manufacturer, aviation authority, or commercial EFB provider.

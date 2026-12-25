@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +28,10 @@ static class AgreementProbe
         if (UserAgreement.IsAccepted(root)) return 3;
         UserAgreement.RecordAcceptance(root);
         if (!UserAgreement.IsAccepted(root)) return 4;
-        File.WriteAllText(UserAgreement.PathFor(root), "{\\"version\\":\\"0.9\\"}");
+        File.WriteAllText(UserAgreement.PathFor(root), "{\\"version\\":\\"1.0\\"}");
         if (UserAgreement.IsAccepted(root)) return 5;
+        UserAgreement.RecordAcceptance(root);
+        if (!UserAgreement.IsAccepted(root)) return 7;
         File.WriteAllText(UserAgreement.PathFor(root), "{not-json");
         if (UserAgreement.IsAccepted(root)) return 6;
         return 0;
@@ -37,7 +39,16 @@ static class AgreementProbe
 }
 `;
 
-test('user agreement enforces a 5-second read minimum and versioned local persistence', t => {
+test('the source package and Bridge agreement identify the MITNC-1.0 license', () => {
+  const pkg = JSON.parse(readFileSync(source('package.json'), 'utf8'));
+  assert.equal(pkg.license, 'SEE LICENSE IN LICENSE');
+  const license = readFileSync(source('LICENSE'), 'utf8');
+  assert.match(license, /^SPDX-License-Identifier: LicenseRef-MITNC-1\.0\r?$/m);
+  assert.match(license, /Anthropic, PBC/);
+  assert.match(readFileSync(source('tools/bridge/UserAgreement.cs'), 'utf8'), /MITNC-1\.0/);
+});
+
+test('Bridge requires fresh acceptance after agreement 1.0 and saves it locally', t => {
   if (!csc) return t.skip('csc.exe is not available');
   const directory = mkdtempSync(join(tmpdir(), 'aki-agreement-'));
   try {
