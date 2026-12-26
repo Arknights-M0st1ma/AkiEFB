@@ -210,7 +210,7 @@
 }
 
 [data-airline-theme] :is(.topbar, .bottom-nav, .dashboard, .aircraft-view, .docs-view, .checklist-view,
-  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog, #update-tour, #deice-dialog,
+  #settings-dialog, #flight-setup-dialog, #ofp-reader, #flight-recovery-dialog, #update-tour, #deice-dialog, #dcl-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #checklist-reminder-dialog) {
   color: var(--text);
   color-scheme: var(--brand-scheme);
@@ -331,14 +331,14 @@
 [data-airline-theme] .dashboard .actual-fuel-field[data-xp=true] small { color: var(--brand-sim); }
 
 [data-airline-theme] :is(.aircraft-view, .docs-view, .docs-files, .checklist-view) { background: var(--brand-canvas); }
-[data-airline-theme] :is(.docs-header, .docs-bookmarks, .checklist-header, #deice-dialog,
+[data-airline-theme] :is(.docs-header, .docs-bookmarks, .checklist-header, #deice-dialog, #dcl-dialog,
   #settings-dialog, #flight-setup-dialog, #flight-recovery-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #icing-dialog, #checklist-reminder-dialog) {
   background: var(--brand-surface);
   color: var(--brand-text);
   border-color: var(--brand-border);
 }
-[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog, #deice-dialog,
+[data-airline-theme] :is(#settings-dialog, #flight-setup-dialog, #flight-recovery-dialog, #deice-dialog, #dcl-dialog,
   #crew-dialog, #notepad-dialog, #efficiency-dialog, #log-direct-dialog, #log-record-dialog, #oooi-dialog, #icing-dialog, #checklist-reminder-dialog)::backdrop {
   background: var(--brand-overlay);
 }

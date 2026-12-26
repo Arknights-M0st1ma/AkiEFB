@@ -12,10 +12,12 @@ import { createInterface } from 'node:readline';
 test('the bridge stores the account identifiers and refuses bad values', { timeout: 20_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'akiefb-settings-'));
   const settingsFile = join(root, 'settings.json');
-  const child = spawn(process.execPath, ['scripts/server.mjs'], {
+  const launcherKey = '1'.repeat(64);
+  const child = spawn(process.execPath, ['scripts/server.mjs', '--launcher-auth'], {
     env: { ...process.env, PORT: '0', AKIEFB_SETTINGS_FILE: settingsFile },
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
+  child.stdin.end(JSON.stringify({ key: launcherKey }));
   const closed = once(child, 'close');
   t.after(async () => {
     child.kill();
@@ -31,7 +33,7 @@ test('the bridge stores the account identifiers and refuses bad values', { timeo
   ]);
   const base = `http://127.0.0.1:${/localhost:(\d+)/u.exec(ready[0])[1]}`;
   const send = (body, method = 'POST') => fetch(base + '/api/bridge-settings', {
-    method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+    method, headers: { 'X-AkiEFB-Launcher': launcherKey, 'X-AkiEFB-Accounts': '1', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
   });
 
   assert.deepEqual(await (await send(null, 'GET')).json(), { simbriefPilotId: '', hoppieAcarsId: '', vatsimCid: '' });
@@ -42,18 +44,46 @@ test('the bridge stores the account identifiers and refuses bad values', { timeo
   assert.equal((await send({ hoppieAcarsId: 'bad code!' })).status, 400);
   assert.equal((await send({ vatsimCid: 'abc123' })).status, 400);
 
-  const saved = await (await send({ simbriefPilotId: ' 123456 ', hoppieAcarsId: 'ana178', vatsimCid: ' 1654321 ' })).json();
-  assert.deepEqual(saved, { simbriefPilotId: '123456', hoppieAcarsId: 'ANA178', vatsimCid: '1654321' });
+  const saved = await (await send({ simbriefPilotId: ' 123456 ', hoppieAcarsId: 'aNa178', vatsimCid: ' 1654321 ' })).json();
+  assert.deepEqual(saved, { simbriefPilotId: '123456', hoppieAcarsId: 'aNa178', vatsimCid: '1654321' });
   assert.deepEqual(await (await send(null, 'GET')).json(), saved);
+
+  const tablet = await (await fetch(base + '/api/bridge-settings')).json();
+  assert.deepEqual(tablet, { simbriefPilotId: '123456', hoppieConfigured: true, vatsimCid: '1654321' });
+  const noKey = await fetch(base + '/api/bridge-settings', { headers: { 'X-AkiEFB-Accounts': '1' } });
+  assert.deepEqual(await noKey.json(), tablet);
+  const browser = await fetch(base + '/api/bridge-settings', { headers: {
+    'X-AkiEFB-Accounts': '1', 'X-AkiEFB-Launcher': launcherKey, 'Sec-Fetch-Site': 'same-origin',
+  } });
+  assert.deepEqual(await browser.json(), tablet);
+  const dcl = headers => fetch(base + '/api/dcl', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ action: 'status', flightId: 'stale' }),
+  });
+  assert.equal((await dcl({ Origin: base })).status, 403);
+  assert.equal((await dcl({ Origin: 'https://other.invalid', 'X-AkiEFB-DCL': '1' })).status, 403);
+  const stale = await dcl({ Origin: base, 'X-AkiEFB-DCL': '1' });
+  assert.equal(stale.status, 400);
+  assert.match((await stale.json()).error, /active flight changed/);
+  const denied = await fetch(base + '/api/bridge-settings', {
+    method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-AkiEFB-Accounts': '1' },
+    body: JSON.stringify({ hoppieAcarsId: 'other' }),
+  });
+  assert.equal(denied.status, 400);
+  const legacyPilotUpdate = await fetch(base + '/api/bridge-settings', {
+    method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ simbriefPilotId: '123456' }),
+  });
+  assert.deepEqual(await legacyPilotUpdate.json(), tablet);
 
   const onDisk = JSON.parse(await readFile(settingsFile, 'utf8'));
   assert.equal(onDisk.simbriefPilotId, '123456');
-  assert.equal(onDisk.hoppieAcarsId, 'ANA178');
+  assert.equal(onDisk.hoppieAcarsId, 'aNa178');
   assert.equal(onDisk.vatsimCid, '1654321');
 
   // Clearing an identifier is allowed and leaves the other alone.
   const cleared = await (await send({ simbriefPilotId: '' })).json();
-  assert.deepEqual(cleared, { simbriefPilotId: '', hoppieAcarsId: 'ANA178', vatsimCid: '1654321' });
+  assert.deepEqual(cleared, { simbriefPilotId: '', hoppieAcarsId: 'aNa178', vatsimCid: '1654321' });
 
   // Full-length Hoppie ACARS logon codes (> 12 chars) are stored without truncation.
   const longCode = 'A1B2C3D4E5F6G7H8J9K0LMNOP';

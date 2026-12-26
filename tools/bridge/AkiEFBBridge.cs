@@ -3213,7 +3213,7 @@ namespace AkiEFB.Bridge
             DrawText(g, "Hoppie ACARS logon code", _fMsg, Cmuted, AccountCaption(1).X, AccountCaption(1).Y + 1);
             DrawText(g, "VATSIM CID", _fMsg, Cmuted, AccountCaption(2).X, AccountCaption(2).Y + 1);
             DrawAccountField(g, 0, _accountPilot, "Numbers from your SimBrief account");
-            DrawAccountField(g, 1, _accountAcars, "Letters and digits, reserved for CPDLC");
+            DrawAccountField(g, 1, _accountAcars, "Enter the code exactly as issued");
             DrawAccountField(g, 2, _accountVatsim, "Numeric CID to filter ownship on VATSIM");
             Rectangle save = SaveAccountsButton();
             Button(g, save, _accountsSaving ? "Saving…" : "Save", !_accountsSaving, _hot[18], true);
@@ -3371,9 +3371,9 @@ namespace AkiEFB.Bridge
             string accepted = "";
             foreach (char raw in text)
             {
-                char c = field == 1 ? Char.ToUpperInvariant(raw) : raw;
+                char c = raw;
                 bool digit = c >= '0' && c <= '9';
-                bool letter = c >= 'A' && c <= 'Z';
+                bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
                 bool sep = c == '-' || c == '_';
                 if (field == 1 ? (digit || letter || sep) : digit) accepted += c;
             }
@@ -3464,6 +3464,8 @@ namespace AkiEFB.Bridge
         string AccountRequest(string body)
         {
             var req = (HttpWebRequest)WebRequest.Create(_base + "/api/bridge-settings");
+            req.Headers["X-AkiEFB-Accounts"] = "1";
+            if (_launcherKey != null) req.Headers["X-AkiEFB-Launcher"] = _launcherKey;
             req.Proxy = null;
             req.AllowAutoRedirect = false;
             req.Timeout = req.ReadWriteTimeout = 8000;
