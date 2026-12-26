@@ -65,6 +65,20 @@ test('modified LOG estimates distance, ETA and EFOB on the ground, preserves OFP
   assert.equal(unknown.efob, null);
 });
 
+test('direct legs are replaced even when the OFP labels missing terminal procedures DCT or NONE', () => {
+  for (const placeholder of ['DCT', 'NONE']) {
+    const filed = { flight: { ...flight, sid: placeholder, sidTransition: placeholder,
+      star: placeholder, starTransition: placeholder }, planned: { ...plan.planned,
+      navlog: [fix('AAAA', 0), fix('OLD', 1, placeholder), fix('END', 4, placeholder), fix('BBBB', 5)] } };
+    const edit = { text: 'NEW', fixes: [fix('NEW', 2)] };
+    const ids = active => active.planned.navlog.map(row => row.ident);
+    assert.deepEqual(ids(withProcedures(filed, null, null, edit)), ['AAAA', 'NEW', 'BBBB']);
+    const departure = { fixes: [fix('EXIT', .5, 'SID')] };
+    assert.deepEqual(ids(withProcedures(filed, departure, null, edit)), ['AAAA', 'EXIT', 'NEW', 'BBBB']);
+    assert.deepEqual(ids(filed), ['AAAA', 'OLD', 'END', 'BBBB']);
+  }
+});
+
 test('a direct route with no filed airport row gets a destination, including across the date line', () => {
   const direct = withProcedures({ flight: { ...flight, originLongitude: 179, destinationLongitude: -179 },
     planned: { ...plan.planned, navlog: [fix('OLD', 1)] } }, null, null, { text: 'DCT', fixes: [] });

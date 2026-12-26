@@ -91,8 +91,12 @@ export function enrouteText(flight, text) {
   return tokens.join(' ') || 'DCT';
 }
 
+// DCT and NONE can mean no procedure in the OFP. Matching them as
+// procedure names would protect ordinary direct legs from a MAP edit.
+const isProcedure = name => name && name !== 'DCT' && name !== 'NONE';
+
 function departureEnd(base, flight, start) {
-  const labels = ['SID', flight.sid, flight.sidTransition].map(upper).filter(Boolean);
+  const labels = ['SID', flight.sid, flight.sidTransition].map(upper).filter(isProcedure);
   let end = start;
   while (end < base.length && upper(base[end].ident) !== upper(flight.destination) &&
     (labels.includes(upper(base[end].viaAirway)) || runwayFix(base[end].ident))) end++;
@@ -102,7 +106,7 @@ function departureEnd(base, flight, start) {
 function arrivalStart(base, flight, first, end) {
   const labels = ['STAR', 'STAR TRANS', 'APP', 'APPR', 'APPROACH', 'APP VIA', flight.star, flight.starTransition,
     flight.arrivalApproach, flight.arrivalApproach && flight.arrivalApproach + ' ' + flight.arrivalRunway]
-    .map(upper).filter(name => name && name !== 'DCT' && name !== 'NONE');
+    .map(upper).filter(isProcedure);
   let start = end;
   while (start > first && (labels.includes(upper(base[start - 1].viaAirway)) || runwayFix(base[start - 1].ident))) start--;
   return start;
