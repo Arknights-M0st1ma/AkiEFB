@@ -742,7 +742,14 @@
   </div>
   <div class="enroute-work">
     <aside class="enroute-sidebar">
-      <section><h2>Step Below</h2><div id="enroute-steps"></div></section>
+      <section>
+        <h2>Step Below</h2>
+        <div id="step-scope" role="group" aria-label="Step Below comparison">
+          <button type="button" id="step-trip" aria-pressed="true">OFP trip</button>
+          <button type="button" id="step-fix" aria-pressed="false">From fix</button>
+        </div>
+        <div id="enroute-steps" role="status"></div>
+      </section>
       <section><h2>Fuel log chart</h2><svg id="enroute-fuel-chart" viewBox="0 0 230 130" role="img" aria-label="Actual fuel versus OFP"></svg></section>
       <section class="enroute-route-mora"><h2>OFP Route MORA</h2><b id="enroute-mora">—</b></section>
     </aside>

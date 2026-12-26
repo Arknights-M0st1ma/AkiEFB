@@ -183,6 +183,22 @@ test('alerts and delayed airborne telemetry interrupt automatic tours without ma
   assert.ok(dialog.open);
 });
 
+test('Step Below opens ENROUTE at the comparison controls without changing scope', t => {
+  const { el, dialog } = fixture(t);
+  const calls = [];
+  el('.bottom-nav [data-view="enroute"]').click = () => calls.push('page');
+  el('step-trip').scrollIntoView = () => calls.push('scroll');
+  el('step-trip').focus = () => calls.push('focus');
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  while (dialog.open && !el('tour-copy').textContent.includes('Step Below')) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.deepEqual(calls, ['page', 'scroll', 'focus']);
+  assert.ok(!el('step-trip').clicked);
+});
+
 test('the startup tip directs setup to the Windows Bridge and opens Bridge Status on replay', t => {
   const { el, dialog } = fixture(t);
   const calls = [];
@@ -207,17 +223,15 @@ test('the ATIS tour opens each page at Real-world without changing the saved sou
   const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
   tour.observe({ clientVersion: '1.0.0' });
   assert.equal(el('tour-version').textContent, 'v1.0.0');
-  el('tour-next').onclick();
   for (const [view, side] of [['departure', 'dep'], ['arrival', 'arr']]) {
     const calls = [];
     const button = el(side + '-atis-source button[value="real"]');
     el('.bottom-nav [data-view="' + view + '"]').click = () => calls.push(view);
     button.scrollIntoView = () => calls.push('scroll');
     button.focus = () => calls.push('focus');
+    if (view === 'arrival') el('settings-tour').onclick();
+    while (dialog.open && !el('tour-copy').textContent.startsWith('On ' + side.toUpperCase())) el('tour-next').onclick();
     if (view === 'arrival') {
-      el('settings-tour').onclick();
-      el('tour-next').onclick();
-      el('tour-next').onclick();
       assert.match(el('tour-copy').textContent, /ARR.*Real-world.*arrival.*one report.*both pages/);
       assert.equal(el('tour-next').textContent, 'Done');
     } else {
