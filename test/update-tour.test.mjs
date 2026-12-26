@@ -219,7 +219,7 @@ test('the ATIS tour opens each page at Real-world without changing the saved sou
       el('tour-next').onclick();
       el('tour-next').onclick();
       assert.match(el('tour-copy').textContent, /ARR.*Real-world.*arrival.*one report.*both pages/);
-      assert.equal(el('tour-next').textContent, 'Done');
+      assert.equal(el('tour-next').textContent, 'Next');
     } else {
       assert.match(el('tour-copy').textContent, /DEP.*Real-world.*ATIS\.guru.*departure.*UTC/);
     }
@@ -229,6 +229,19 @@ test('the ATIS tour opens each page at Real-world without changing the saved sou
     assert.deepEqual(calls, [view, 'scroll', 'focus']);
     assert.ok(!button.clicked);
   }
+});
+
+test('route tour opens the MAP editor from airport mode without applying a route', t => {
+  const { el, dialog } = fixture(t);
+  el('chart-view').hidden = true;
+  el('chart-route-toggle').getAttribute = () => 'false';
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  while (dialog.open && !el('tour-copy').textContent.includes('Apply to LOG')) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  el('tour-target').onclick();
+  assert.ok(el('gm-chart').clicked && el('chart-route-toggle').clicked && el('chart-route-modify').clicked);
+  assert.ok(!el('chart-route-apply').clicked);
 });
 
 test('orientation and layer highlights use their actual controls on ENROUTE replay', t => {

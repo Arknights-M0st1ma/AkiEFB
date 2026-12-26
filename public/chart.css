@@ -205,7 +205,7 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
 .chart-route-editor {
   grid-area:1/1;place-self:start center;z-index:4;
   display:flex;align-items:center;flex-wrap:wrap;gap:6px;
-  width:min(680px,calc(100% - 20px));margin-top:58px;padding:7px;
+  width:min(780px,calc(100% - 20px));margin-top:58px;padding:7px;
   background:var(--panel);border:1px solid var(--line);border-radius:12px;color:var(--text);
   box-shadow:0 5px 18px #0005;
 }
@@ -216,11 +216,17 @@ use.chart-base-land {stroke:var(--basemap-shore);stroke-width:.8;stroke-linejoin
 }
 .chart-route-editor input {flex:1 1 220px;min-width:0}
 .chart-route-editor button,#chart-route-modify {cursor:pointer;white-space:nowrap}
-#chart-route-modify:disabled {opacity:.5;cursor:default}
-.chart-route-editor button[type=submit] {background:var(--brand-accent,var(--green));color:var(--brand-on-accent,#162000)}
+#chart-route-modify:disabled,.chart-route-editor button:disabled {opacity:.5;cursor:default}
+#chart-route-apply {background:var(--brand-accent,var(--green));color:var(--brand-on-accent,#162000)}
+@media (max-width:900px) {
+  .chart-route-editor input {flex-basis:100%}
+  .chart-route-editor button {flex:auto;padding:0 6px;font-size:13px}
+  #chart-route-cancel {flex:0 0 42px}
+}
 .chart-route-editor p {flex-basis:100%;color:var(--muted);font-size:13px}
 .chart-route-editor p:empty {display:none}
-.chart-route-editor input[aria-invalid=true] {border-color:var(--brand-danger,#dc5e5e)}
+.chart-route-editor input[aria-invalid=true] {border-color:var(--brand-danger,#ff9090)}
+.chart-route-editor input[aria-invalid=true] ~ p {color:var(--brand-danger,#ff9090)}
 .chart-view :is(.chart-toolbar,.chart-tools) button,
 .chart-view .chart-route-toggle,.chart-scale {
   min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
