@@ -10,10 +10,11 @@ import {
   formatCoord,
   suaCategory,
 } from '/chart-symbology.js';
-import { procedureName, replacedProcedureNames, terminalSelection } from '/clearance-procedures.js';
+import { replacedProcedureNames, terminalSelection } from '/clearance-procedures.js';
+import { enrouteText, withEnroute } from '/navlog-procedures.js';
 import { joinMapRoute } from '/chart-route.js';
 import { linkWaypoints, waypointHits, waypointPlacement } from '/chart-waypoints.js';
-import { navlogKey, navlogSignature, distanceNm, canDirectTo, validPosition } from '/navlog-model.js';
+import { navlogKey, navlogSignature, distanceNm, canDirectTo, validPosition, routeDistance } from '/navlog-model.js';
 import { directUnavailable, sendRouteAction } from '/route-execution.js';
 import { currentLive, TELEMETRY_EVENT } from '/efficiency-ui.js';
 import { createChartWeather } from '/chart-weather.js';
@@ -112,6 +113,7 @@ function syncLayerCount() {
 syncLayerCount();
 let plan = null, baseRoute = [], route = [], fitPending = true, routeOpen = false;
 let editedRoute = null, routeRequest = null;
+let editorPlan, modifiedDistance;
 let terminals = {};
 let executionPlan, executionFlightId, executionSignature, executionLog;
 let waypoints = [], waypoint = null, nearby = [], submitting = false, waypointError = '';
@@ -562,7 +564,9 @@ document.addEventListener(TELEMETRY_EVENT, updateAircraft);
 // The recorder indexes LOG rows, whereas MAP also contains display-only
 // airports and procedure connectors. Only use an acknowledged matching log.
 export function setChartExecution(active, flightId) {
+  if (executionPlan?.modification?.text !== active?.modification?.text) editedRoute = null;
   executionPlan = active;
+  modifiedDistance = active?.modification ? routeDistance(active) : null;
   executionFlightId = flightId;
   directError.textContent = '';
   executionSignature = navlogSignature(active);
@@ -582,15 +586,19 @@ function syncExecution(snapshot) {
     previous?.route?.direct?.id !== log?.route?.direct?.id || !!previous !== !!log;
   if (changed) {
     if (previous?.route?.direct?.id !== log?.route?.direct?.id) closeWaypoint();
-    // Modify is a local MAP preview. Temporarily show the LOG route instead
-    // when a direct is issued on another page or another tablet.
+    // Temporarily hide an unsaved preview during a Direct To from another display.
     if (editedRoute && !!previous?.route?.direct !== !!log?.route?.direct) {
       if (previous?.route?.direct && log?.records?.[previous.route.direct.targetIndex]?.sensed) editedRoute = null;
       renderRoute();
     } else refreshExecution();
   }
-  const remaining = log && (!editedRoute || log.route?.direct) ? snapshot.routeEstimates?.remainingNm : null;
+  showRouteDistance(snapshot);
+}
+
+function showRouteDistance(snapshot) {
+  const remaining = executionLog && (!editedRoute || executionLog.route?.direct) ? snapshot?.routeEstimates?.remainingNm : null;
   const distance = Number.isFinite(remaining) ? Math.round(remaining) + ' NM left'
+    : !editedRoute && Number.isFinite(modifiedDistance) ? Math.round(modifiedDistance) + ' NM LOG'
     : Number.isFinite(plan?.flight?.distanceNm) ? Math.round(plan.flight.distanceNm) + ' NM OFP' : '';
   const label = $('chart-route-distance');
   if (label.textContent !== distance) label.textContent = distance;
@@ -968,14 +976,50 @@ function applyMapRoute(edit) {
 
 $('chart-route-modify').onclick = () => {
   if (window.matchMedia('(max-width: 650px)').matches) openRoute(false);
-  routeInput.value = editedRoute?.text ?? plan?.flight?.route ?? '';
+  editorPlan = executionPlan;
+  routeInput.value = editedRoute?.text ?? executionPlan?.modification?.text ?? plan?.flight?.route ?? '';
+  $('chart-route-reset').textContent = editedRoute ? 'Discard preview' : 'Revert to OFP';
+  $('chart-route-reset').disabled = !editedRoute && !executionPlan?.modification;
   routeInput.removeAttribute('aria-invalid');
   routeMessage.textContent = '';
   routeEditor.hidden = false;
   routeInput.focus();
 };
 $('chart-route-cancel').onclick = () => closeRouteEditor(true);
-$('chart-route-reset').onclick = () => applyMapRoute(null);
+$('chart-route-reset').onclick = () => editedRoute ? applyMapRoute(null) : saveMapRoute(true);
+$('chart-route-apply').onclick = () => saveMapRoute(false);
+async function saveMapRoute(revert) {
+  const text = routeInput.value.trim().toUpperCase().replace(/\s+/gu, ' ');
+  if (!revert && !text) {
+    routeInput.setAttribute('aria-invalid', 'true');
+    routeMessage.textContent = 'Enter a route';
+    return;
+  }
+  if (!editorPlan || editorPlan !== executionPlan) {
+    routeMessage.textContent = 'Route changed. Reopen Modify.';
+    return;
+  }
+  const original = text === plan.flight.route?.trim().toUpperCase().replace(/\s+/gu, ' ');
+  if (original && !editorPlan.modification) return applyMapRoute(null);
+  routeRequest?.abort();
+  const request = routeRequest = new AbortController();
+  routeInput.removeAttribute('aria-invalid');
+  routeMessage.textContent = 'Updating LOG…';
+  for (const control of routeEditor.elements) control.disabled = true;
+  try {
+    await sendRouteAction({ plan: editorPlan, flightId: executionFlightId, snapshot: currentLive().snapshot,
+      action: revert || original ? 'revert' : 'modify', text });
+    if (!request.signal.aborted) applyMapRoute(null);
+  } catch (error) {
+    if (request.signal.aborted) return;
+    routeInput.setAttribute('aria-invalid', 'true');
+    routeMessage.textContent = error.message || 'Check the Bridge connection';
+  } finally {
+    for (const control of routeEditor.elements) control.disabled = false;
+    $('chart-route-reset').disabled = !editedRoute && !executionPlan?.modification;
+    if (routeRequest === request) routeRequest = null;
+  }
+}
 routeEditor.onkeydown = event => {
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -993,7 +1037,7 @@ routeEditor.onsubmit = async event => {
     routeMessage.textContent = 'Enter a route or revert to the OFP';
     return;
   }
-  if (text === flight.route?.trim().toUpperCase().replace(/\s+/g, ' ')) {
+  if (text === (executionPlan?.modification?.text ?? flight.route)?.trim().toUpperCase().replace(/\s+/g, ' ')) {
     applyMapRoute(null);
     return;
   }
@@ -1003,26 +1047,15 @@ routeEditor.onsubmit = async event => {
   routeMessage.textContent = 'Resolving route…';
   try {
     const { origin, destination } = flight;
-    const tokens = text.split(' ');
-    if (tokens[0] === origin) tokens.shift();
-    if (tokens.at(-1) === destination) tokens.pop();
-    for (const name of [flight.sid, flight.sidTransition].map(procedureName).filter(Boolean)) {
-      if (tokens[0] === name) tokens.shift();
-    }
-    for (const name of [flight.arrivalApproach, flight.star, flight.starTransition].map(procedureName).filter(Boolean)) {
-      if (tokens.at(-1) === name) tokens.pop();
-    }
-    const query = new URLSearchParams({ route: tokens.join(' ') || 'DCT', origin, destination });
+    const query = new URLSearchParams({ route: enrouteText(flight, text), origin, destination });
     const response = await fetch('/api/chart/route?' + query, { signal: request.signal });
     const result = await response.json();
     if (request.signal.aborted) return;
     if (!response.ok || result.status !== 'ready') {
       throw new Error(result.error || (result.status === 'missing' ? 'Install Little Navmap navdata' : 'Could not resolve the route'));
     }
-    const middle = result.points.map(point => ({ ...point, located: true }));
-    const departure = baseRoute.find(point => point.airport && point.ident === origin);
-    const arrival = baseRoute.findLast(point => point.airport && point.ident === destination);
-    applyMapRoute({ text, points: [departure, ...middle, arrival && { ...arrival, viaAirway: 'DCT' }].filter(Boolean) });
+    const fixes = result.points.map(({ ident, lat, lon, viaAirway }) => ({ ident, latitude: lat, longitude: lon, viaAirway }));
+    applyMapRoute({ text, fixes });
   } catch (error) {
     if (request.signal.aborted) return;
     routeInput.setAttribute('aria-invalid', 'true');
@@ -1106,7 +1139,9 @@ function renderRoute() {
     .map(([side, entry]) => [side, replacedProcedureNames(entry)]));
   closeWaypoint();
   const preview = executionLog?.route?.direct ? null : editedRoute;
-  const linked = joinMapRoute(preview?.points ?? baseRoute, dep, arr, preview ? {} : planned);
+  const modification = preview ?? executionPlan?.modification;
+  const points = modification ? routePoints(withEnroute(plan, modification, executionPlan?.departure, executionPlan?.arrival)) : baseRoute;
+  const linked = joinMapRoute(points, dep, arr, planned);
   const { located } = linked;
   route = linked.route;
   const shapes = Object.fromEntries(Object.entries(terminals).map(([side, entry]) => [side, entry.result]));
@@ -1118,9 +1153,10 @@ function renderRoute() {
   $('chart-empty').hidden = located.length > 0 || dep.length > 0 || arr.length > 0;
   $('chart-route-title').textContent = flight?.origin && flight.destination
     ? `${flight.origin} → ${flight.destination}` : 'Flight plan';
-  $('chart-route-distance').textContent = Number.isFinite(flight?.distanceNm) ? `${Math.round(flight.distanceNm)} NM` : '';
-  $('chart-route-preview').hidden = !preview;
-  $('chart-route-text').textContent = preview?.text ?? flight?.route ?? '';
+  showRouteDistance(currentLive().snapshot);
+  $('chart-route-preview').hidden = !modification;
+  $('chart-route-preview').textContent = preview ? 'Preview · Open Modify to apply to LOG' : 'Applied to LOG';
+  $('chart-route-text').textContent = modification?.text ?? flight?.route ?? '';
   $('chart-route-modify').disabled = !flight?.origin || !flight?.destination;
   routeWeather.update(plan, terminals);
   renderTerminals();

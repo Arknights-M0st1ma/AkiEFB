@@ -55,10 +55,12 @@ export function createNavlogSync({ show, warn, apply, fetcher = fetch }) {
     const log = snapshot?.navlog;
     if (!plan || snapshot?.flightId !== flightId || log?.flightKey !== navlogKey(plan)) return;
     const connected = simulator !== snapshot.simulator;
-    const keys = { departure: JSON.stringify(log.departure || null), arrival: JSON.stringify(log.arrival || null) };
+    const keys = { departure: JSON.stringify(log.departure || null), arrival: JSON.stringify(log.arrival || null),
+      modification: log.modification?.text, signature: log.signature };
     const previous = displayed;
-    if (connected || !previous || keys.departure !== previous.departure || keys.arrival !== previous.arrival) {
-      const active = withProcedures(plan, log.departure, log.arrival);
+    if (connected || !previous || keys.departure !== previous.departure || keys.arrival !== previous.arrival ||
+        keys.modification !== previous.modification || keys.signature !== previous.signature) {
+      const active = withProcedures(plan, log.departure, log.arrival, log.modification);
       if (navlogSignature(active) !== log.signature) return;
       if (connected && simulator) pending = {};
       simulator = snapshot.simulator;

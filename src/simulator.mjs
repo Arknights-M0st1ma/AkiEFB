@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { EfficiencyTracker } from './efficiency.mjs';
 import { LiveFlight } from './live-flight.mjs';
 import { NavlogRecorder } from './navlog.mjs';
-import { resolveArrival, resolveDeparture } from './navlog-procedures.mjs';
+import { resolveArrival, resolveDeparture, resolveModification } from './navlog-procedures.mjs';
 import { FlightTrack } from './flight-track.mjs';
 import { IcingDetector } from './icing-detector.mjs';
 import { navlogSignature } from '../public/navlog-model.js';
@@ -115,6 +115,12 @@ export class SimulatorService extends EventEmitter {
     if(procedure) {
       if(body.action==='arrival')this.navlog.setRoute(this.navlog.departure,resolveArrival(this.plan.flight,body.clearance));
       else this.navlog.setRoute(resolveDeparture(this.plan.flight,body.clearance));
+      this.navlog.changed();
+    } else if(body.action==='modify' || body.action==='revert') {
+      if(this.navlog.route.direct)throw new Error('Cancel Direct to before modifying the route');
+      if(body.expectedRevision!==this.navlog.revision)throw new Error('LOG changed. Reopen Modify.');
+      const edit=body.action==='modify'?resolveModification(this.plan.flight,body.text):null;
+      this.navlog.setRoute(this.navlog.departure,this.navlog.arrival,edit);
       this.navlog.changed();
     } else if(body.action==='direct') {
       const age=Date.now()-this.latest?.receivedAtMs;
