@@ -2,6 +2,8 @@
 const highlights = [
   { selector: '#settings', label: 'Bridge Status', action: 'simulator',
     text: 'On your PC, open AkiEFB Bridge › Settings › Bridge Auto-Start. Turn on MSFS or X-Plane to start Bridge in the tray. Tap here to check Bridge Status.' },
+  { selector: '.bottom-nav [data-view="enroute"]', label: 'Step Below', reveal: '#step-trip',
+    text: 'On ENROUTE, compare trip time and fuel burn in Step Below. Select a cruise waypoint and tap From fix to estimate the remaining change to TOD.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS', reveal: '#dep-atis-source button[value="real"]',
     text: 'On DEP, select Real-world under Airport ATIS to see the ATIS.guru departure broadcast. Check the UTC date and time.' },
   { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS', reveal: '#arr-atis-source button[value="real"]',

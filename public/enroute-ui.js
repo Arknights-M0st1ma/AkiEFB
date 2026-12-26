@@ -1,6 +1,7 @@
 import { currentLive } from '/efficiency-ui.js';
 import { navlogKey, navlogSignature, navlogSource, navlogRows, navlogEstimates, nominationKey, distanceNm, validPosition } from '/navlog-model.js';
 import { routeProgress } from '/route-progress.js';
+import { stepBelow, signedImpact } from '/step-below.js';
 
 const $ = id => document.getElementById(id);
 const finite = Number.isFinite;
@@ -125,6 +126,33 @@ function renderFuel(estimates) {
   }
 }
 
+let fromFix = false, previousSteps = '';
+function renderSteps(fix) {
+  const { level, unit, rows: comparisons, message } = stepBelow(plan, fix, fromFix);
+  const caption = fromFix ? '≈ ' + fix?.ident + ' to TOD' : '≈ Interpolated';
+  const signature = JSON.stringify([level, unit, comparisons, message, caption]);
+  if (signature === previousSteps) return;
+  previousSteps = signature;
+  $('step-trip').setAttribute('aria-pressed', String(!fromFix));
+  $('step-fix').setAttribute('aria-pressed', String(fromFix));
+  const panel = $('enroute-steps');
+  if (message) {
+    panel.textContent = message;
+    return;
+  }
+  const fl = value => 'FL' + String(value).padStart(3, '0');
+  panel.innerHTML = `<table aria-label="Time and fuel burn differences from ${fl(level)}">
+    <thead><tr><th scope="col">${fl(level)}</th><th scope="col">Δ m:ss</th><th scope="col">Δ ${esc(unit || 'fuel')}</th></tr></thead>
+    <tbody>${comparisons.map(row => `<tr>
+      <th scope="row">${row.estimated ? '≈ ' : ''}${fl(row.level)}</th>
+      <td>${signedImpact(row.seconds, true)}</td><td>${signedImpact(row.burn)}</td>
+    </tr>`).join('')}</tbody></table>
+    ${comparisons.some(row => row.estimated) ? '<small>' + esc(caption) + '</small>' : ''}`;
+}
+
+$('step-trip').onclick = () => { fromFix = false; refreshEnroute(); };
+$('step-fix').onclick = () => { fromFix = true; refreshEnroute(); };
+
 export function refreshEnroute() {
   if ($('enroute-view').hidden) return;
   const { snapshot, fresh } = currentLive();
@@ -160,13 +188,7 @@ export function refreshEnroute() {
   if (selection == null && progress != null && !drag) {
     axis.scrollLeft = Math.max(0, 72 + progress * 112 - axis.clientWidth / 2);
   }
-  const altitude = fix?.altitudeFt ?? plan?.flight.cruiseAltitudeFt;
-  $('enroute-steps').replaceChildren(...[0, -1000, -2000].map((offset, index) => {
-    const line = document.createElement('div');
-    const flightLevel = finite(altitude) && altitude + offset > 0 ? 'FL' + Math.round((altitude + offset) / 100) : '—';
-    line.innerHTML = `<b>${flightLevel}</b><span>${index === 0 ? 'Planned' : 'Δ time — · Δ fuel —'}</span>`;
-    return line;
-  }));
+  renderSteps(fix);
   const mora = fix?.moraFt;
   $('enroute-mora').textContent = finite(mora) ? rounded(mora) + ' ft' : '—';
   if (position) loadAirports(position);
@@ -178,6 +200,7 @@ export function setEnroutePlan(next, filed = next) {
   requestedPosition = null;
   result = null;
   fuelSignature = '';
+  fromFix = false;
   plan = next;
   rows = navlogRows(plan);
   points = rows.filter(row => [row.latitude, row.longitude].every(finite)).map(row => ({ ...row, sourceIndex: row.index }));

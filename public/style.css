@@ -661,9 +661,17 @@ dialog button.primary:hover:not(:disabled){background-color:#b4e411}dialog butto
 .enroute-work{display:grid;grid-template-columns:minmax(180px,23fr) minmax(0,77fr);gap:clamp(16px,3vw,44px);min-height:0}
 .enroute-sidebar{display:flex;flex-direction:column;gap:24px;min-width:0;overflow:auto;overscroll-behavior:contain}
 .enroute-view h2{font-size:15px;font-weight:650;line-height:1.3;letter-spacing:0}
-#enroute-steps>div{display:flex;align-items:baseline;gap:10px;margin-top:12px}
-#enroute-steps b{font-size:23px;font-weight:600;font-variant-numeric:tabular-nums}
-#enroute-steps span{font-size:11px;color:#9eafb8}
+#step-scope{display:flex;margin:10px 0 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:3px}
+#step-scope button{flex:1;min-height:36px;border-radius:4px;padding:4px;color:var(--text);font:500 13px 'EFB Sans',sans-serif}
+#step-scope button[aria-pressed=true]{background:var(--brand-accent,var(--green));color:var(--brand-on-accent,var(--bg))}
+#enroute-steps{font-size:13px;color:var(--muted);line-height:1.4}
+#enroute-steps table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;color:var(--text);font-size:14px}
+#enroute-steps :is(th,td){padding:6px 2px;text-align:right;font:inherit;font-weight:500;color:inherit;white-space:nowrap}
+#enroute-steps th:first-child{text-align:left}
+#enroute-steps thead{font-size:12px;color:var(--muted)}
+#enroute-steps thead th:first-child{color:var(--brand-accent,var(--green));font-size:16px}
+#enroute-steps tbody tr{border-top:1px solid var(--line)}
+#enroute-steps small{display:block;margin-top:3px;font-size:12px}
 #enroute-fuel-chart{width:100%;height:auto;max-height:160px;margin-top:10px;overflow:visible}
 #enroute-fuel-chart text{fill:var(--muted);font:11px system-ui,sans-serif}
 #enroute-fuel-chart .enroute-fuel-value{fill:var(--xp-accent)}
