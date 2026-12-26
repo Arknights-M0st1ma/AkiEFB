@@ -21,7 +21,7 @@ Clearance fields remain editable when no navigation database is installed.
 - Requests retry transient network failures and HTTP `429`, `502`, `503`, and `504` up to three times (8-second timeout per attempt); client errors such as HTTP `400` return immediately.
 - Concurrent fetches for the same Pilot ID are coalesced. Each fetched OFP opens as a preview before confirmation sets the active flight in bridge memory.
 - Node.js 24.14+ honors `HTTP_PROXY` and `HTTPS_PROXY` with TLS verification. Weather requests bypass the Node global proxy and cache recent results in `.local/wx/`.
-- The SimBrief Pilot ID and reserved Hoppie ACARS logon code are stored locally in `.local/settings.json` (excluded from Git and static serving).
+- The SimBrief Pilot ID and Hoppie ACARS logon code are stored locally in `.local/settings.json` (excluded from Git and static serving). The tablet receives only the Hoppie setup status.
 
 ## Dashboard calculations & defaults
 
@@ -40,6 +40,18 @@ Clearance fields remain editable when no navigation database is installed.
 
 - **Local manuals**: Place PDF files named `ICAO AIRCRAFT TYPE.pdf` (for example, `CES A350 FCTM.pdf`) in `.local/manuals/`, or save an absolute directory path in `.local/manuals-path.txt` (or set `AKIEFB_MANUALS_PATH`) and restart the bridge.
 - **Cloud manuals (private)**: On the Windows host, select **Sign in for cloud manuals** in **DASH → DOCS** using a GitHub account with read access to `JapanCoastGuard114514/AkiEFB-manuals`. The catalog reads PDF assets from the `manuals` release and caches verified downloads in `.local/manuals-cache/`. Personal bookmarks are stored in the browser.
+
+## Departure clearance via Hoppie
+
+For flight simulation only. Use your own [Hoppie logon code](https://www.hoppie.nl/acars/system/register.html) for the network you fly on. In **Bridge › Settings › Accounts**, enter the code exactly as issued. Re-enter it if an older Bridge capitalized it. Use one ACARS client per callsign and a trusted local network. The Bridge shares the flight and inbox across connected tablets.
+
+1. Confirm a flight, then open **DEP › Clearance › DCL**. Check the callsign, aircraft, station, stand and ATIS. The station defaults to the departure airport. Stand and ATIS start with your DEP entries or the suggested ATIS letter.
+2. Select **Review request**. **Send via Hoppie** submits the displayed TELEX and starts receiving. **Connect** starts receiving without sending a clearance request. Opening the panel or dismissing a preview has no effect on Hoppie.
+3. Check **Messages** for the responding station, instructions and UTC time. Network acceptance of a request does not mean ATC has issued clearance. **Mark reviewed** records a local review. **Save to DEP Other** appends the message to existing notes on this tablet. Enter any route or clearance changes manually.
+4. Choose **Reply** for a TELEX message or select an offered CPDLC response. Review the recipient and text, then explicitly send. If delivery is uncertain, check with the controller before resending.
+5. **Disconnect** stops receiving on all tablets. The Bridge retains the latest 50 messages in memory until a flight or account change, flight completion or restart. A visible tablet must be running to check for messages.
+
+DCL supports departure requests, incoming messages, TELEX replies and the displayed standard CPDLC responses. Enroute CPDLC logon, automatic handoffs and automated route entry are outside this workflow.
 
 ## ATIS sources
 

@@ -9,7 +9,7 @@ import { bindAirportAtis } from '/airport-atis.js';
 
 const $ = id => document.getElementById(id);
 const form = $('dep-clearance-form');
-const controls = [...form.elements];
+const controls = [...form.elements].filter(control => control.name);
 setupDepartureOptions(form);
 const runwayField = form.elements.rwy;
 const atisPanel = bindAirportAtis('dep', reports => {
@@ -35,6 +35,14 @@ function readClearance() {
 /** The saved departure clearance for the current plan. */
 export function departureClearance() {
   return { rwy: saved.rwy ?? '', sid: saved.sid ?? '', trans: saved.trans ?? '', bay: saved.bay ?? '' };
+}
+
+// Append only on pilot confirmation. Never infer a SID, runway or squawk from free text.
+export function appendDepartureNote(text) {
+  const other = form.elements.other;
+  const next = [other.value, text].filter(Boolean).join('\n');
+  if (next.length > other.maxLength) throw new Error('Not enough room in DEP Other.');
+  if (!persist({ other: next })) throw new Error('Could not save DEP Other.');
 }
 
 function announceClearance(edited = false) {

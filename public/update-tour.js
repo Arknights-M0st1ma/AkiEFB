@@ -4,6 +4,8 @@ const highlights = [
     text: 'On your PC, open AkiEFB Bridge › Settings › Bridge Auto-Start. Turn on MSFS or X-Plane to start Bridge in the tray. Tap here to check Bridge Status.' },
   { selector: '.bottom-nav [data-view="departure"]', label: 'Departure ATIS', reveal: '#dep-atis-source button[value="real"]',
     text: 'On DEP, select Real-world under Airport ATIS to see the ATIS.guru departure broadcast. Check the UTC date and time.' },
+  { selector: '.bottom-nav [data-view="departure"]', label: 'Departure clearance', action: 'dcl',
+    text: 'Open DCL on DEP. Check your station, stand and ATIS, then review the request before sending via Hoppie. Set your logon code in Bridge Settings.' },
   { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS', reveal: '#arr-atis-source button[value="real"]',
     text: 'On ARR, select Real-world for the arrival broadcast. If the airport has just one report, both pages show it.' },
 ];
@@ -146,6 +148,7 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
       if (layers.getAttribute('aria-expanded') !== 'true') layers.click();
     }
     if (action === 'deice') $('dep-deice')?.click();
+    if (action === 'dcl') $('dep-dcl-open')?.click();
     if (action === 'simulator' || action === 'backup') {
       const tab = $('settings-tab-' + action);
       tab.click();

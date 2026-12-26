@@ -106,6 +106,21 @@ test('the source tour opens Layers in ENROUTE even when MAP initially shows the 
   assert.equal(el('chart-layers-toggle').clicked, true);
 });
 
+test('the DCL highlight opens the departure dialog without connecting or transmitting', t => {
+  const { el, dialog } = fixture(t);
+  const calls = [];
+  el('.bottom-nav [data-view="departure"]').click = () => calls.push('DEP');
+  el('dep-dcl-open').click = () => calls.push('DCL');
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  while (dialog.open && !el('tour-copy').textContent.includes('Open DCL')) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.deepEqual(calls, ['DEP', 'DCL']);
+  assert.ok(!el('dcl-connect').clicked && !el('dcl-send').clicked);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);
@@ -207,17 +222,15 @@ test('the ATIS tour opens each page at Real-world without changing the saved sou
   const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
   tour.observe({ clientVersion: '1.0.0' });
   assert.equal(el('tour-version').textContent, 'v1.0.0');
-  el('tour-next').onclick();
   for (const [view, side] of [['departure', 'dep'], ['arrival', 'arr']]) {
     const calls = [];
     const button = el(side + '-atis-source button[value="real"]');
     el('.bottom-nav [data-view="' + view + '"]').click = () => calls.push(view);
     button.scrollIntoView = () => calls.push('scroll');
     button.focus = () => calls.push('focus');
+    if (view === 'arrival') el('settings-tour').onclick();
+    while (dialog.open && !el('tour-copy').textContent.startsWith('On ' + side.toUpperCase())) el('tour-next').onclick();
     if (view === 'arrival') {
-      el('settings-tour').onclick();
-      el('tour-next').onclick();
-      el('tour-next').onclick();
       assert.match(el('tour-copy').textContent, /ARR.*Real-world.*arrival.*one report.*both pages/);
       assert.equal(el('tour-next').textContent, 'Done');
     } else {

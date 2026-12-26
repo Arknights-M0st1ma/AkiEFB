@@ -16,6 +16,7 @@ import {
   readChartNavdata, readChartProcedures, readChartRoute, readGroundNavdata, readProcedureCatalog,
 } from '../src/navdata.mjs';
 import { createDepartureData } from '../src/departure-data.mjs';
+import { createHoppie } from '../src/hoppie.mjs';
 import { Cabin, cabinPackNames, createBridgeAudioPlayer, playOnPc, validBridgeAudioConfig, validCabinVolume } from '../src/cabin.mjs';
 import { enrouteAirports } from '../src/enroute-airports.mjs';
 import { createWxData } from '../src/wx-data.mjs';
@@ -236,6 +237,7 @@ function touchdownLocation(contact, plan) {
 }
 
 function recordConclusion(report) {
+  hoppie.reset();
   const plan = activeFlight?.plan ?? null;
   if (report.landing && plan) report.landing.location = touchdownLocation(report.landing.contacts[0], plan);
   if (plan?.flight) {
@@ -342,9 +344,7 @@ if (typeof settings.cabinAuto === 'boolean') cabin.auto = settings.cabinAuto;
 if (typeof settings.cabinPack === 'string' && Object.hasOwn(cabinPackNames, settings.cabinPack)) {
   cabin.command({ action: 'pack', pack: settings.cabinPack });
 }
-// Account identifiers live with the rest of the settings so the EFB and the launcher read
-// the same value. The Hoppie logon code is stored now and used once DCL lands; VATSIM CID
-// filters the pilot's own aircraft out of live VATSIM traffic.
+// The launcher manages the logon code. Tablets only need its setup status.
 const pilotIdPattern = /^\d{1,12}$/u;
 const acarsIdPattern = /^[A-Za-z0-9_-]{1,64}$/u;
 const vatsimCidPattern = /^\d{1,10}$/u;
@@ -354,9 +354,15 @@ const storedAcarsId = () => (typeof settings.hoppieAcarsId === 'string' && acars
   ? settings.hoppieAcarsId : '');
 const storedVatsimCid = () => (typeof settings.vatsimCid === 'string' && vatsimCidPattern.test(settings.vatsimCid)
   ? settings.vatsimCid : '');
-const bridgeSettings = () => ({
+const hoppie = createHoppie({ flight: () => activeFlight, logon: storedAcarsId });
+function accountEditor(req) {
+  return isLocalAccessRequest(req) && !req.headers.origin && !req.headers['sec-fetch-site'] &&
+    req.headers['x-akiefb-accounts'] === '1' &&
+    (!launcherKey || req.headers['x-akiefb-launcher'] === launcherKey);
+}
+const bridgeSettings = req => ({
   simbriefPilotId: storedPilotId(),
-  hoppieAcarsId: storedAcarsId(),
+  ...(accountEditor(req) ? { hoppieAcarsId: storedAcarsId() } : { hoppieConfigured: Boolean(storedAcarsId()) }),
   vatsimCid: storedVatsimCid(),
 });
 let settingsSave=Promise.resolve();
@@ -741,9 +747,24 @@ const server = createServer(async (req, res) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(result)); return;
     }
+    if (url.pathname === '/api/dcl') {
+      if (req.method !== 'POST' || req.headers.origin !== 'http://' + req.headers.host ||
+          req.headers['x-akiefb-dcl'] !== '1' || req.headers['content-type']?.split(';')[0] !== 'application/json') {
+        flightReply(res, 403, { error: 'Use DEP on the EFB to manage DCL.' });
+        return;
+      }
+      const body = await jsonBody(req, 2048).catch(() => null);
+      if (!body) { flightReply(res, 400, { error: 'Invalid DCL request.' }); return; }
+      try {
+        flightReply(res, 200, await hoppie.command(body));
+      } catch (error) {
+        flightReply(res, 400, { error: error.message });
+      }
+      return;
+    }
     if (url.pathname === '/api/bridge-settings' && ['GET', 'POST'].includes(req.method)) {
       try {
-        if (req.method === 'GET') { flightReply(res, 200, bridgeSettings()); return; }
+        if (req.method === 'GET') { flightReply(res, 200, bridgeSettings(req)); return; }
         if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
           throw new Error('Set the account details in the desktop launcher');
         }
@@ -755,7 +776,8 @@ const server = createServer(async (req, res) => {
           change.simbriefPilotId = value;
         }
         if (Object.hasOwn(body, 'hoppieAcarsId')) {
-          const value = String(body.hoppieAcarsId ?? '').trim().toUpperCase();
+          if (!accountEditor(req)) throw new Error('Set the Hoppie logon code in Bridge Settings');
+          const value = String(body.hoppieAcarsId ?? '').trim();
           if (value && !acarsIdPattern.test(value)) throw new Error('The Hoppie logon code is letters and digits');
           change.hoppieAcarsId = value;
         }
@@ -764,8 +786,11 @@ const server = createServer(async (req, res) => {
           if (value && !vatsimCidPattern.test(value)) throw new Error('The VATSIM CID is the numeric ID on your VATSIM account');
           change.vatsimCid = value;
         }
-        await saveSettings(change, () => {});
-        flightReply(res, 200, bridgeSettings());
+        const previousLogon = storedAcarsId();
+        await saveSettings(change, () => {
+          if (storedAcarsId() !== previousLogon) hoppie.reset();
+        });
+        flightReply(res, 200, bridgeSettings(req));
       } catch (error) {
         flightReply(res, 400, { error: error.message });
       }
@@ -971,6 +996,7 @@ const server = createServer(async (req, res) => {
             activeFlight = preview;
             try { simulator.setPlan(preview.plan); }
             catch (error) { activeFlight = previous; throw error; }
+            hoppie.reset();
             // Reconfirming the same leg may issue a new preview ID. Keep its manual override.
             if (simulator.live?.key !== record?.key) cabin.matchFlight(preview.plan.flight);
             pendingRecovery = null;
