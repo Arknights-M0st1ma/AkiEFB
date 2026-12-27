@@ -8,7 +8,15 @@ Select a point on the route strip to view up to three diversion candidates. The 
 - **Nominate** saves the selection in the browser for the plan's generation time, flight and route. Select again to clear it.
 - The fuel chart shows Actual − OFP using automatic and manual LOG waypoint checks. Two or more checks produce a linear trend by waypoint index. Plans in kg display tonnes, and plans in lb display thousands of pounds.
 - Distance is great-circle distance to the airport. The direct-time estimate uses live ground speed, or OFP ground speed at a selected waypoint. Speeds at or below 60 kt and missing speeds leave the estimate blank. Airport cards show the selected runway's published approach type, estimated LDA, width and elevation.
-- Step Below lists the planned FL and levels 1,000 and 2,000 ft below it. Time and fuel deltas require aircraft performance and winds at those levels. OFP Route MORA is taken from the selected leg. Diversion MRA requires a route and terrain calculation.
+- OFP Route MORA is taken from the selected leg. Diversion MRA requires a route and terrain calculation.
+
+## Step Below
+
+**OFP trip** compares lower initial levels with the filed cruise level. Read the signed changes in minutes and seconds and in the plan's kg or lb. Positive fuel means more burned. The figures come from [SimBrief's operational impacts](https://forum.navigraph.com/t/operational-impacts-fl-change-up-has-no-values/10942) for the original trip. A LOG edit does not rerun dispatch.
+
+When SimBrief provides a 2,000 ft comparison and omits the 1,000 ft scenario, the midpoint is half the signed time and fuel changes. The tablet marks this estimate with ≈. Explicitly unavailable levels stay blank. Older saved plans need a fresh SimBrief import.
+
+**From fix** uses the waypoint selected on the strip or the current target fix. Choose a fix between TOC and TOD. This estimate scales the trip differences by the fraction of planned cruise time left to TOD, applying the same altitude offsets to the level at that fix. It assumes uniform savings or penalties through cruise and excludes any additional descent or climb cost. It does not predict local winds or check altitude restrictions. Use it for simulator comparisons only.
 
 ## Initial runway screening
 

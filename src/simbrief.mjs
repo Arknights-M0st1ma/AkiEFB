@@ -13,6 +13,31 @@ function numeric(v) {
   return s !== null && Number.isFinite(Number(s)) ? Number(s) : null;
 }
 
+// SimBrief's lower-level scenarios describe the whole OFP, including winds
+// and aircraft performance. Keep the provider's signs, seconds and mass unit.
+function lowerLevelImpacts(raw, weightUnit) {
+  const initial = numeric(raw.general.initial_altitude);
+  if (!(initial > 0)) return [];
+  const delta = (difference, total, baseline) => numeric(difference) ??
+    (numeric(total) > 0 && numeric(baseline) > 0 ? numeric(total) - numeric(baseline) : null);
+  const levels = [];
+  for (let dropFt = 1000; dropFt <= 6000 && dropFt < initial; dropFt += 1000) {
+    const key = 'minus_' + dropFt + 'ft';
+    if (!Object.hasOwn(raw.impacts ?? {}, key)) continue;
+    const item = raw.impacts[key];
+    const level = numeric(item?.initial_fl);
+    // Empty elements mean unavailable. Never apply a different FL's figures.
+    const valid = item && typeof item === 'object' && !Array.isArray(item) &&
+      (item.initial_fl == null || level * 100 === initial - dropFt);
+    levels.push({
+      dropFt,
+      timeSeconds: valid ? delta(item.time_difference, item.time_enroute, raw.times?.est_time_enroute) : null,
+      burn: valid && weightUnit ? delta(item.burn_difference, item.enroute_burn, raw.fuel?.enroute_burn) : null,
+    });
+  }
+  return levels;
+}
+
 const compactId = v => upper(v)?.replace(/[^A-Z0-9]/gu, '') || null;
 
 /**
@@ -251,6 +276,7 @@ export function parseSimBrief(input, brands = {}) {
     })),
     planned: {
       weightUnit,
+      levelImpacts: lowerLevelImpacts(raw, weightUnit),
       fuel: {
         ramp: numeric(raw.fuel?.plan_ramp),
         taxi: numeric(raw.fuel?.taxi),
