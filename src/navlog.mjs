@@ -82,13 +82,14 @@ export class NavlogRecorder {
   constructor(plan,saved=null,onChange=()=>{}) {
     this.plan=plan;this.key=navlogKey(plan);
     this.ofpSignature=navlogSignature(plan);
-    if(saved?.departure || saved?.arrival) {
+    if(saved?.departure || saved?.arrival || saved?.modification) {
       const valid=entry=>!entry || Array.isArray(entry.fixes) &&
         entry.fixes.every(f=>f?.ident && validPosition(f));
       if(saved.ofpSignature!==this.ofpSignature || !valid(saved.departure) || !valid(saved.arrival) ||
-        navlogSignature(withProcedures(plan,saved.departure,saved.arrival))!==saved.signature)saved=null;
+        !valid(saved.modification) || saved.modification && typeof saved.modification.text!=='string' ||
+        navlogSignature(withProcedures(plan,saved.departure,saved.arrival,saved.modification))!==saved.signature)saved=null;
     }
-    this.setRoute(saved?.departure ?? null,saved?.arrival ?? null);
+    this.setRoute(saved?.departure ?? null,saved?.arrival ?? null,saved?.modification ?? null);
     this.records=saved?.signature===this.signature?saved.records ?? {}:{};
     this.route=saved?.signature===this.signature?saved.route ?? {skipped:{}}:{skipped:{}};
     this.route.skipped ??= {};
@@ -98,15 +99,17 @@ export class NavlogRecorder {
       !Number.isInteger(d.fromIndex) || d.fromIndex<0 || d.fromIndex>d.targetIndex ||
       !finite(d.fromProgress) || !d.id))this.cancelDirect(false);
   }
-  setRoute(departure,arrival=this.arrival) {
-    const plan=withProcedures(this.plan,departure,arrival);
+  setRoute(departure,arrival=this.arrival,modification=this.modification) {
+    const plan=withProcedures(this.plan,departure,arrival,modification);
     const fixes=plan.planned.navlog ?? [];
     const signature=navlogSignature(plan);
     if(this.fixes && this.signature!==signature) {
-      const {records,route}=remapNavlog(this.fixes,fixes,this.records,this.route,arrival!==this.arrival);
+      if(modification && signature.length>50000)throw new Error('Route too long for LOG');
+      const {records,route}=remapNavlog(this.fixes,fixes,this.records,this.route,arrival!==this.arrival || modification!==this.modification);
       this.records=records;this.route=route;
       this.previous=null;this.progress=null;this.projectedProgress=null;this.lastObservedIndex=null;
     }
+    this.modification=modification;
     this.departure=departure;this.arrival=arrival;this.fixes=fixes;this.signature=signature;
     this.points=this.fixes.map((f,index)=>({lat:f.latitude,lon:f.longitude,index})).filter(p=>validPosition(fixes[p.index]));
     const origin={latitude:plan.flight.originLatitude,longitude:plan.flight.originLongitude};
@@ -114,14 +117,15 @@ export class NavlogRecorder {
   }
   export() {
     return {signature:this.signature,records:this.records,route:this.route,
-      ...((this.departure || this.arrival) && {ofpSignature:this.ofpSignature}),
+      ...((this.departure || this.arrival || this.modification) && {ofpSignature:this.ofpSignature}),
+      ...(this.modification && {modification:this.modification}),
       ...(this.departure && {departure:this.departure}),...(this.arrival && {arrival:this.arrival})};
   }
   changed() {this.revision++;this.onChange(this.export());}
   gap() {this.previous=null;this.samples=[];this.trendKgPerHour=null;this.progress=null;this.lastObservedIndex=null;}
   result() {
     const targetIndex=nextWaypointIndex(this.fixes,this.progress,this.records,this.route);
-    return {flightKey:this.key,signature:this.signature,departure:this.departure,arrival:this.arrival,
+    return {flightKey:this.key,signature:this.signature,departure:this.departure,arrival:this.arrival,modification:this.modification,
       records:this.records,route:this.route,targetIndex,revision:this.revision,progress:this.progress,trendKgPerHour:this.trendKgPerHour};
   }
   update(s,clock) {

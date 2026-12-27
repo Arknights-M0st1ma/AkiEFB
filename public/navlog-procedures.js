@@ -78,15 +78,67 @@ function replaceLegs(base, start, end, fixes) {
 
 export const runwayFix = ident => /^RWY?\d{1,2}[LCR]?$/u.test(upper(ident));
 
+// MAP accepts the whole filed route or just the enroute portion. DEP and ARR
+// remain authoritative for procedures, including after reverting a route edit.
+export function enrouteText(flight, text) {
+  const tokens = upper(text).split(/\s+/u);
+  for (const name of [flight.origin, flight.sid, flight.sidTransition].map(upper).filter(Boolean)) {
+    if (tokens[0] === name) tokens.shift();
+  }
+  for (const name of [flight.destination, flight.arrivalApproach, flight.star, flight.starTransition].map(upper).filter(Boolean)) {
+    if (tokens.at(-1) === name) tokens.pop();
+  }
+  return tokens.join(' ') || 'DCT';
+}
+
+// DCT and NONE can mean no procedure in the OFP. Matching them as
+// procedure names would protect ordinary direct legs from a MAP edit.
+const isProcedure = name => name && name !== 'DCT' && name !== 'NONE';
+
+function departureEnd(base, flight, start) {
+  const labels = ['SID', flight.sid, flight.sidTransition].map(upper).filter(isProcedure);
+  let end = start;
+  while (end < base.length && upper(base[end].ident) !== upper(flight.destination) &&
+    (labels.includes(upper(base[end].viaAirway)) || runwayFix(base[end].ident))) end++;
+  return end;
+}
+
+function arrivalStart(base, flight, first, end) {
+  const labels = ['STAR', 'STAR TRANS', 'APP', 'APPR', 'APPROACH', 'APP VIA', flight.star, flight.starTransition,
+    flight.arrivalApproach, flight.arrivalApproach && flight.arrivalApproach + ' ' + flight.arrivalRunway]
+    .map(upper).filter(isProcedure);
+  let start = end;
+  while (start > first && (labels.includes(upper(base[start - 1].viaAirway)) || runwayFix(base[start - 1].ident))) start--;
+  return start;
+}
+
+export function withEnroute(plan, modification, departure, arrival) {
+  if (!modification) return plan;
+  const { flight, planned } = plan;
+  const base = planned.navlog ?? [];
+  const first = upper(base[0]?.ident) === upper(flight.origin) ? 1 : 0;
+  const last = upper(base.at(-1)?.ident) === upper(flight.destination) ? base.length - 1 : base.length;
+  const start = departureEnd(base, flight, first);
+  const end = arrivalStart(base, flight, start, last);
+  // An explicit terminal edit will replace the old join below. In that case
+  // keep every typed fix until the selected procedure can consume the overlap.
+  const fixes = modification.fixes.slice(departure ? 0 : overlap(base.slice(0, start), modification.fixes));
+  const shared = arrival ? 0 : overlap(fixes, base.slice(end));
+  const navlog = replaceLegs(base, start, end, fixes.slice(0, fixes.length - shared));
+  if (last === base.length && flight.destination && Number.isFinite(flight.destinationLatitude) &&
+      Number.isFinite(flight.destinationLongitude)) {
+    navlog.push({ ident: flight.destination, latitude: flight.destinationLatitude, longitude: flight.destinationLongitude,
+      viaAirway: 'DCT', revisedLeg: true });
+  }
+  return { ...plan, modification, filedNavlog: base, planned: { ...planned, navlog } };
+}
+
 export function withDeparture(plan, departure) {
   if (!departure) return plan;
   const { flight, planned } = plan;
   const base = planned.navlog ?? [];
-  const labels = ['SID', flight.sid, flight.sidTransition].map(upper).filter(Boolean);
   const start = base.length && upper(base[0].ident) === upper(flight.origin) ? 1 : 0;
-  let end = start;
-  while (end < base.length && upper(base[end].ident) !== upper(flight.destination) &&
-    (labels.includes(upper(base[end].viaAirway)) || runwayFix(base[end].ident))) end++;
+  let end = departureEnd(base, flight, start);
   end += overlap(departure.fixes, base.slice(end));
   const navlog = replaceLegs(base, start, end, departure.fixes);
   return { ...plan, departure, planned: { ...planned, navlog } };
@@ -96,14 +148,10 @@ export function withArrival(plan, arrival) {
   if (!arrival) return plan;
   const { flight, planned } = plan;
   const base = planned.navlog ?? [];
-  const labels = ['STAR', 'STAR TRANS', 'APP', 'APPR', 'APPROACH', 'APP VIA', flight.star, flight.starTransition,
-    flight.arrivalApproach, flight.arrivalApproach && flight.arrivalApproach + ' ' + flight.arrivalRunway]
-    .map(upper).filter(name => name && name !== 'DCT' && name !== 'NONE');
   const hasDestination = base.length && upper(base.at(-1).ident) === upper(flight.destination);
   const end = hasDestination ? base.length - 1 : base.length;
   const first = (upper(base[0]?.ident) === upper(flight.origin) ? 1 : 0) + (plan.departure?.fixes.length ?? 0);
-  let start = end;
-  while (start > first && (labels.includes(upper(base[start - 1].viaAirway)) || runwayFix(base[start - 1].ident))) start--;
+  const start = arrivalStart(base, flight, first, end);
 
   // Retain the enroute leg into the STAR entry, even when it also starts the transition.
   const shared = overlap(base.slice(0, start), arrival.fixes);
@@ -119,6 +167,6 @@ export function withArrival(plan, arrival) {
 }
 
 // The bridge and tablet always rebuild both ends from the same immutable OFP.
-export function withProcedures(plan, departure, arrival) {
-  return withArrival(withDeparture(plan, departure), arrival);
+export function withProcedures(plan, departure, arrival, modification) {
+  return withArrival(withDeparture(withEnroute(plan, modification, departure, arrival), departure), arrival);
 }

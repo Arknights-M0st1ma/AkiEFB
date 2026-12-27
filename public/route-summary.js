@@ -8,10 +8,10 @@ export function withRouteSummary(plan, flightId, snapshot, fresh) {
   const { navlog: log, latest, live, timeSource } = snapshot;
   const route = log?.route;
   // holdUntilIndex is also set when ordinary tracking detects an unplanned bypass.
-  if (!route || (!route.direct && !log.records?.[route.holdUntilIndex]?.sensed?.direct)) return snapshot;
+  if (!route || (!log.modification && !route.direct && !log.records?.[route.holdUntilIndex]?.sensed?.direct)) return snapshot;
   if (log.flightKey !== navlogKey(plan) || live?.flightKey !== log.flightKey ||
       live.events?.on || live.events?.in || !validPosition(latest) || latest.onGround || latest.replay) return snapshot;
-  const active = withProcedures(plan, log.departure, log.arrival);
+  const active = withProcedures(plan, log.departure, log.arrival, log.modification);
   if (log.signature !== navlogSignature(active)) return snapshot;
 
   const routeEstimates = navlogEstimates(active, navlogRows(active), log.records, live, timeSource, route, { snapshot, fresh });

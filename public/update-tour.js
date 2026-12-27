@@ -6,6 +6,8 @@ const highlights = [
     text: 'On DEP, select Real-world under Airport ATIS to see the ATIS.guru departure broadcast. Check the UTC date and time.' },
   { selector: '.bottom-nav [data-view="arrival"]', label: 'Arrival ATIS', reveal: '#arr-atis-source button[value="real"]',
     text: 'On ARR, select Real-world for the arrival broadcast. If the airport has just one report, both pages show it.' },
+  { selector: '.bottom-nav [data-view="chart"]', label: 'Modify route', action: 'modify-route',
+    text: 'On MAP › Route › Modify, preview your changes or choose Apply to LOG to recalculate distance, ETA and fuel. Set the FMS separately.' },
 ];
 
 // The header and bottom bar stay in view. Fit the card on the roomier side of the control.
@@ -134,6 +136,12 @@ export function bindUpdateTour({ read, write, currentLive, items = highlights })
       field?.focus({ preventScroll: true });
     }
     if (action === 'enroute' && $('chart-view').hidden) $('gm-chart').click();
+    if (action === 'modify-route') {
+      if ($('chart-view').hidden) $('gm-chart').click();
+      const toggle = $('chart-route-toggle');
+      if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+      $('chart-route-modify').click();
+    }
     if (action === 'checklist' && control !== $('checklist-open')) $('checklist-open')?.click();
     if (action === 'chart-heading' && control !== $('chart-heading')) {
       // MAP can default to the airport when the aircraft is on the ground.

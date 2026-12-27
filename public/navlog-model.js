@@ -1,5 +1,5 @@
 const finite=Number.isFinite;
-export const navlogSource=plan=>plan?.arrival?(plan.departure?'DEP + ARR':'ARR'):plan?.departure?'DEP':'OFP';
+export const navlogSource=plan=>[plan?.departure && 'DEP',plan?.modification && 'MAP',plan?.arrival && 'ARR'].filter(Boolean).join(' + ') || 'OFP';
 export const navlogKey=plan=>plan?`${plan.flight.airline.callsign ?? plan.flight.number}:${plan.planned.times.offBlockUnix}`:null;
 export const navlogSignature=plan=>JSON.stringify((plan?.planned.navlog ?? []).map(f=>[f.ident,f.latitude,f.longitude]));
 export const nominationKey=plan=>'akiefb-enroute:'+JSON.stringify([navlogKey(plan),plan?.generatedUnix,navlogSignature(plan)]);
@@ -71,6 +71,47 @@ export function navlogRows(plan) {
   }
   return rows;
 }
+export function routeDistance(plan, rows = navlogRows(plan)) {
+  const first = rows[0];
+  return finite(first?.distanceNm) && finite(first.distanceToGoNm) ? first.distanceNm + first.distanceToGoNm : null;
+}
+
+// Keep the OFP columns intact. Unchanged legs retain their filed durations and
+// burns. Only new legs need an estimate from the original trip averages.
+function projectModification(plan, estimate, live, clockKey, base) {
+  const { rows } = estimate;
+  const { times, fuel = {} } = plan.planned;
+  const nm = plan.flight.distanceNm > 0 ? plan.flight.distanceNm
+    : routeDistance({ flight: plan.flight, planned: { navlog: plan.filedNavlog } });
+  const trip = fuel.trip ?? (finite(fuel.takeoff) && finite(fuel.landing) ? fuel.takeoff - fuel.landing : null);
+  const secondsPerNm = nm > 0 && times.enrouteSeconds > 0 ? times.enrouteSeconds / nm : null;
+  const burnPerNm = nm > 0 && trip > 0 ? trip / nm : null;
+  const off = live?.events?.off?.unix ?? times.estimatedTakeoffUnix ?? base;
+  let time = off, elapsed = 0;
+  let remaining = fuel.takeoff ?? (finite(fuel.landing) && trip > 0 ? fuel.landing + trip : null);
+  let previousFuel = remaining;
+  for (const row of rows) {
+    const distance = row.distanceNm;
+    const filed = !row.revisedLeg;
+    const seconds = filed && finite(row.timeLegSeconds) ? row.timeLegSeconds
+      : distance === 0 ? 0 : finite(distance) && finite(secondsPerNm) ? distance * secondsPerNm : null;
+    const burn = filed && finite(previousFuel) && finite(row.fuelRemaining) && previousFuel >= row.fuelRemaining
+      ? previousFuel - row.fuelRemaining : distance === 0 ? 0 : finite(distance) && finite(burnPerNm) ? distance * burnPerNm : null;
+    row.routeSeconds = seconds;
+    elapsed = finite(elapsed) && finite(seconds) ? elapsed + seconds : null;
+    time = row.actual?.[clockKey] ?? (finite(time) && finite(seconds) ? time + seconds : null);
+    remaining = row.actualFuel ?? (finite(remaining) && finite(burn) ? remaining - burn : null);
+    previousFuel = row.fuelRemaining;
+    row.correctedUnix = row.skipped ? null : time;
+    row.predictedFuel = row.skipped ? null : remaining;
+    row.deltaSeconds = finite(row.correctedUnix) && finite(row.plannedUnix) ? row.correctedUnix - row.plannedUnix : null;
+  }
+  estimate.landingUnix = time;
+  estimate.efob = remaining;
+  estimate.remainingNm = routeDistance(plan, rows);
+  estimate.remainingSeconds = elapsed;
+}
+
 // Work exclusively on the estimated row copies. DIS and cumulative distance
 // start at the current aircraft, never at the original point of diversion.
 function projectRemaining(plan, estimate, route, live, clockKey, execution) {
@@ -85,8 +126,8 @@ function projectRemaining(plan, estimate, route, live, clockKey, execution) {
   // New procedure points can have a sensed passage but no OFP time/fuel
   // anchor. Keep projecting until a check with a filed comparison takes over.
   const afterDirect = rows[route.holdUntilIndex]?.actual?.direct;
-  const projectTime = route.direct || (afterDirect && !finite(estimate.landingUnix));
-  const projectFuel = route.direct || (afterDirect && !finite(estimate.efob));
+  const projectTime = plan.modification || route.direct || (afterDirect && !finite(estimate.landingUnix));
+  const projectFuel = plan.modification || route.direct || (afterDirect && !finite(estimate.efob));
   const now = live?.[clockKey] ?? live?.clockUnix;
   const speed = sample.groundSpeedMps;
   const secondsFor = nm => nm === 0 ? 0 : finite(nm) && finite(speed) && speed > 0 ? nm * 1852 / speed : null;
@@ -113,7 +154,8 @@ function projectRemaining(plan, estimate, route, live, clockKey, execution) {
     const unchanged = previous && previous.index === i - 1;
     const nm = unchanged ? row.distanceNm : distanceNm(previous ?? sample, row);
     const filed = unchanged && !row.revisedLeg;
-    const seconds = filed && finite(row.timeLegSeconds) ? row.timeLegSeconds : secondsFor(nm);
+    const seconds = filed && finite(row.timeLegSeconds) ? row.timeLegSeconds
+      : unchanged && finite(row.routeSeconds) ? row.routeSeconds : secondsFor(nm);
     advance(nm, seconds, filed ? previous : null, row.fuelRemaining);
     row.remainingLegNm = nm;
     row.cumulativeNm = distance;
@@ -157,6 +199,9 @@ export function navlogEstimates(plan,rows,records={},live=null,timeSource='simul
   const efob=fuelAnchor && finite(landing)?fuelAnchor.fuel-(fuelAnchor.planned-landing):null;
   const landingUnix=timeAnchor && finite(times.enrouteSeconds)?timeAnchor.unix+times.enrouteSeconds-timeAnchor.seconds:null;
   const estimate = { rows: result, efob, landingUnix, remainingNm: null, remainingSeconds: null };
+  if (plan?.modification && result.length && !route.direct && !live?.events?.on && !live?.events?.in) {
+    projectModification(plan, estimate, live, clockKey, base);
+  }
   if (execution) projectRemaining(plan, estimate, route, live, clockKey, execution);
   return estimate;
 }

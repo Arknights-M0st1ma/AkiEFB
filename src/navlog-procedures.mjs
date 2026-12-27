@@ -1,5 +1,25 @@
-import { chartProcedureQuery, readChartProcedures } from './navdata.mjs';
-import { arrivalSelection, departureSelection, runwayFix, sameWaypoint } from '../public/navlog-procedures.js';
+import { chartProcedureQuery, readChartProcedures, chartRouteQuery, readChartRoute } from './navdata.mjs';
+import { arrivalSelection, departureSelection, enrouteText, runwayFix, sameWaypoint } from '../public/navlog-procedures.js';
+import { validPosition } from '../public/navlog-model.js';
+
+// Only accept text. Coordinates and airway expansions always come from the
+// Bridge's own database, just as they do for a MAP preview.
+export function resolveModification(flight, input, read = readChartRoute) {
+  if (typeof input !== 'string' || !input.trim() || input.length > 1200) throw new Error('Enter a route of up to 1,200 characters');
+  const text = input.trim().toUpperCase().replace(/\s+/gu, ' ');
+  const query = chartRouteQuery(new URLSearchParams({ route: enrouteText(flight, text),
+    origin: flight.origin, destination: flight.destination }));
+  if (!query) throw new Error('Check the flight airports and route');
+  let result;
+  try { result = read(query); }
+  catch { throw new Error('Could not read Little Navmap navdata'); }
+  if (result.status === 'missing') throw new Error('Install Little Navmap navdata');
+  if (result.status !== 'ready') throw new Error(result.error || 'Could not resolve the route');
+  const fixes = result.points.map(({ ident, lat, lon, viaAirway }) =>
+    ({ ident, latitude: lat, longitude: lon, viaAirway, stage: 'MAP', revisedLeg: true }));
+  if (fixes.some(fix => !fix.ident || !validPosition(fix))) throw new Error('Invalid waypoint in route');
+  return { text, fixes };
+}
 
 // Resolve on the bridge so manual edits, the procedure picker and restored clearances all use
 // the same local navdata as MAP, even when MAP has never been opened.

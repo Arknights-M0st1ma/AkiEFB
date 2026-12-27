@@ -90,7 +90,7 @@ export function setLogPlan(next, id) {
     node.setAttribute('role','listitem');node.tabIndex=0;nodes.push(node);$('log-rows').append(node);
   }
   const via=[sid==='NONE'?'NO SID':sid,trans!=='NONE' && trans].filter(Boolean).join(' ');
-  $('log-route').textContent=plan?[plan.flight.origin,via,arrival,plan.flight.destination].filter(Boolean).join(' → '):'—';
+  $('log-route').textContent=plan?[plan.flight.origin,via,plan.modification && 'MAP',arrival,plan.flight.destination].filter(Boolean).join(' → '):'—';
   $('log-unit').textContent=plan?.planned.weightUnit==='kg'?'NM · KT · T':plan?.planned.weightUnit==='lb'?'NM · KT · klb':'NM · KT';
   if($('log-record-dialog').open)$('log-record-dialog').close();editing=null;
   if($('log-direct-dialog').open)$('log-direct-dialog').close();

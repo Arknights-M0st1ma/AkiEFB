@@ -528,7 +528,8 @@
   </button>
   <form id="chart-route-editor" class="chart-route-editor" aria-label="Modify map route" hidden>
     <input id="chart-route-input" aria-label="Route" aria-describedby="chart-route-message" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="1200" required>
-    <button type="submit">Apply</button>
+    <button type="submit" id="chart-route-preview-action">Preview</button>
+    <button id="chart-route-apply" type="button">Apply to LOG</button>
     <button id="chart-route-reset" type="button">Revert to OFP</button>
     <button id="chart-route-cancel" type="button" aria-label="Close route editor">×</button>
     <p id="chart-route-message" role="status"></p>
@@ -536,7 +537,7 @@
   <aside id="chart-route" class="chart-route" aria-label="Active flight plan" aria-hidden="true" inert>
     <header><h2 id="chart-route-title">Flight plan</h2><small id="chart-route-distance"></small><button id="chart-route-modify" type="button" aria-controls="chart-route-editor" disabled>Modify</button></header>
     <div id="chart-weather" class="chart-weather" role="region" aria-label="Departure and arrival METAR" hidden></div>
-    <p id="chart-route-preview" hidden>MAP preview · Revert to OFP for DIRECT TO</p>
+    <p id="chart-route-preview" hidden></p>
     <p id="chart-route-text"></p>
     <div id="chart-terminal" class="chart-terminal" hidden></div>
     <ol id="chart-route-points"></ol>
