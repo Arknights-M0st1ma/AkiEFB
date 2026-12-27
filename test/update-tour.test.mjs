@@ -106,6 +106,21 @@ test('the source tour opens Layers in ENROUTE even when MAP initially shows the 
   assert.equal(el('chart-layers-toggle').clicked, true);
 });
 
+test('the DCL highlight opens the departure dialog without connecting or transmitting', t => {
+  const { el, dialog } = fixture(t);
+  const calls = [];
+  el('.bottom-nav [data-view="departure"]').click = () => calls.push('DEP');
+  el('dep-dcl-open').click = () => calls.push('DCL');
+  const tour = bindUpdateTour({ read: () => false, write() {}, currentLive: () => ({}) });
+  tour.observe({ clientVersion: '1.0.0' });
+  while (dialog.open && !el('tour-copy').textContent.includes('Open DCL')) el('tour-next').onclick();
+  assert.ok(dialog.open);
+  el('tour-target').onclick();
+  assert.ok(!dialog.open);
+  assert.deepEqual(calls, ['DEP', 'DCL']);
+  assert.ok(!el('dcl-connect').clicked && !el('dcl-send').clicked);
+});
+
 test('maintenance releases show neither a tour nor a replay action', t => {
   const { el, load, dialog, state } = fixture(t);
   load('1.0.1', []);

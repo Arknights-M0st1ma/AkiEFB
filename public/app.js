@@ -6,7 +6,8 @@ import { refreshAircraft } from '/aircraft-ui.js';
 import { cabinSettings } from '/cabin-status.js';
 import { setLogPlan, refreshLog } from '/log-ui.js';
 import { createNavlogSync } from '/navlog-sync.js';
-import { setDeparturePlan, refreshDeparture, departureClearance } from '/departure-ui.js';
+import { setDeparturePlan, refreshDeparture, departureClearance, appendDepartureNote } from '/departure-ui.js';
+import { bindDcl } from '/dcl-ui.js';
 import { CLEARANCE_EVENT, departureProcedures, arrivalProcedures } from '/clearance-procedures.js';
 import { setArrivalPlan, setArrivalNavlog, refreshArrival, arrivalClearance } from '/arrival-ui.js';
 import { setGroundPlan, refreshGround, suspendGround } from '/ground-ui.js';
@@ -280,12 +281,14 @@ function clearPlan() {
   $('notepad').value='';brand();
 }
 const mapArrival = createMapArrival();
+const dcl = bindDcl({ saveNote: appendDepartureNote, toast });
 const flightSetup = bindFlightSetup({
   changeFlight(flight, seenEvents) {
     pilotId = flight?.pilotId ?? null;
     mapArrival.setFlight(flight?.id, flight && liveFlightKey(flight.plan), flight?.plan.flight.destination);
     if (flight) render(flight.plan, flight.id);
     else clearPlan();
+    dcl.setFlight(flight);
     logSync.setFlight(plan, flight?.id, { departure: departureClearance(), arrival: arrivalClearance() }, currentLive().snapshot);
     setOooiFlight(flight, seenEvents);
     queueMicrotask(syncMapArrival);
@@ -341,7 +344,7 @@ bindBackupUI();
       if (r.ok) {
         const b = await r.json();
         text('settings-simbrief-id', b.simbriefPilotId || 'Not set');
-        text('settings-hoppie-state', b.hoppieAcarsId ? 'Configured' : 'Not set');
+        text('settings-hoppie-state', b.hoppieConfigured ? 'Configured' : 'Not set');
         text('settings-vatsim-cid', b.vatsimCid || 'Not set');
       }
     } catch { /* Keep previous readout. */ }

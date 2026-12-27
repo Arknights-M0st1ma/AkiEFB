@@ -5,6 +5,7 @@ Reviewed 2026-12-03. AkiEFB is a local flight-simulation application, not a real
 | Provider | Use in AkiEFB | Official reference / terms | Compliance and status |
 | --- | --- | --- | --- |
 | SimBrief | Import the user's latest OFP by Pilot ID | [OFP retrieval documentation](https://developers.navigraph.com/docs/simbrief/fetching-ofp-data) | Use the documented endpoint for the user's own plan; cache locally, coalesce requests, preserve source attribution and do not redistribute OFP/NOTAM contents in releases. |
+| Hoppie ACARS | Pilot-initiated DCL, TELEX and CPDLC replies for flight simulation | [Server API](https://www.hoppie.nl/acars/system/tech.html), [registration and privacy](https://www.hoppie.nl/acars/system/register.html), [FAQ](https://www.hoppie.nl/acars/system/faq.html) | Each pilot must use a personal logon code for the intended network. Send only simulated flight information. Hoppie logs traffic. |
 | NOAA Aviation Weather Center | METAR, TAF, international SIGMET | [Data API](https://aviationweather.gov/data/api/) | Respect published rate limits, cache results, identify source and observation/forecast time; distinguish third-party reports and fallback OFP data. |
 | OpenFreeMap | On-demand airport geometry from `tiles.openfreemap.org/planet` | [Terms](https://openfreemap.org/tos/), [attribution](https://openfreemap.org/), [OpenStreetMap copyright](https://www.openstreetmap.org/copyright) | Reviewed 2026-12-12. Identify AkiEFB in requests. Fetch one airport at a time with three concurrent tile requests and a 16 MiB decoded tile budget. Keep the cache local and credit OpenFreeMap, OpenMapTiles and OpenStreetMap. See [Airport Map](ground-map.md). |
 | RainViewer | MAP radar imagery | [API attribution](https://www.rainviewer.com/api.html) | Display a visible linked credit with radar tiles. If MAP falls back to interpolated GFS precipitation, display the Open-Meteo and CC BY 4.0 links instead. |
@@ -15,7 +16,11 @@ Reviewed 2026-12-03. AkiEFB is a local flight-simulation application, not a real
 | X-Plane local Web API | Read-only telemetry from the user's simulator | [Laminar Research documentation](https://developer.x-plane.com/article/x-plane-web-api/) | Local REST/WebSocket connection; respect the simulator license and do not redistribute simulator assets. |
 | MSFS SimConnect | Local telemetry from the user's simulator | [MSFS 2024 SDK documentation](https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simconnect/simconnect-sdk/) | Respect SDK EULA; see third-party notices for binary distribution. |
 
-Hoppie credentials may be stored in settings for future work, but this does not document an active ACARS/CPDLC integration. Add terms and authorization requirements before activating any new provider.
+## Hoppie ACARS
+
+The [DCL panel](reference.md#departure-clearance-via-hoppie) uses the [pre-departure TELEX format](https://docs.magknight.org/hoppie/). The Bridge posts the logon code, callsign, station, type and packet to the provider over HTTPS. The request contains the aircraft type, origin, destination, stand and ATIS. Replies include the selected response or text entered by the pilot. Do not send sensitive information. Check [Hoppie's current network and privacy terms](https://www.hoppie.nl/acars/system/register.html) before connecting.
+
+Opening DEP never initiates a Hoppie session. Once a pilot selects Connect or sends a message, the Bridge shares a single polling deadline between visible tablets. The next check is due 20 seconds after a send, then at randomized 45–75 second intervals. Requests time out after 15 seconds. The Bridge never automatically retries an outgoing message. The logon code is excluded from tablet responses, URLs, history and backups.
 
 ## Real-world ATIS
 

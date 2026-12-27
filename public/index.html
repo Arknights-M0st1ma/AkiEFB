@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="/update-tour.css">
   <link rel="stylesheet" href="/backup.css">
   <link rel="stylesheet" href="/deice.css">
+  <link rel="stylesheet" href="/dcl.css">
 </head>
 <body>
 <div id="app-loader" class="app-loader">
@@ -252,6 +253,44 @@
   </div>
 </section>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="dcl-dialog" aria-labelledby="dcl-title">
+  <header class="dcl-heading">
+    <div><h2 id="dcl-title">Departure clearance</h2><p id="dcl-flight"></p></div>
+    <button id="dcl-close" type="button">Close</button>
+  </header>
+  <div class="dcl-link">
+    <span id="dcl-status" role="status">Hoppie</span>
+    <button type="button" id="dcl-connect" disabled>Connect</button>
+  </div>
+  <p id="dcl-error" role="alert" hidden></p>
+  <div id="dcl-work">
+    <section>
+      <h3>Request</h3>
+      <div class="dcl-fields">
+        <label>Station<input id="dcl-station" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+        <label>Stand<input id="dcl-stand" maxlength="12" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+        <label>ATIS<input id="dcl-atis" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <pre id="dcl-preview"></pre>
+      <button type="button" id="dcl-review" class="dcl-primary" disabled>Review request</button>
+    </section>
+    <section>
+      <h3>Messages</h3>
+      <div id="dcl-messages"></div>
+    </section>
+  </div>
+  <section id="dcl-confirm" hidden>
+    <h3 id="dcl-recipient"></h3>
+    <pre id="dcl-original" hidden></pre>
+    <textarea id="dcl-reply" placeholder="Type a TELEX reply" aria-label="TELEX reply" maxlength="220" rows="3" autocapitalize="characters" spellcheck="false" hidden></textarea>
+    <pre id="dcl-packet"></pre>
+    <p>Hoppie logs sent messages. Leave out personal details.</p>
+    <div class="dcl-actions">
+      <button type="button" id="dcl-back">Cancel</button>
+      <button type="button" id="dcl-send" class="dcl-primary">Send via Hoppie</button>
+    </div>
+  </section>
+</dialog>
 <section id="departure-view" class="departure-view" aria-label="Departure" hidden>
   <div class="dep-brief">
     <section class="panel dep-airport">
@@ -263,7 +302,11 @@
       <button id="dep-deice" class="dep-airport-map" type="button" disabled>De-icing</button>
     </section>
     <form class="panel dep-clearance" id="dep-clearance-form" autocomplete="off" spellcheck="false">
-      <div class="panel-heading"><h2>Clearance</h2><small id="dep-save-state" class="dep-source" role="status">Manual entry</small></div>
+      <div class="panel-heading dcl-heading">
+        <h2>Clearance</h2>
+        <button id="dep-dcl-open" type="button" disabled>DCL</button>
+        <small id="dep-save-state" class="dep-source" role="status">Manual entry</small>
+      </div>
       <dl class="dep-clearance-grid">
         <div><dt><label for="dep-field-rwy">RWY</label></dt><dd><input maxlength="40" disabled id="dep-field-rwy" name="rwy" list="dep-rwy-options"></dd></div>
         <div><dt><label for="dep-field-sid">SID</label></dt><dd><input maxlength="40" disabled id="dep-field-sid" name="sid" list="dep-sid-options"></dd></div>
